@@ -38,3 +38,47 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish Homebrew formula
+        env:
+          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+        run: |
+          formula="$(mktemp)"
+          go run ./scripts/homebrew-formula \
+            -checksums dist/checksums.txt \
+            -tag "$GITHUB_REF_NAME" \
+            -out "$formula"
+          tap="$RUNNER_TEMP/homebrew-tap"
+          git clone --depth 1 https://github.com/yanulabs/homebrew-tap.git "$tap"
+          mkdir -p "$tap/Formula"
+          cp "$formula" "$tap/Formula/goray.rb"
+          git -C "$tap" config user.name goreleaserbot
+          git -C "$tap" config user.email bot@goreleaser.com
+          git -C "$tap" add Formula/goray.rb
+          if git -C "$tap" diff --cached --quiet; then
+            echo "Homebrew formula is already up to date"
+            exit 0
+          fi
+          git -C "$tap" commit -m "goray ${GITHUB_REF_NAME}"
+          git -C "$tap" push \
+            "https://x-access-token:${HOMEBREW_TAP_GITHUB_TOKEN}@github.com/yanulabs/homebrew-tap.git" \
+            HEAD:main
+
+  brew-audit:
+    name: Audit Homebrew formula
+    needs: release
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Install formula from tap
+        run: |
+          brew tap yanulabs/tap
+          if brew trust --help >/dev/null 2>&1; then
+            brew trust yanulabs/tap
+          fi
+          brew install yanulabs/tap/goray
+      - name: Verify binary
+        run: goray version
+      - name: Test formula
+        run: brew test yanulabs/tap/goray
+      - name: Audit formula
+        run: brew audit --strict --online yanulabs/tap/goray

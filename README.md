@@ -29,6 +29,26 @@ goray version
 
 Building from source requires Go 1.26.11 or newer. `goray` is pure Go with `CGO_ENABLED=0`; installed builds report their module version through `goray version`.
 
+### Homebrew
+
+macOS and Linux (amd64/arm64) installations from the `yanulabs/tap` tap:
+
+```sh
+brew install yanulabs/tap/goray
+
+# Upgrade
+brew upgrade goray
+
+# Uninstall
+brew uninstall goray
+brew untap yanulabs/tap
+```
+
+On Homebrew 7 and newer, the first install may ask you to trust the tap. If you
+need to do it explicitly, run `brew trust yanulabs/tap` and retry the install.
+The formula is generated from the GitHub release archives and updated
+automatically for each `v*` tag.
+
 ### Prebuilt binaries
 
 Download Linux, macOS, or Windows archives (amd64/arm64) from
