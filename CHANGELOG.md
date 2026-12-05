@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Releases publish a Homebrew formula to `yanulabs/homebrew-tap`, enabling `brew install yanulabs/tap/goray` on macOS and Linux (amd64/arm64). The release workflow installs, tests, and audits the published formula.
+
 ## [0.3.1] - 2026-12-05
 
 ### Fixed
