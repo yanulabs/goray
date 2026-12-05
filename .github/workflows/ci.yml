@@ -35,6 +35,8 @@ jobs:
         run: make verify
       - name: Build
         run: make build
+      - name: Build with exported C LDFLAGS
+        run: env LDFLAGS='-L/tmp/llvm/lib' make build
 
   verify-min:
     name: Verify minimum Go
