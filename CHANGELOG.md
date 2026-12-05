@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-05
+
+### Fixed
+
+- `make install` and `make install-mcp` no longer forward a C-toolchain `LDFLAGS` exported by the shell to Go's linker. This fixes installs on systems with Homebrew LLVM or similar, where the inherited `-L/...` value made `go install` fail with `flag provided but not defined`.
+
 ## [0.3.0] - 2026-11-26
 
 ### Added
@@ -144,7 +150,8 @@ Initial public release.
 - Large report graphs no longer crash ELK after post-compaction.
 - Nil method packages no longer panic interface-dispatch registration.
 
-[Unreleased]: https://github.com/yanulabs/goray/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/yanulabs/goray/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/yanulabs/goray/releases/tag/v0.3.1
 [0.3.0]: https://github.com/yanulabs/goray/releases/tag/v0.3.0
 [0.2.0]: https://github.com/yanulabs/goray/releases/tag/v0.2.0
 [0.1.4]: https://github.com/yanulabs/goray/releases/tag/v0.1.4
