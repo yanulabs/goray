@@ -13,7 +13,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "elkjs": "^0.12.1",
+    "elkjs": "^0.12.2",
     "lucide-react": "^1.83.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
