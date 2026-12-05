@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pinned `--db`/`GORAY_DB` databases now keep one working snapshot per canonical root (schema v3), so `switch_project` and per-call root overrides work without per-root files. Summary tables remain shared and content-addressed, and existing single-root databases backfill their root from `cache_meta`. `:memory:` still creates a fresh database per session.
 - Optional `root_dir` and `workspace` arguments on every project-scoped MCP tool (except `switch_project`) for one-call project overrides. Overrides resolve or reuse a per-root session without changing the default root, keep up to 8 sessions cached, and close non-active sessions after 5 minutes idle or when the cache is full.
 - The report UI shows the active root, workspace flag, and index state. A project selector lists recent roots and accepts a new path; `GET /api/project` exposes state and `POST /api/project/switch` performs a same-origin JSON switch. Browser switching is enabled by default on loopback binds and requires `--report-switch` (`GORAY_REPORT_SWITCH`) on non-loopback binds. The previous graph remains visible while the new root indexes.
+- Releases publish a Homebrew formula to `yanulabs/homebrew-tap`, enabling `brew install yanulabs/tap/goray` on macOS and Linux (amd64/arm64). The release workflow installs, tests, and audits the published formula.
 
 ## [0.3.1] - 2026-12-05
 
