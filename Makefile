@@ -31,7 +31,11 @@ VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 endif
 COMMIT := $(shell git rev-parse --short=7 HEAD 2>/dev/null)
 BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
-LDFLAGS ?= -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildDate=$(BUILD_DATE)
+# Plain assignment (not ?=) so a C-toolchain LDFLAGS exported by the shell
+# (for example Homebrew LLVM's -L/opt/homebrew/opt/llvm/lib) cannot leak into
+# Go's linker flags. Command-line overrides still work:
+#   make install LDFLAGS='-s -w -X main.version=dev'
+LDFLAGS = -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildDate=$(BUILD_DATE)
 
 CGO_ENABLED ?= 0
 GORELEASER ?= goreleaser
