@@ -4,6 +4,7 @@ package cache
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,6 +34,9 @@ type Cache struct {
 	summarySchema string
 	split         bool
 
+	rootMu sync.RWMutex
+	root   string
+
 	touchMu sync.Mutex
 	touches map[touchKey]time.Time
 
@@ -57,9 +61,17 @@ type touchKey struct {
 	promptVersion string
 }
 
-// Open configures a single SQLite database containing every table.
+// Open configures a single SQLite database containing every table. Working
+// tables are not scoped until the first Sync binds the database to a root.
 func Open(path string) (*Cache, error) {
-	return open(path, path, false)
+	return open(path, path, false, "")
+}
+
+// OpenForRoot configures a single SQLite database containing every table and
+// scopes working tables to canonicalRoot. Summary tables are shared across
+// roots, and working rows for other roots are preserved.
+func OpenForRoot(path, canonicalRoot string) (*Cache, error) {
+	return open(path, path, false, canonicalRoot)
 }
 
 // OpenSplit configures split storage: working tables in workingPath and summary
@@ -68,10 +80,20 @@ func OpenSplit(workingPath, summaryPath string) (*Cache, error) {
 	if workingPath == summaryPath {
 		return Open(workingPath)
 	}
-	return open(workingPath, summaryPath, true)
+	return open(workingPath, summaryPath, true, "")
 }
 
-func open(workingPath, summaryPath string, split bool) (*Cache, error) {
+// OpenSplitForRoot is OpenSplit with working state scoped to canonicalRoot.
+// Equal paths fall back to single-database mode, where the pinned file keeps a
+// separate working snapshot per canonical root.
+func OpenSplitForRoot(workingPath, summaryPath, canonicalRoot string) (*Cache, error) {
+	if workingPath == summaryPath {
+		return OpenForRoot(workingPath, canonicalRoot)
+	}
+	return open(workingPath, summaryPath, true, canonicalRoot)
+}
+
+func open(workingPath, summaryPath string, split bool, root string) (*Cache, error) {
 	for _, path := range []string{workingPath, summaryPath} {
 		if path != ":memory:" {
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -102,6 +124,7 @@ func open(workingPath, summaryPath string, split bool) (*Cache, error) {
 		summaryPath:   summaryPath,
 		summarySchema: schema,
 		split:         split,
+		root:          root,
 		touches:       map[touchKey]time.Time{},
 		stop:          make(chan struct{}),
 		done:          make(chan struct{}),
@@ -143,6 +166,50 @@ func (c *Cache) Path() string { return c.path }
 // SummaryPath is the shared summary SQLite database location. It equals Path
 // in single-database mode.
 func (c *Cache) SummaryPath() string { return c.summaryPath }
+
+// Root reports the canonical root bound to this cache's working view. An empty
+// value means no Sync has run yet: reads cover every working row and writes use
+// the empty root scope. Aggregating readers such as `goray db info` rely on the
+// empty value to inspect all roots in a pinned database.
+func (c *Cache) Root() string {
+	c.rootMu.RLock()
+	defer c.rootMu.RUnlock()
+	return c.root
+}
+
+// bindRoot associates the cache with the root of an index build. A cache that
+// was already opened for a different root refuses to rewrite its working
+// snapshot; callers must use one Cache handle per root.
+func (c *Cache) bindRoot(root string) error {
+	if root == "" {
+		return nil
+	}
+	c.rootMu.Lock()
+	defer c.rootMu.Unlock()
+	if c.root == "" {
+		c.root = root
+		return nil
+	}
+	if c.root != root {
+		return fmt.Errorf("cache is scoped to %s and cannot sync %s", c.root, root)
+	}
+	return nil
+}
+
+// rootCondition returns the SQL predicate scoping working rows to the cache's
+// root. The second result carries the predicate's placeholder arguments. A
+// cache without a bound root returns an empty predicate so aggregate readers
+// see every root's working state.
+func (c *Cache) rootCondition(alias string) (string, []any) {
+	root := c.Root()
+	if root == "" {
+		return "", nil
+	}
+	if alias != "" {
+		return alias + ".canonical_root = ?", []any{root}
+	}
+	return "canonical_root = ?", []any{root}
+}
 
 func (c *Cache) summaryTable(name string) string { return c.summarySchema + name }
 

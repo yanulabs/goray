@@ -146,7 +146,7 @@ func markdownSummaries(root string, idx *index.Index, dbFlag string, pathOpts ca
 	if err != nil {
 		return "", err
 	}
-	summaries, err := cache.OpenSplit(workingPath, summaryPath)
+	summaries, err := cache.OpenSplitForRoot(workingPath, summaryPath, idx.RootDir)
 	if err != nil {
 		return "", fmt.Errorf("open summary cache: %w", err)
 	}
@@ -162,7 +162,7 @@ func markdownSummaries(root string, idx *index.Index, dbFlag string, pathOpts ca
 }
 
 func buildHTML(idx *index.Index, workingPath, summaryPath string) (string, error) {
-	summaries, err := cache.OpenSplit(workingPath, summaryPath)
+	summaries, err := cache.OpenSplitForRoot(workingPath, summaryPath, idx.RootDir)
 	if err != nil {
 		return "", fmt.Errorf("open summary cache: %w", err)
 	}

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,9 +42,6 @@ type serveProjects struct {
 	dbPath         string
 	noWatch        bool
 	retainPackages bool
-
-	fixedDB      bool
-	sharedMemory bool
 
 	mu       sync.RWMutex
 	active   *projectSession
@@ -104,7 +100,6 @@ func newServeProjects(ctx context.Context, opts serveOptions, tags []string, log
 		sweepInterval: defaultProjectSessionSweep,
 		stop:          make(chan struct{}),
 	}
-	projects.fixedDB, projects.sharedMemory = databasePin(opts)
 	root, err := index.ResolveProjectRoot(opts.path, opts.workspace)
 	if err != nil {
 		return nil, err
@@ -118,20 +113,6 @@ func newServeProjects(ctx context.Context, opts serveOptions, tags []string, log
 	projects.startSweeper()
 	projects.rememberLocked(root, opts.workspace)
 	return projects, nil
-}
-
-// databasePin reports whether --db or GORAY_DB selects one shared database.
-// A shared in-memory database is safe to reuse because each OpenSplit call
-// creates a fresh SQLite database.
-func databasePin(opts serveOptions) (pinned, memory bool) {
-	path := opts.dbPath
-	if path == "" {
-		path = os.Getenv("GORAY_DB")
-	}
-	if path == "" {
-		return false, false
-	}
-	return true, path == ":memory:"
 }
 
 func (p *serveProjects) sessionKeyFor(root string, workspace bool) sessionKey {
@@ -148,7 +129,7 @@ func (p *serveProjects) openSession(ctx context.Context, root string, workspace 
 	if err != nil {
 		return nil, err
 	}
-	summaries, err := cache.OpenSplit(dbPath, summaryDBPath)
+	summaries, err := cache.OpenSplitForRoot(dbPath, summaryDBPath, root)
 	if err != nil {
 		return nil, fmt.Errorf("open summary cache: %w", err)
 	}
@@ -200,15 +181,11 @@ func (p *serveProjects) ResolveProject(_ context.Context, path string, workspace
 	if err != nil {
 		return tools.Project{}, nil, err
 	}
-	key := p.sessionKeyFor(root, workspace)
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
 		return tools.Project{}, nil, errProjectsClosed
-	}
-	if p.fixedDB && !p.sharedMemory && (p.active == nil || p.active.key != key) {
-		return tools.Project{}, nil, errors.New("root_dir is unavailable while --db or GORAY_DB pins a single database file; use per-root databases or :memory: mode")
 	}
 	session, err := p.sessionLocked(root, workspace)
 	if err != nil {
@@ -251,13 +228,12 @@ func (p *serveProjects) sessionLocked(root string, workspace bool) (*projectSess
 	return session, nil
 }
 
-// SwitchProject implements the tools.Switcher interface. It mutates the
-// default root; existing per-call sessions stay cached for reuse until they
-// become idle or are evicted.
+// SwitchProject implements the tools.Switcher interface. It mutates the default
+// root; existing per-call sessions stay cached for reuse until they become idle
+// or are evicted. A pinned database keeps one working snapshot per canonical
+// root, so switching never overwrites another root's rows; summary tables stay
+// shared.
 func (p *serveProjects) SwitchProject(_ context.Context, path string, workspace bool) (tools.Project, error) {
-	if p.fixedDB && !p.sharedMemory {
-		return tools.Project{}, errors.New("project switching is unavailable while --db or GORAY_DB pins a single database file; use per-root databases or :memory: mode")
-	}
 	root, err := index.ResolveProjectRoot(path, workspace)
 	if err != nil {
 		return tools.Project{}, err

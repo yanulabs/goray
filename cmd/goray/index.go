@@ -92,7 +92,7 @@ func indexOnce(opts indexOptions, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	summaries, err := cache.OpenSplit(dbPath, summaryDBPath)
+	summaries, err := cache.OpenSplitForRoot(dbPath, summaryDBPath, root)
 	if err != nil {
 		return fmt.Errorf("open summary cache: %w", err)
 	}

@@ -66,19 +66,25 @@ func (c *Cache) LookupAll(ctx context.Context) (map[string]Cached, error) {
         WHERE h.symbol_id = w.id AND h.prompt_version = ?
     )
     ELSE NULL END`
+	innerWhere, rootArgs := c.rootCondition("w")
+	if innerWhere != "" {
+		innerWhere = " WHERE " + innerWhere
+	}
 	query := `SELECT x.id, x.state, COALESCE(sc.content_hash, ''), COALESCE(sc.summary_json, ''), COALESCE(sc.model_id, '')
 FROM (
     SELECT w.*, ` + summaryHashExpr + ` AS matched_hash
     FROM (
         SELECT w.id, ` + stateExpr + ` AS state, w.content_hash, w.self_hash, w.kind
-        FROM working_symbols w
+        FROM working_symbols w` + innerWhere + `
     ) w
 ) x
 LEFT JOIN ` + c.summaryTable("summary_cache") + ` sc ON sc.content_hash = x.matched_hash AND sc.prompt_version = ?`
 	args := []any{
-		PromptVersion, PromptVersion, PromptVersion, PromptVersion,
+		PromptVersion, PromptVersion, PromptVersion,
 		PromptVersion, PromptVersion, PromptVersion, PromptVersion,
 	}
+	args = append(args, rootArgs...)
+	args = append(args, PromptVersion)
 	rows, err := c.queryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err

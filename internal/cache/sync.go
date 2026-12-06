@@ -7,11 +7,17 @@ import (
 	"github.com/yanulabs/goray/internal/index"
 )
 
-// Sync atomically replaces ephemeral working-tree tables from an index build.
+// Sync atomically replaces the working-tree snapshot for the index's canonical
+// root. Rows belonging to other roots in the same pinned database are left
+// untouched, while summary tables stay shared.
 func (c *Cache) Sync(ctx context.Context, idx *index.Index) error {
 	if idx == nil || idx.Summary == nil {
 		return errors.New("index has no summary metadata")
 	}
+	if err := c.bindRoot(idx.RootDir); err != nil {
+		return err
+	}
+	root := c.Root()
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -24,18 +30,18 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value`, idx.RootDir); err != nil
 	}
 
 	var generation int64
-	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(updated_gen), 0) + 1 FROM working_symbols").Scan(&generation); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(updated_gen), 0) + 1 FROM working_symbols WHERE canonical_root = ?", root).Scan(&generation); err != nil {
 		return err
 	}
 
 	stmt, err := tx.PrepareContext(ctx, `
 INSERT INTO working_symbols (
-    id, parent_id, kind, module_name, pkg_path, file_path,
+    canonical_root, id, parent_id, kind, module_name, pkg_path, file_path,
     start_line, end_line, loc, complexity, fan_in,
     is_exported, is_dead, is_eligible,
     sig_hash, self_hash, dep_hash, content_hash, updated_gen
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(id) DO UPDATE SET
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(canonical_root, id) DO UPDATE SET
     parent_id = excluded.parent_id,
     kind = excluded.kind,
     module_name = excluded.module_name,
@@ -61,7 +67,7 @@ ON CONFLICT(id) DO UPDATE SET
 
 	for _, sym := range idx.Summary.Symbols {
 		if _, err := stmt.ExecContext(ctx,
-			sym.ID, sym.ParentID, sym.Kind, sym.ModuleName, sym.PkgPath, sym.FilePath,
+			root, sym.ID, sym.ParentID, sym.Kind, sym.ModuleName, sym.PkgPath, sym.FilePath,
 			sym.StartLine, sym.EndLine, sym.LOC, sym.Complexity, sym.FanIn,
 			boolInt(sym.Exported), boolInt(sym.Dead), boolInt(sym.Eligible),
 			sym.SigHash, sym.SelfHash, sym.DepHash, sym.ContentHash, generation,
@@ -69,19 +75,19 @@ ON CONFLICT(id) DO UPDATE SET
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM working_symbols WHERE updated_gen != ?", generation); err != nil {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM working_symbols WHERE canonical_root = ? AND updated_gen != ?", root, generation); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM working_edges"); err != nil {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM working_edges WHERE canonical_root = ?", root); err != nil {
 		return err
 	}
-	edgeStmt, err := tx.PrepareContext(ctx, "INSERT OR IGNORE INTO working_edges (src_id, dst_id, kind) VALUES (?, ?, ?)")
+	edgeStmt, err := tx.PrepareContext(ctx, "INSERT OR IGNORE INTO working_edges (canonical_root, src_id, dst_id, kind) VALUES (?, ?, ?, ?)")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = edgeStmt.Close() }()
 	for _, edge := range idx.Summary.Edges {
-		if _, err := edgeStmt.ExecContext(ctx, edge.SrcID, edge.DstID, edge.Kind); err != nil {
+		if _, err := edgeStmt.ExecContext(ctx, root, edge.SrcID, edge.DstID, edge.Kind); err != nil {
 			return err
 		}
 	}
