@@ -163,7 +163,8 @@ goray <command> [flags] [path]
 ```sh
 goray serve [path] [--db <path>] [--log-level off|error|info] \
   [--port <n>] [--port-range <n>] [--strict-port] [--host <addr>] \
-  [--port-file <path>] [--tags <list>] [--workspace] [--retain-packages] [--open] [--no-watch]
+  [--port-file <path>] [--tags <list>] [--workspace] [--retain-packages] \
+  [--open] [--report-switch] [--no-watch]
 
 ```
 
@@ -178,6 +179,7 @@ goray serve [path] [--db <path>] [--log-level off|error|info] \
 * `--workspace` — index every module in the active `go.work` as one semantic graph.
 * `--retain-packages` — keep type-checked ASTs for faster incremental rebuilds at the cost of substantially higher long-running memory use. By default, Goray releases these artifacts after each build and watched changes use a full rebuild.
 * `--open` — open the local report URL in the default browser.
+* `--report-switch` — enable project switching from the report UI (default: enabled on loopback binds, disabled on non-loopback binds; env `GORAY_REPORT_SWITCH`). The endpoint requires a same-origin JSON `POST`.
 * `--no-watch` — disable `fsnotify` watching and background reindexing.
 
 `serve` also runs a local read-only report UI and prints a Vite-style banner to **stderr**, keeping stdout reserved for MCP JSON-RPC:
@@ -201,6 +203,8 @@ The report reflects the current index snapshot and summary cache. The live page 
 The MCP `switch_project` tool repoints a running server at another module directory or `go.work` root without restarting it. The switch is serialized against other tool calls, starts indexing the new root in the background, and moves the report UI with it. The previous watcher and summary cache are closed after in-flight report requests finish. Switching requires per-root database paths; it is rejected when `--db`/`GORAY_DB` pins a single database file (the `:memory:` override is allowed).
 
 Every project-scoped MCP tool (all tools except `switch_project`) also accepts optional `root_dir` and `workspace` arguments for a one-call override. The override resolves or reuses a cached session for that root without changing the default root reported by `project_info` or shown by the report UI. Omitting `root_dir` targets the active root; `workspace` alone reinterprets the active root as a `go.work` workspace. The server keeps up to 8 sessions and closes non-active sessions after 5 minutes idle, or sooner when the cache is full.
+
+The report UI shows the active root, workspace flag, and index state. Its project selector lists recent roots and accepts a new path; it uses `GET /api/project` for state and same-origin JSON `POST /api/project/switch` to switch. Browser switching is enabled by default only on loopback binds; non-loopback binds require `--report-switch` (`GORAY_REPORT_SWITCH`). While the new root indexes, the previous graph stays on screen and the header shows `initializing` or `rebuilding`.
 
 ### `export`
 

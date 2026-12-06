@@ -1,0 +1,32 @@
+// This file mirrors the JSON returned by GET /api/project and
+// POST /api/project/switch on the local goray report server.
+
+export type IndexState =
+  | "initializing"
+  | "ready"
+  | "dirty"
+  | "rebuilding"
+  | "error"
+  | string;
+
+export interface RecentProject {
+  root_dir: string;
+  workspace: boolean;
+}
+
+export interface ProjectInfo {
+  root_dir: string;
+  workspace: boolean;
+  index_state: IndexState;
+  indexing: boolean;
+  ready: boolean;
+  module_path?: string;
+  last_error?: string;
+  switch_enabled: boolean;
+  previous_root_dir?: string;
+  recent: RecentProject[];
+}
+
+export function isIndexingState(state: IndexState | null | undefined): boolean {
+  return state === "initializing" || state === "rebuilding" || state === "dirty";
+}

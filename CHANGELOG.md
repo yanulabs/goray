@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `switch_project` MCP tool for runtime project switching. It resolves and opens another module or `go.work` root, starts indexing it in the background, and atomically repoints every subsequent tool call and the local report UI at the new root. Switches are serialized against in-flight tools, failed switches keep the previous project active, and retired watchers, indexes, and summary caches are closed after the report UI releases them. Switching is rejected when `--db`/`GORAY_DB` pins a single database file; `:memory:` remains allowed.
 - Optional `root_dir` and `workspace` arguments on every project-scoped MCP tool (except `switch_project`) for one-call project overrides. Overrides resolve or reuse a per-root session without changing the default root, keep up to 8 sessions cached, and close non-active sessions after 5 minutes idle or when the cache is full.
+- The report UI shows the active root, workspace flag, and index state. A project selector lists recent roots and accepts a new path; `GET /api/project` exposes state and `POST /api/project/switch` performs a same-origin JSON switch. Browser switching is enabled by default on loopback binds and requires `--report-switch` (`GORAY_REPORT_SWITCH`) on non-loopback binds. The previous graph remains visible while the new root indexes.
 
 ## [0.3.1] - 2026-12-05
 

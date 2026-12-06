@@ -69,6 +69,7 @@ Flags:
   --workspace          Index all modules in the active go.work
   --retain-packages    Keep AST/type data for faster incremental rebuilds (more memory)
   --open               Open the local report in the default browser
+  --report-switch      Enable project switching in the report UI (default: loopback only; env GORAY_REPORT_SWITCH)
   --no-watch           Disable fsnotify watching and background reindexing
   -h, --help           Show this help
 
@@ -79,6 +80,7 @@ Examples:
   goray serve --port 0
   goray serve --port 4321 --strict-port
   goray serve --host 0.0.0.0 --port-file /tmp/goray-port
+  goray serve --host 0.0.0.0 --report-switch
   goray serve --tags integration --workspace
   goray serve --db :memory: --log-level error
 `)

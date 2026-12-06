@@ -2,7 +2,9 @@ import { Command, GitBranch, Layers3, Moon, Sun } from "lucide-react";
 
 import type { ReportCounts } from "../lib/derive";
 import { formatPercent } from "../lib/format";
+import type { ProjectInfo } from "../types/project";
 import type { ViewMode } from "../types/report";
+import { ProjectSwitcher } from "./ProjectSwitcher";
 import { Kbd, Segmented } from "./ui";
 
 export type LiveStatus = "static" | "live" | "stale" | "connecting";
@@ -16,6 +18,10 @@ export interface TopbarProps {
   theme: "light" | "dark";
   onToggleTheme: () => void;
   onOpenPalette: () => void;
+  project: ProjectInfo | null;
+  projectBusy: boolean;
+  projectError: string | null;
+  onSwitchProject: (rootDir: string, workspace: boolean) => Promise<void>;
 }
 
 const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
@@ -39,6 +45,10 @@ export function Topbar({
   theme,
   onToggleTheme,
   onOpenPalette,
+  project,
+  projectBusy,
+  projectError,
+  onSwitchProject,
 }: TopbarProps) {
   return (
     <header className="grid h-11 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-zinc-200 bg-white px-3 dark:border-zinc-800 dark:bg-zinc-950">
@@ -76,6 +86,13 @@ export function Topbar({
       </div>
 
       <div className="flex min-w-0 items-center justify-end gap-2">
+        <ProjectSwitcher
+          project={project}
+          busy={projectBusy}
+          error={projectError}
+          onSwitch={onSwitchProject}
+        />
+
         <button
           type="button"
           onClick={onOpenPalette}

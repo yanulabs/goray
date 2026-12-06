@@ -55,6 +55,8 @@ Every registered MCP tool and its critical parameters. All tools emit MCP `annot
 
 Every project-scoped tool (all tools except `switch_project`) also accepts optional `root_dir` and `workspace` parameters for a one-call override. An override resolves or reuses a session for that root without changing the default root reported by `project_info` or shown by the report UI. Omitting `root_dir` keeps the active root; passing `workspace` alone reinterprets the active root as a `go.work` workspace. The server caches up to 8 sessions and closes non-active sessions after 5 minutes idle, or earlier when the cache is full.
 
+The report UI exposes the active root, workspace flag, and index state in its header. Its project selector lists recent roots, accepts a new path, and switches through the local server. Browser switching is enabled by default on loopback binds; non-loopback binds require `--report-switch` (`GORAY_REPORT_SWITCH`). While the new root indexes, the previous graph stays visible and the header reports `initializing` or `rebuilding`.
+
 
 | Tool | Parameters |
 |---|---|
