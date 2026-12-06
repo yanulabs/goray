@@ -17,7 +17,7 @@ func (t *toolset) explainDependency() mcp.Tool {
 			"include_tests": propBool("Include *_test.go imports and usages (default: false)"),
 			"limit":         propInt("Max symbol usage sites (default: unlimited)"),
 		}, "from", "to"),
-		Run: t.indexed(func(idx *index.Index, args map[string]any) (string, bool) {
+		Run: t.indexed(func(t *toolset, idx *index.Index, args map[string]any) (string, bool) {
 			from := strArg(args, "from", "")
 			to := strArg(args, "to", "")
 			if from == "" || to == "" {

@@ -25,7 +25,7 @@ func (t *toolset) functionBody() mcp.Tool {
 			"include_doc": propBool("Include the leading doc comment (default: false)"),
 			"max_chars":   propInt("Batch output budget in characters (default 40000)"),
 		}),
-		Run: t.indexedCtx(func(ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
+		Run: t.indexedCtx(func(t *toolset, ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
 			id := symbolArg(args)
 			ids, err := stringSliceAliasArg(args, "symbol_ids", "ids")
 			if err != nil {

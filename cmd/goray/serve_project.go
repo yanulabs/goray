@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/yanulabs/goray/internal/cache"
 	"github.com/yanulabs/goray/internal/index"
@@ -14,9 +17,18 @@ import (
 	"github.com/yanulabs/goray/internal/watch"
 )
 
-// serveProjects owns the active project session and can swap it at runtime.
-// Sessions are reference-counted so the report UI can finish an in-flight
-// request before the previous summary cache is closed.
+const (
+	defaultMaxProjectSessions        = 8
+	defaultProjectSessionIdleTimeout = 5 * time.Minute
+	defaultProjectSessionSweep       = 30 * time.Second
+)
+
+var errProjectsClosed = errors.New("project manager is closed")
+
+// serveProjects owns the active project session and a bounded cache of
+// per-root sessions. Sessions are reference-counted so a per-call override or
+// the report UI can finish an in-flight request before the session's watcher
+// and summary cache are closed.
 type serveProjects struct {
 	ctx            context.Context
 	logger         *slog.Logger
@@ -28,12 +40,32 @@ type serveProjects struct {
 	fixedDB      bool
 	sharedMemory bool
 
-	mu     sync.RWMutex
-	active *projectSession
-	wg     sync.WaitGroup
+	mu       sync.RWMutex
+	active   *projectSession
+	sessions map[sessionKey]*projectSession
+	closed   bool
+
+	maxSessions   int
+	idleTimeout   time.Duration
+	sweepInterval time.Duration
+
+	stop      chan struct{}
+	loopWG    sync.WaitGroup
+	closeOnce sync.Once
+	wg        sync.WaitGroup
+}
+
+// sessionKey identifies one index/cache identity. Canonical roots keep
+// subdirectory and symlink spellings of the same checkout on one session;
+// workspace mode and build tags keep cache identities from colliding.
+type sessionKey struct {
+	root      string
+	workspace bool
+	tags      string
 }
 
 type projectSession struct {
+	key       sessionKey
 	root      string
 	workspace bool
 	store     *index.Store
@@ -42,6 +74,8 @@ type projectSession struct {
 	cancel    context.CancelFunc
 	wg        *sync.WaitGroup
 	logger    *slog.Logger
+	done      chan struct{}
+	lastUsed  atomic.Int64
 
 	mu      sync.Mutex
 	refs    int
@@ -55,6 +89,11 @@ func newServeProjects(ctx context.Context, opts serveOptions, tags []string, log
 	projects := &serveProjects{
 		ctx: ctx, logger: logger, tags: tags, dbPath: opts.dbPath,
 		noWatch: opts.noWatch, retainPackages: opts.retainPackages,
+		sessions:      make(map[sessionKey]*projectSession),
+		maxSessions:   defaultMaxProjectSessions,
+		idleTimeout:   defaultProjectSessionIdleTimeout,
+		sweepInterval: defaultProjectSessionSweep,
+		stop:          make(chan struct{}),
 	}
 	projects.fixedDB, projects.sharedMemory = databasePin(opts)
 	root, err := index.ResolveProjectRoot(opts.path, opts.workspace)
@@ -65,7 +104,9 @@ func newServeProjects(ctx context.Context, opts serveOptions, tags []string, log
 	if err != nil {
 		return nil, err
 	}
+	projects.sessions[session.key] = session
 	projects.active = session
+	projects.startSweeper()
 	return projects, nil
 }
 
@@ -81,6 +122,13 @@ func databasePin(opts serveOptions) (pinned, memory bool) {
 		return false, false
 	}
 	return true, path == ":memory:"
+}
+
+func (p *serveProjects) sessionKeyFor(root string, workspace bool) sessionKey {
+	return sessionKey{
+		root: root, workspace: workspace,
+		tags: strings.Join(index.NormalizeTags(p.tags), "\x00"),
+	}
 }
 
 func (p *serveProjects) openSession(ctx context.Context, root string, workspace bool) (*projectSession, error) {
@@ -105,9 +153,11 @@ func (p *serveProjects) openSession(ctx context.Context, root string, workspace 
 		return summaries.Sync(sessionCtx, idx)
 	})
 	session := &projectSession{
-		root: root, workspace: workspace, store: store, summaries: summaries,
-		cancel: cancel, wg: &p.wg, logger: p.logger,
+		key: p.sessionKeyFor(root, workspace), root: root, workspace: workspace,
+		store: store, summaries: summaries, cancel: cancel, wg: &p.wg,
+		logger: p.logger, done: make(chan struct{}),
 	}
+	session.touch()
 	store.StartContext(sessionCtx)
 
 	if !p.noWatch {
@@ -132,7 +182,68 @@ func (p *serveProjects) openSession(ctx context.Context, root string, workspace 
 	return session, nil
 }
 
-// SwitchProject implements the tools.Switcher interface.
+// ResolveProject implements the tools.Resolver interface. It returns the
+// handles for one call and never changes the default root observed by
+// project_info or the report UI. An empty path targets the active root.
+func (p *serveProjects) ResolveProject(_ context.Context, path string, workspace bool) (tools.Project, func(), error) {
+	root, err := p.resolveCallRoot(path, workspace)
+	if err != nil {
+		return tools.Project{}, nil, err
+	}
+	key := p.sessionKeyFor(root, workspace)
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return tools.Project{}, nil, errProjectsClosed
+	}
+	if p.fixedDB && !p.sharedMemory && (p.active == nil || p.active.key != key) {
+		return tools.Project{}, nil, errors.New("root_dir is unavailable while --db or GORAY_DB pins a single database file; use per-root databases or :memory: mode")
+	}
+	session, err := p.sessionLocked(root, workspace)
+	if err != nil {
+		return tools.Project{}, nil, err
+	}
+	return session.project(), session.release, nil
+}
+
+func (p *serveProjects) resolveCallRoot(path string, workspace bool) (string, error) {
+	if path == "" {
+		p.mu.RLock()
+		active := p.active
+		p.mu.RUnlock()
+		if active == nil {
+			return "", errors.New("no active project")
+		}
+		path = active.root
+	}
+	return index.ResolveProjectRoot(path, workspace)
+}
+
+// sessionLocked returns a referenced session for the requested identity. The
+// caller must hold p.mu. Sessions use the server lifetime, not the triggering
+// call context, because they remain cached after the call returns. Opening
+// while holding the lock prevents two callers from creating competing sessions
+// for the same canonical root.
+func (p *serveProjects) sessionLocked(root string, workspace bool) (*projectSession, error) {
+	key := p.sessionKeyFor(root, workspace)
+	if session := p.sessions[key]; session != nil {
+		session.acquire()
+		return session, nil
+	}
+	session, err := p.openSession(p.ctx, root, workspace)
+	if err != nil {
+		return nil, err
+	}
+	p.sessions[key] = session
+	session.acquire()
+	p.evictOverflowLocked()
+	return session, nil
+}
+
+// SwitchProject implements the tools.Switcher interface. It mutates the
+// default root; existing per-call sessions stay cached for reuse until they
+// become idle or are evicted.
 func (p *serveProjects) SwitchProject(_ context.Context, path string, workspace bool) (tools.Project, error) {
 	if p.fixedDB && !p.sharedMemory {
 		return tools.Project{}, errors.New("project switching is unavailable while --db or GORAY_DB pins a single database file; use per-root databases or :memory: mode")
@@ -141,26 +252,23 @@ func (p *serveProjects) SwitchProject(_ context.Context, path string, workspace 
 	if err != nil {
 		return tools.Project{}, err
 	}
+	key := p.sessionKeyFor(root, workspace)
 
-	p.mu.RLock()
-	current := p.active
-	p.mu.RUnlock()
-	if current != nil && current.root == root && current.workspace == workspace {
-		return current.project(), nil
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return tools.Project{}, errProjectsClosed
 	}
-
-	next, err := p.openSession(p.ctx, root, workspace)
+	if p.active != nil && p.active.key == key {
+		return p.active.project(), nil
+	}
+	next, err := p.sessionLocked(root, workspace)
 	if err != nil {
 		return tools.Project{}, err
 	}
-
-	p.mu.Lock()
-	previous := p.active
 	p.active = next
-	p.mu.Unlock()
-	if previous != nil {
-		previous.retire()
-	}
+	p.evictOverflowLocked()
+	next.release()
 	return next.project(), nil
 }
 
@@ -187,26 +295,122 @@ func (p *serveProjects) Current() *projectSession {
 	return p.active
 }
 
-// Close stops the active project and waits for every retired session cleanup.
+// Close stops the active project and waits for every cached or retired session
+// cleanup. It is safe to call more than once.
 func (p *serveProjects) Close() {
-	p.mu.Lock()
-	active := p.active
-	p.active = nil
-	p.mu.Unlock()
-	if active != nil {
-		active.retire()
+	p.closeOnce.Do(func() {
+		close(p.stop)
+		p.mu.Lock()
+		p.closed = true
+		sessions := make([]*projectSession, 0, len(p.sessions))
+		for _, session := range p.sessions {
+			sessions = append(sessions, session)
+		}
+		p.sessions = nil
+		p.active = nil
+		p.mu.Unlock()
+		for _, session := range sessions {
+			session.retire()
+		}
+		p.loopWG.Wait()
+		p.wg.Wait()
+	})
+}
+
+func (p *serveProjects) startSweeper() {
+	if p.sweepInterval <= 0 || p.idleTimeout <= 0 {
+		return
 	}
-	p.wg.Wait()
+	p.loopWG.Add(1)
+	go func() {
+		defer p.loopWG.Done()
+		ticker := time.NewTicker(p.sweepInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-p.stop:
+				return
+			case now := <-ticker.C:
+				p.sweepIdle(now)
+			}
+		}
+	}()
+}
+
+// sweepIdle closes non-active sessions that have no in-flight references and
+// have not been used within idleTimeout. The active default is never evicted.
+func (p *serveProjects) sweepIdle(now time.Time) {
+	var victims []*projectSession
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	for key, session := range p.sessions {
+		if session == p.active || session.refCount() != 0 {
+			continue
+		}
+		if now.Sub(session.lastUsedTime()) < p.idleTimeout {
+			continue
+		}
+		delete(p.sessions, key)
+		victims = append(victims, session)
+	}
+	p.mu.Unlock()
+	for _, session := range victims {
+		session.retire()
+	}
+}
+
+// evictOverflowLocked enforces the LRU bound by retiring the oldest idle
+// non-active sessions. In-flight sessions are skipped so SQLite handles cannot
+// disappear under a running call; the cache may briefly exceed the bound when
+// every session is busy.
+func (p *serveProjects) evictOverflowLocked() {
+	if p.maxSessions <= 0 {
+		return
+	}
+	for len(p.sessions) > p.maxSessions {
+		var victim *projectSession
+		for _, session := range p.sessions {
+			if session == p.active || session.refCount() != 0 {
+				continue
+			}
+			if victim == nil || session.lastUsedTime().Before(victim.lastUsedTime()) {
+				victim = session
+			}
+		}
+		if victim == nil {
+			return
+		}
+		delete(p.sessions, victim.key)
+		victim.retire()
+	}
 }
 
 func (s *projectSession) project() tools.Project {
 	return tools.Project{Indexer: s.store, Summaries: s.summaries}
 }
 
+func (s *projectSession) touch() {
+	s.lastUsed.Store(time.Now().UnixNano())
+}
+
+func (s *projectSession) lastUsedTime() time.Time {
+	return time.Unix(0, s.lastUsed.Load())
+}
+
+func (s *projectSession) refCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.refs
+}
+
 func (s *projectSession) acquire() {
 	s.mu.Lock()
 	s.refs++
 	s.mu.Unlock()
+	s.touch()
 }
 
 func (s *projectSession) release() {
@@ -217,6 +421,7 @@ func (s *projectSession) release() {
 		s.closing = true
 	}
 	s.mu.Unlock()
+	s.touch()
 	if closeNow {
 		go s.close()
 	}
@@ -237,6 +442,7 @@ func (s *projectSession) retire() {
 
 func (s *projectSession) close() {
 	s.closeOnce.Do(func() {
+		defer close(s.done)
 		s.cancel()
 		if s.watcher != nil {
 			if err := s.watcher.Close(); err != nil {

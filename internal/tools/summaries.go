@@ -62,6 +62,7 @@ func (t *toolset) listStaleSummaries() mcp.Tool {
 			"include_dead": propBool("Include dead functions/methods (default false)"),
 		}),
 		Run: func(ctx context.Context, args map[string]any) (string, bool) {
+			t := t.forCall(ctx)
 			if t.summaries == nil {
 				return "summary cache is unavailable", true
 			}
@@ -105,7 +106,7 @@ func (t *toolset) getSummaryContext() mcp.Tool {
 			"symbol_ids": map[string]any{"type": "array", "maxItems": 25, "items": map[string]any{"type": "string"}, "description": "Batch symbol or canonical mod:/pkg:/file: IDs in any accepted identifier form (max 25)"},
 			"max_chars":  propInt("Batch output budget in characters (default 40000)"),
 		}),
-		Run: t.indexedCtx(func(ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
+		Run: t.indexedCtx(func(t *toolset, ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
 			if t.summaries == nil {
 				return "summary cache is unavailable", true
 			}
@@ -319,6 +320,7 @@ func (t *toolset) upsertSummaries() mcp.Tool {
 			"model_id": propString("Default model identifier for items"),
 		}, "items"),
 		Run: func(ctx context.Context, args map[string]any) (string, bool) {
+			t := t.forCall(ctx)
 			if t.summaries == nil {
 				return "summary cache is unavailable", true
 			}
@@ -363,6 +365,7 @@ func (t *toolset) getSummaryCoverage() mcp.Tool {
 			"module": propString("Optional module name"),
 		}),
 		Run: func(ctx context.Context, args map[string]any) (string, bool) {
+			t := t.forCall(ctx)
 			if t.summaries == nil {
 				return "summary cache is unavailable", true
 			}

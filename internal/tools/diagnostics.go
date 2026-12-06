@@ -37,6 +37,7 @@ func (t *toolset) diagnostics() mcp.Tool {
 			"include_tests": propBool("Include test-only diagnostics (default: true)"),
 		}),
 		Run: func(ctx context.Context, args map[string]any) (string, bool) {
+			t := t.forCall(ctx)
 			idx, waitErr := t.src.Wait(ctx)
 			if waitErr != nil {
 				if text, ok := indexingPayload(waitErr); ok {

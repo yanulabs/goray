@@ -29,6 +29,7 @@ func (t *toolset) runTests() mcp.Tool {
 			"run":      propString("Optional -run regex"),
 		}),
 		Run: func(ctx context.Context, args map[string]any) (string, bool) {
+			t := t.forCall(ctx)
 			cmdArgs, err := testCommandArgs(args, t.src.Status().BuildTags)
 			if err != nil {
 				return err.Error(), true
@@ -48,6 +49,7 @@ func (t *toolset) runLint() mcp.Tool {
 			"packages": propStringOrArray("Package pattern(s): a string, whitespace-separated patterns, or an array (default: ./...)"),
 		}),
 		Run: func(ctx context.Context, args map[string]any) (string, bool) {
+			t := t.forCall(ctx)
 			packages, err := commandPackages(args)
 			if err != nil {
 				return err.Error(), true
@@ -129,6 +131,7 @@ func (t *toolset) reindex() mcp.Tool {
 		Exclusive:   true,
 		InputSchema: object(nil),
 		Run: func(ctx context.Context, _ map[string]any) (string, bool) {
+			t := t.forCall(ctx)
 			if err := t.src.RebuildContext(ctx); err != nil {
 				return "reindex failed: " + err.Error(), true
 			}

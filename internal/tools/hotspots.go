@@ -25,7 +25,7 @@ func (t *toolset) hotspots() mcp.Tool {
 			"tracked_only":      propBool("Exclude git-untracked files/symbols (default: false)"),
 			"untested_only":     propBool("Only production functions unreachable from tests (target: func only)"),
 		}),
-		Run: t.indexed(func(idx *index.Index, args map[string]any) (string, bool) {
+		Run: t.indexed(func(t *toolset, idx *index.Index, args map[string]any) (string, bool) {
 			target := strArg(args, "target", "func")
 			switch target {
 			case "func", "file", "type":

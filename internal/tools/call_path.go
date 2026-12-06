@@ -18,7 +18,7 @@ func (t *toolset) findCallPath() mcp.Tool {
 			"max_paths":                  propInt("Max shortest paths to return (default: 3, max: 10)"),
 			"include_interface_dispatch": propBool("Include in-module interface dispatch edges (default: true)"),
 		}, "from", "to"),
-		Run: t.indexed(func(idx *index.Index, args map[string]any) (string, bool) {
+		Run: t.indexed(func(t *toolset, idx *index.Index, args map[string]any) (string, bool) {
 			from := strArg(args, "from", "")
 			to := strArg(args, "to", "")
 			if from == "" || to == "" {

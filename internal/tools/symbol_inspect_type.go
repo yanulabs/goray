@@ -49,7 +49,7 @@ func (t *toolset) inspectType() mcp.Tool {
 			"include_unexported": propBool("Include unexported fields, methods, constructors, and implementations (default: true)"),
 			"include_promoted":   propBool("Include fields and methods promoted from embedded types (default: true)"),
 		}, "symbol_id"),
-		Run: t.indexedCtx(func(ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
+		Run: t.indexedCtx(func(t *toolset, ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
 			sym, err := idx.SingleSymbol(symbolArg(args))
 			if err != nil {
 				return symbolErrorPayload(err), true

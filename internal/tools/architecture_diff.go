@@ -20,6 +20,7 @@ func (t *toolset) architectureDiff() mcp.Tool {
 			"fail_on":  propStringOrArray("Optional gate(s): cycles, dead_code, breaking_api, untested_hotspots"),
 		}),
 		Run: func(ctx context.Context, args map[string]any) (string, bool) {
+			t := t.forCall(ctx)
 			gates, err := failOnArg(args)
 			if err != nil {
 				return err.Error(), true
