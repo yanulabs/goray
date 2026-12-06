@@ -198,6 +198,8 @@ range; non-`EADDRINUSE` bind failures propagate unchanged.
 
 The report reflects the current index snapshot and summary cache. The live page reads `GET /api/report` every five seconds and updates in place, preserving the active view, filters, selection, and graph zoom. Polls send `If-None-Match`; unchanged snapshots return `304 Not Modified` with a stable `generated_at`, so idle pages do not re-encode or re-render the report. The initial index builds in the background. File edits trigger debounced rebuilds; incoming queries wait briefly for an in-flight rebuild or serve the last healthy snapshot while reporting `index_state`. Parse or type errors in production code never overwrite the last good snapshot; test-only compile errors are surfaced as warnings.
 
+The MCP `switch_project` tool repoints a running server at another module directory or `go.work` root without restarting it. The switch is serialized against other tool calls, starts indexing the new root in the background, and moves the report UI with it. The previous watcher and summary cache are closed after in-flight report requests finish. Switching requires per-root database paths; it is rejected when `--db`/`GORAY_DB` pins a single database file (the `:memory:` override is allowed).
+
 ### `export`
 
 ```sh
@@ -372,7 +374,7 @@ all tables live in that one database and no shared summary file is created.
 
 ## MCP tools
 
-Every tool advertises MCP `annotations`: read-only queries set `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, and `openWorldHint: false` so clients can auto-approve them. `upsert_summaries` and `reindex` are idempotent writers; `run_tests` and `run_lint` execute local commands.
+Every tool advertises MCP `annotations`: read-only queries set `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, and `openWorldHint: false` so clients can auto-approve them. `upsert_summaries`, `reindex`, and `switch_project` are idempotent writers; `run_tests` and `run_lint` execute local commands.
 
 ### Architecture and dependencies
 
@@ -417,6 +419,7 @@ Every tool advertises MCP `annotations`: read-only queries set `readOnlyHint: tr
 | `run_tests` | Run `go test -race -count=1` on string or array package patterns, forwarding server build tags |
 | `run_lint` | Run `golangci-lint run`, falling back to `go vet` |
 | `reindex` | Force a full index rebuild and working-state sync |
+| `switch_project` | Repoint the running server and report UI at another module or `go.work` root; serialized against other tool calls and rejected when a single database file is pinned |
 
 ## Layout
 

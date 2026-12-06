@@ -49,12 +49,15 @@ Anti-patterns:
 
 ## Tool catalog
 
-Every registered MCP tool and its critical parameters. All tools emit MCP `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint: false`); query tools set `readOnlyHint: true` so clients can auto-approve them, while `upsert_summaries`, `run_tests`, `run_lint`, and `reindex` are not read-only.
+Every registered MCP tool and its critical parameters. All tools emit MCP `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint: false`); query tools set `readOnlyHint: true` so clients can auto-approve them, while `switch_project`, `upsert_summaries`, `run_tests`, `run_lint`, and `reindex` are not read-only.
+
+`serve` always registers `switch_project`, but calls fail when the server is pinned to a single database file with `--db`/`GORAY_DB` (the `:memory:` override is allowed). Switching is serialized against every other tool: in-flight calls finish on the old root, new calls wait, then all tools and the report UI target the new root. The previous watcher and summary cache are closed once in-flight report requests release them.
 
 
 | Tool | Parameters |
 |---|---|
 | `project_info` | none. Readiness, counts, load errors, build mode, DB paths, available tool count. |
+| `switch_project` | `root_dir` (required: module directory, a subdirectory inside it, or a `go.work` root), `workspace` (default `false`; index every module in the active `go.work`). Atomically repoints every tool and the report UI at the new root. Indexing continues in the background; call `project_info` to check readiness. Returns `status`, `root_dir`, `previous_root_dir`, `workspace`, `index_state`, and DB paths. On failure the previous project stays active. |
 | `get_codebase_map` | `format` (`markdown` default, plus registered formats), `detail` (`compact` default, `full`), `summary_only` (default `false`), `top_modules` (default `15`; `0` = all), `sort_by` (`prod_loc` default, `fan_in`, `fan_out`), `tracked_only` (bool). Compact scorecard reports generated file/symbol/LOC rollups, accurate `untracked_files`, cached module summaries (`summary`, `sync_state`, `deps_changed`), plus `truncated`, `total_count`, and a fetch hint. |
 | `get_module_overview` | `module` (required: module name such as `payments` or `internal/index`, or `mod:` ID), `format`, `detail` (`compact` default, `full`), `include_generated` (default `false`), `tracked_only`. Compact returns package rollups, dependency edges, large files, top hotspots with `generated_omitted`, and the cached module summary when present. |
 | `get_dependency_graph` | `package` (optional package path or module name; omit to rank fan-in/fan-out), `direction` (`out` default, `in`, `both`), `depth` (default `2`), `format` (default `json`). |
@@ -83,6 +86,7 @@ Every registered MCP tool and its critical parameters. All tools emit MCP `annot
 ## Navigation & audit
 
 - Architecture: `get_codebase_map`, `get_module_overview`, `get_dependency_graph`, `explain_dependency`.
+- Scope: call `switch_project` to repoint the server at another module or `go.work` root instead of restarting the MCP server; wait for `project_info` to report `ready` before relying on counts.
 - Find code: `lookup_symbol` (returns `id` and `canonical_id`).
 - Inspect types: `inspect_type` for struct fields/tags/embeddings, promoted members, interface method sets and constraints, constructors, and type-level implementations. Use `include_promoted: false` for declared-only members and `include_unexported: false` for the public surface.
 - Understand calls: `get_references`, `get_call_graph`, `find_call_path`, `get_function_body`.

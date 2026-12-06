@@ -337,7 +337,11 @@ func (s *Store) rebuild(ctx context.Context, incremental bool) error {
 	s.mu.Unlock()
 
 	if err != nil {
-		s.log.Error("indexing failed", "err", err, "duration", duration)
+		if ctx.Err() != nil {
+			s.log.Info("indexing canceled", "duration", duration)
+		} else {
+			s.log.Error("indexing failed", "err", err, "duration", duration)
+		}
 	} else {
 		s.log.Info("indexing ready", "mode", mode, "affected_packages", affected, "packages", len(idx.Packages), "symbols", len(idx.Symbols), "duration", duration)
 	}

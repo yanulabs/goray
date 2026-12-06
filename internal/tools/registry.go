@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 
 	"github.com/yanulabs/goray/internal/cache"
 	"github.com/yanulabs/goray/internal/index"
@@ -21,6 +22,19 @@ type Indexer interface {
 	RebuildContext(context.Context) error
 }
 
+// Project binds the index and summary cache for one project root.
+type Project struct {
+	Indexer   Indexer
+	Summaries Summaries
+}
+
+// Switcher opens another project root and returns its live handles. The
+// implementation owns the lifecycle of the previous project (watcher, report
+// UI, and summary cache cleanup).
+type Switcher interface {
+	SwitchProject(ctx context.Context, path string, workspace bool) (Project, error)
+}
+
 // Summaries is the summary-cache capability required by the tools.
 type Summaries interface {
 	Enrich(context.Context, string) (json.RawMessage, cache.SyncState, bool, error)
@@ -33,18 +47,27 @@ type Summaries interface {
 }
 
 type toolset struct {
+	mu        sync.RWMutex
 	src       Indexer
 	formats   *render.Registry
 	summaries Summaries
+	switcher  Switcher
 	count     int
 }
 
 // New returns all tools in stable order.
 func New(src Indexer, formats *render.Registry, summaries Summaries) []mcp.Tool {
+	return NewWithSwitcher(src, formats, summaries, nil)
+}
+
+// NewWithSwitcher returns all tools, including switch_project when a switcher
+// is available. Every tool except switch_project holds a read lock for the
+// duration of its call, so a project switch is atomic for concurrent tools.
+func NewWithSwitcher(src Indexer, formats *render.Registry, summaries Summaries, switcher Switcher) []mcp.Tool {
 	if formats == nil {
 		formats = render.NewRegistry()
 	}
-	t := &toolset{src: src, formats: formats, summaries: summaries}
+	t := &toolset{src: src, formats: formats, summaries: summaries, switcher: switcher}
 	list := []mcp.Tool{
 		t.projectInfo(),
 		t.codebaseMap(),
@@ -72,8 +95,30 @@ func New(src Indexer, formats *render.Registry, summaries Summaries) []mcp.Tool 
 		t.runLint(),
 		t.reindex(),
 	}
+	if switcher != nil {
+		list = append(list, t.switchProject())
+	}
+	for i := range list {
+		if list[i].Name == "switch_project" {
+			continue
+		}
+		list[i] = t.guardRead(list[i])
+	}
 	t.count = len(list)
 	return list
+}
+
+// guardRead serializes tool calls against switch_project. The read lock is
+// held for the whole call because handlers may touch both the index source and
+// the summary cache after their initial Wait.
+func (t *toolset) guardRead(tool mcp.Tool) mcp.Tool {
+	run := tool.Run
+	tool.Run = func(ctx context.Context, args map[string]any) (string, bool) {
+		t.mu.RLock()
+		defer t.mu.RUnlock()
+		return run(ctx, args)
+	}
+	return tool
 }
 
 func indexingPayload(err error) (string, bool) {

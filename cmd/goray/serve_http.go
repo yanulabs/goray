@@ -141,9 +141,15 @@ func printServeBanner(w io.Writer, url string) {
 	_, _ = fmt.Fprintf(w, "\n  goray dev\n\n  ➜  Local:   %s\n  ➜  MCP:     stdio\n  ➜  Press Ctrl+C to stop\n\n", url)
 }
 
-func startReportServer(ctx context.Context, ln net.Listener, store *index.Store, summaries *cache.Cache, logger *slog.Logger) *http.Server {
+// reportProjectSource resolves the active project for each report request so
+// the live UI follows switch_project without restarting the HTTP server.
+type reportProjectSource interface {
+	ReportProject() (*index.Store, *cache.Cache, func())
+}
+
+func startReportServer(ctx context.Context, ln net.Listener, source reportProjectSource, logger *slog.Logger) *http.Server {
 	server := &http.Server{
-		Handler:           reportHandler(store, summaries, logger),
+		Handler:           reportHandlerFromSource(source, logger),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      5 * time.Minute,
@@ -214,10 +220,29 @@ func etagMatches(header, etag string) bool {
 	return false
 }
 
+type staticReportProjectSource struct {
+	store     *index.Store
+	summaries *cache.Cache
+}
+
+func (s staticReportProjectSource) ReportProject() (*index.Store, *cache.Cache, func()) {
+	return s.store, s.summaries, func() {}
+}
+
+// reportHandler is the single-project form used by tests and embedders.
 func reportHandler(store *index.Store, summaries *cache.Cache, logger *slog.Logger) http.Handler {
+	return reportHandlerFromSource(staticReportProjectSource{store: store, summaries: summaries}, logger)
+}
+
+func reportHandlerFromSource(source reportProjectSource, logger *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	snapshot := &reportSnapshot{}
 	build := func(ctx context.Context) (render.HTMLReport, string, error) {
+		store, summaries, release := source.ReportProject()
+		defer release()
+		if store == nil {
+			return render.HTMLReport{}, "", errors.New("no active project")
+		}
 		return snapshot.get(ctx, store, summaries)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

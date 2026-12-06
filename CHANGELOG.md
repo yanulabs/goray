@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `switch_project` MCP tool for runtime project switching. It resolves and opens another module or `go.work` root, starts indexing it in the background, and atomically repoints every subsequent tool call and the local report UI at the new root. Switches are serialized against in-flight tools, failed switches keep the previous project active, and retired watchers, indexes, and summary caches are closed after the report UI releases them. Switching is rejected when `--db`/`GORAY_DB` pins a single database file; `:memory:` remains allowed.
+
 ## [0.3.1] - 2026-12-05
 
 ### Fixed

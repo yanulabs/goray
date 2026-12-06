@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -13,12 +14,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/yanulabs/goray/internal/cache"
-	"github.com/yanulabs/goray/internal/index"
 	"github.com/yanulabs/goray/internal/mcp"
 	"github.com/yanulabs/goray/internal/render"
 	"github.com/yanulabs/goray/internal/tools"
-	"github.com/yanulabs/goray/internal/watch"
 )
 
 var serveValueFlags = map[string]bool{
@@ -96,10 +94,6 @@ func serveContext(ctx context.Context, opts serveOptions, stdin io.Reader, stdou
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	root, err := index.ResolveProjectRoot(opts.path, opts.workspace)
-	if err != nil {
-		return err
-	}
 	tags := buildTags(opts.tags)
 	level, err := parseLevel(opts.logLevel)
 	if err != nil {
@@ -108,21 +102,15 @@ func serveContext(ctx context.Context, opts serveOptions, stdin io.Reader, stdou
 	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: level}))
 	formats := render.NewRegistry()
 
-	dbPath, summaryDBPath, err := cache.ResolvePathsWithOptions(root, opts.dbPath, cache.PathOptions{
-		Tags: tags, Workspace: opts.workspace,
-	})
+	projects, err := newServeProjects(ctx, opts, tags, logger)
 	if err != nil {
 		return err
 	}
-	summaries, err := cache.OpenSplit(dbPath, summaryDBPath)
-	if err != nil {
-		return fmt.Errorf("open summary cache: %w", err)
+	defer projects.Close()
+	active := projects.Current()
+	if active == nil {
+		return errors.New("no active project")
 	}
-	defer func() {
-		if err := summaries.Close(); err != nil {
-			logger.Error("close summary cache", "err", err)
-		}
-	}()
 
 	listenCfg := listenConfig{
 		port: opts.port, portRange: opts.portRange, host: opts.host, strict: opts.strictPort,
@@ -154,44 +142,16 @@ func serveContext(ctx context.Context, opts serveOptions, stdin io.Reader, stdou
 		}
 	}
 
-	logger.Info("summary cache ready", "worktree_db", summaries.Path(), "summary_db", summaries.SummaryPath())
+	logger.Info("summary cache ready", "root", active.root, "worktree_db", active.summaries.Path(), "summary_db", active.summaries.SummaryPath())
 
-	store := index.NewStoreWithOptions(root, logger, index.BuildOptions{
-		Tags:             tags,
-		Workspace:        opts.workspace,
-		ReleaseArtifacts: !opts.retainPackages,
-	})
-	store.SetBuildHook(func(idx *index.Index) error {
-		return summaries.Sync(ctx, idx)
-	})
-	store.StartContext(ctx)
-	defer store.WaitForBuild()
-
-	reportServer := startReportServer(ctx, listener, store, summaries, logger)
+	reportServer := startReportServer(ctx, listener, projects, logger)
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
 		_ = reportServer.Shutdown(shutdownCtx)
 	}()
 
-	if !opts.noWatch {
-		watchRoots := []string{root}
-		if modules, err := index.WorkspaceModuleDirs(root); err == nil {
-			watchRoots = append(watchRoots, modules...)
-		} else if opts.workspace {
-			logger.Warn("resolve workspace modules for watching", "err", err)
-		}
-		watcher, err := watch.NewWithRoots(watchRoots, logger, func(paths []string) { store.MarkDirty(paths...) })
-		if err != nil {
-			logger.Warn("file watcher unavailable", "err", err)
-		} else {
-			defer func() { _ = watcher.Close() }()
-			store.StartAutoRebuild(ctx)
-			defer store.WaitForAuto()
-		}
-	}
-
-	server := mcp.NewServer(stdin, stdout, tools.New(store, formats, summaries))
+	server := mcp.NewServer(stdin, stdout, tools.NewWithSwitcher(active.store, formats, active.summaries, projects))
 	server.SetVersion(buildVersion())
 	err = server.Serve(ctx)
 	// Serve can return while ctx is still alive (stdin EOF or MCP shutdown).
