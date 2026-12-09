@@ -16,7 +16,7 @@ import {
   type GraphNodeMeta,
   type ReportCounts,
 } from "./lib/derive";
-import { fetchLiveReport, readEmbeddedReport, type ReportSource } from "./lib/data";
+import { fetchLiveReport, fetchProjectInfo, readEmbeddedReport, switchProject, type ReportSource } from "./lib/data";
 import {
   analyzeGraph,
   findHubs,
@@ -24,6 +24,7 @@ import {
   type GraphFilterReason,
   type HiddenGraphNode,
 } from "./lib/graphLayout";
+import type { ProjectInfo } from "./types/project";
 import type { GraphScope, ReportGraph, ReportGraphNode, ViewMode } from "./types/report";
 
 const embeddedSource = readEmbeddedReport();
@@ -110,6 +111,10 @@ export default function App() {
   const [liveStatus, setLiveStatus] = useState<LiveStatus>(
     embeddedSource === null ? "connecting" : embeddedSource.live ? "live" : "static",
   );
+  const [project, setProject] = useState<ProjectInfo | null>(null);
+  const [projectBusy, setProjectBusy] = useState(false);
+  const [projectError, setProjectError] = useState<string | null>(null);
+  const [reportRefresh, setReportRefresh] = useState(0);
   const [retry, setRetry] = useState(0);
   const [theme, setTheme] = useState<"light" | "dark">(readTheme);
   const [view, setView] = useState<ViewMode>("graph");
@@ -397,12 +402,45 @@ export default function App() {
         });
     };
     const timer = window.setInterval(poll, 5000);
+    poll();
     return () => {
       cancelled = true;
       window.clearInterval(timer);
       pollAbortRef.current?.abort();
       pollAbortRef.current = null;
       pollInFlightRef.current = false;
+    };
+  }, [source === null, source?.live, reportRefresh]);
+
+  useEffect(() => {
+    if (source === null || !source.live) {
+      return;
+    }
+    let cancelled = false;
+    let controller: AbortController | null = null;
+    const poll = () => {
+      if (document.hidden) {
+        return;
+      }
+      controller?.abort();
+      controller = new AbortController();
+      fetchProjectInfo({ signal: controller.signal })
+        .then((info) => {
+          if (!cancelled) {
+            setProject(info);
+          }
+        })
+        .catch(() => {
+          // Static exports and older servers do not expose /api/project.
+          // Keep the last known state across transient polling failures.
+        });
+    };
+    poll();
+    const timer = window.setInterval(poll, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      controller?.abort();
     };
   }, [source === null, source?.live]);
 
@@ -439,6 +477,23 @@ export default function App() {
           setScope("packages");
         }
       }
+    }
+  };
+
+  const handleSwitchProject = async (rootDir: string, workspace: boolean) => {
+    setProjectBusy(true);
+    setProjectError(null);
+    try {
+      const info = await switchProject(rootDir, workspace);
+      setProject(info);
+      etagRef.current = null;
+      setReportRefresh((current) => current + 1);
+    } catch (switchError) {
+      const message = switchError instanceof Error ? switchError.message : String(switchError);
+      setProjectError(message);
+      throw switchError;
+    } finally {
+      setProjectBusy(false);
     }
   };
 
@@ -489,6 +544,10 @@ cd web && npm run dev`}
         theme={theme}
         onToggleTheme={() => setTheme((current) => (current === "dark" ? "light" : "dark"))}
         onOpenPalette={() => setPaletteOpen(true)}
+        project={project}
+        projectBusy={projectBusy}
+        projectError={projectError}
+        onSwitchProject={handleSwitchProject}
       />
       <MetricStrip counts={counts} />
 

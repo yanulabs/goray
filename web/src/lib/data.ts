@@ -1,4 +1,5 @@
 import type { Report } from "../types/report";
+import type { ProjectInfo } from "../types/project";
 
 const DATA_SCRIPT_ID = "goray-data";
 
@@ -94,4 +95,69 @@ export async function fetchLiveReport(options: LiveReportOptions = {}): Promise<
     throw new Error("report endpoint returned an invalid payload");
   }
   return { report, etag: response.headers.get("ETag") };
+}
+
+function parseProjectInfo(value: unknown): ProjectInfo | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  if (
+    typeof value.root_dir !== "string" ||
+    typeof value.index_state !== "string" ||
+    typeof value.switch_enabled !== "boolean" ||
+    !Array.isArray(value.recent)
+  ) {
+    return null;
+  }
+  return value as unknown as ProjectInfo;
+}
+
+export interface ProjectInfoOptions {
+  signal?: AbortSignal;
+}
+
+export async function fetchProjectInfo(options: ProjectInfoOptions = {}): Promise<ProjectInfo | null> {
+  const response = await fetch("/api/project", {
+    cache: "no-store",
+    headers: { Accept: "application/json" },
+    signal: options.signal,
+  });
+  if (!response.ok) {
+    throw new Error(`project endpoint returned HTTP ${response.status}`);
+  }
+  const info = parseProjectInfo((await response.json()) as unknown);
+  if (!info) {
+    throw new Error("project endpoint returned an invalid payload");
+  }
+  return info;
+}
+
+export async function switchProject(
+  rootDir: string,
+  workspace: boolean,
+  options: ProjectInfoOptions = {},
+): Promise<ProjectInfo> {
+  const response = await fetch("/api/project/switch", {
+    method: "POST",
+    cache: "no-store",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ root_dir: rootDir, workspace }),
+    signal: options.signal,
+  });
+  const body = (await response.json().catch(() => null)) as unknown;
+  if (!response.ok) {
+    const message =
+      isRecord(body) && typeof body.error === "string"
+        ? body.error
+        : `switch endpoint returned HTTP ${response.status}`;
+    throw new Error(message);
+  }
+  const info = parseProjectInfo(body);
+  if (!info) {
+    throw new Error("switch endpoint returned an invalid payload");
+  }
+  return info;
 }

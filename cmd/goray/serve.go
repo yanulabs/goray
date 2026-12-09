@@ -38,6 +38,10 @@ type serveOptions struct {
 	noWatch        bool
 	retainPackages bool
 	open           bool
+	reportSwitch   bool
+	// reportSwitchSet distinguishes an explicit --report-switch=false (or
+	// GORAY_REPORT_SWITCH=false) from the loopback default.
+	reportSwitchSet bool
 }
 
 func parseServeArgs(args []string) (serveOptions, error) {
@@ -56,10 +60,19 @@ func parseServeArgs(args []string) (serveOptions, error) {
 	fs.BoolVar(&opts.noWatch, "no-watch", false, "disable watching")
 	fs.BoolVar(&opts.retainPackages, "retain-packages", false, "retain type-checked packages for faster incremental rebuilds (uses more memory)")
 	fs.BoolVar(&opts.open, "open", false, "open local report")
+	fs.BoolVar(&opts.reportSwitch, "report-switch", envBool("GORAY_REPORT_SWITCH", false), "enable project switching in the report UI (default: loopback only)")
 	positionals, err := parseFlagSet(fs, args)
 	if err != nil {
 		return serveOptions{}, err
 	}
+	if _, ok := os.LookupEnv("GORAY_REPORT_SWITCH"); ok {
+		opts.reportSwitchSet = true
+	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "report-switch" {
+			opts.reportSwitchSet = true
+		}
+	})
 	if opts.port < 0 || opts.port > 65535 {
 		return serveOptions{}, usagef("--port must be between 0 and 65535")
 	}
@@ -74,6 +87,20 @@ func parseServeArgs(args []string) (serveOptions, error) {
 		return serveOptions{}, err
 	}
 	return opts, nil
+}
+
+// reportSwitchEnabled enables the browser mutation endpoint by default on
+// loopback binds. Any non-loopback bind requires an explicit --report-switch
+// (or GORAY_REPORT_SWITCH=true); an explicit false disables loopback too.
+func reportSwitchEnabled(opts serveOptions) bool {
+	if opts.reportSwitchSet {
+		return opts.reportSwitch
+	}
+	host := opts.host
+	if host == "" {
+		host = defaultServeHost
+	}
+	return isLoopbackHost(host)
 }
 
 func runServe(args []string, stderr io.Writer, opener func(string) error) error {
@@ -127,6 +154,10 @@ func serveContext(ctx context.Context, opts serveOptions, stdin io.Reader, stdou
 	if !isLoopbackHost(opts.host) {
 		_, _ = fmt.Fprintf(stderr, "  warning: binding non-loopback host %s; the report UI is network-accessible\n", opts.host)
 	}
+	switchEnabled := reportSwitchEnabled(opts)
+	if !isLoopbackHost(opts.host) && switchEnabled {
+		_, _ = fmt.Fprintln(stderr, "  warning: report project switching is enabled on a non-loopback bind")
+	}
 	printServeBanner(stderr, url)
 	_, _ = fmt.Fprintf(stderr, "  GORAY_REPORT_URL=%s\n", url)
 	if opts.portFile != "" {
@@ -144,7 +175,7 @@ func serveContext(ctx context.Context, opts serveOptions, stdin io.Reader, stdou
 
 	logger.Info("summary cache ready", "root", active.root, "worktree_db", active.summaries.Path(), "summary_db", active.summaries.SummaryPath())
 
-	reportServer := startReportServer(ctx, listener, projects, logger)
+	reportServer := startReportServer(ctx, listener, projects, logger, reportHandlerOptions{switchEnabled: switchEnabled})
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()

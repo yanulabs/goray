@@ -21,6 +21,11 @@ const (
 	defaultMaxProjectSessions        = 8
 	defaultProjectSessionIdleTimeout = 5 * time.Minute
 	defaultProjectSessionSweep       = 30 * time.Second
+
+	// maxRecentProjects bounds the in-memory project selector history. The list
+	// is never persisted and only contains roots the server was explicitly asked
+	// to open.
+	maxRecentProjects = 8
 )
 
 var errProjectsClosed = errors.New("project manager is closed")
@@ -28,7 +33,9 @@ var errProjectsClosed = errors.New("project manager is closed")
 // serveProjects owns the active project session and a bounded cache of
 // per-root sessions. Sessions are reference-counted so a per-call override or
 // the report UI can finish an in-flight request before the session's watcher
-// and summary cache are closed.
+// and summary cache are closed. It also keeps a bounded, in-memory history for
+// the report project selector; only roots the server was explicitly asked to
+// open are recorded.
 type serveProjects struct {
 	ctx            context.Context
 	logger         *slog.Logger
@@ -44,6 +51,8 @@ type serveProjects struct {
 	active   *projectSession
 	sessions map[sessionKey]*projectSession
 	closed   bool
+
+	recent []reportRecentProject
 
 	maxSessions   int
 	idleTimeout   time.Duration
@@ -107,6 +116,7 @@ func newServeProjects(ctx context.Context, opts serveOptions, tags []string, log
 	projects.sessions[session.key] = session
 	projects.active = session
 	projects.startSweeper()
+	projects.rememberLocked(root, opts.workspace)
 	return projects, nil
 }
 
@@ -260,6 +270,7 @@ func (p *serveProjects) SwitchProject(_ context.Context, path string, workspace 
 		return tools.Project{}, errProjectsClosed
 	}
 	if p.active != nil && p.active.key == key {
+		p.rememberLocked(root, workspace)
 		return p.active.project(), nil
 	}
 	next, err := p.sessionLocked(root, workspace)
@@ -267,9 +278,57 @@ func (p *serveProjects) SwitchProject(_ context.Context, path string, workspace 
 		return tools.Project{}, err
 	}
 	p.active = next
+	p.rememberLocked(root, workspace)
 	p.evictOverflowLocked()
 	next.release()
 	return next.project(), nil
+}
+
+// ReportProjectState describes the active root for the browser project
+// selector. It never waits for indexing, so the header can render the new root
+// immediately after a switch even while the report snapshot is still building.
+func (p *serveProjects) ReportProjectState() reportProjectState {
+	p.mu.RLock()
+	session := p.active
+	recent := append([]reportRecentProject(nil), p.recent...)
+	p.mu.RUnlock()
+	if recent == nil {
+		recent = []reportRecentProject{}
+	}
+	if session == nil {
+		return reportProjectState{Recent: recent}
+	}
+	status := session.store.Status()
+	return reportProjectState{
+		RootDir:    session.root,
+		Workspace:  session.workspace,
+		IndexState: status.IndexState,
+		Indexing:   status.Indexing,
+		Ready:      status.Ready,
+		ModulePath: status.ModulePath,
+		LastError:  status.LastError,
+		Recent:     recent,
+	}
+}
+
+// rememberLocked promotes a root to the front of the bounded recent list. The
+// caller must hold p.mu (or be the sole owner during construction).
+func (p *serveProjects) rememberLocked(root string, workspace bool) {
+	if root == "" {
+		return
+	}
+	next := make([]reportRecentProject, 0, len(p.recent)+1)
+	next = append(next, reportRecentProject{RootDir: root, Workspace: workspace})
+	for _, entry := range p.recent {
+		if entry.RootDir == root && entry.Workspace == workspace {
+			continue
+		}
+		next = append(next, entry)
+		if len(next) == maxRecentProjects {
+			break
+		}
+	}
+	p.recent = next
 }
 
 // ReportProject returns the active stores plus a release function the report

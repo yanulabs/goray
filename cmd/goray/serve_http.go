@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ import (
 	"github.com/yanulabs/goray/internal/index"
 	"github.com/yanulabs/goray/internal/render"
 	"github.com/yanulabs/goray/internal/report"
+	"github.com/yanulabs/goray/internal/tools"
 )
 
 const (
@@ -145,11 +148,54 @@ func printServeBanner(w io.Writer, url string) {
 // the live UI follows switch_project without restarting the HTTP server.
 type reportProjectSource interface {
 	ReportProject() (*index.Store, *cache.Cache, func())
+	ReportProjectState() reportProjectState
 }
 
-func startReportServer(ctx context.Context, ln net.Listener, source reportProjectSource, logger *slog.Logger) *http.Server {
+// reportProjectSwitcher is implemented by serveProjects. The browser mutation
+// endpoint is only wired when the serve bind opts in to it.
+type reportProjectSwitcher interface {
+	SwitchProject(ctx context.Context, path string, workspace bool) (tools.Project, error)
+}
+
+// reportRecentProject is one entry in the in-memory project selector history.
+type reportRecentProject struct {
+	RootDir   string `json:"root_dir"`
+	Workspace bool   `json:"workspace"`
+}
+
+// reportProjectState is the small, non-blocking payload behind /api/project.
+// The report payload itself only exists after indexing completes; this state
+// lets the header show the new root and its initializing/rebuilding progress
+// while the previous graph remains on screen.
+type reportProjectState struct {
+	RootDir         string                `json:"root_dir"`
+	Workspace       bool                  `json:"workspace"`
+	IndexState      index.State           `json:"index_state"`
+	Indexing        bool                  `json:"indexing"`
+	Ready           bool                  `json:"ready"`
+	ModulePath      string                `json:"module_path,omitempty"`
+	LastError       string                `json:"last_error,omitempty"`
+	SwitchEnabled   bool                  `json:"switch_enabled"`
+	PreviousRootDir string                `json:"previous_root_dir,omitempty"`
+	Recent          []reportRecentProject `json:"recent"`
+}
+
+type reportHandlerOptions struct {
+	switchEnabled bool
+}
+
+type projectSwitchRequest struct {
+	RootDir   string `json:"root_dir"`
+	Workspace bool   `json:"workspace"`
+}
+
+type errorResponse struct {
+	Error string `json:"error"`
+}
+
+func startReportServer(ctx context.Context, ln net.Listener, source reportProjectSource, logger *slog.Logger, options reportHandlerOptions) *http.Server {
 	server := &http.Server{
-		Handler:           reportHandlerFromSource(source, logger),
+		Handler:           reportHandlerFromSource(source, logger, options),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      5 * time.Minute,
@@ -171,7 +217,9 @@ func startReportServer(ctx context.Context, ln net.Listener, source reportProjec
 
 type reportSnapshot struct {
 	mu         sync.Mutex
+	store      *index.Store
 	idx        *index.Index
+	root       string
 	generation uint64
 	built      bool
 	data       render.HTMLReport
@@ -179,8 +227,10 @@ type reportSnapshot struct {
 }
 
 // get returns the assembled report plus an ETag keyed by the immutable index
-// snapshot and the summary-cache generation. Unchanged snapshots keep their
-// original GeneratedAt so clients can detect a true no-op poll.
+// snapshot, active root, and summary-cache generation. Unchanged snapshots
+// keep their original GeneratedAt so clients can detect a true no-op poll.
+// Keying the cache on the root makes a switch_project invalidate immediately
+// even if a store or index pointer is ever reused.
 func (c *reportSnapshot) get(ctx context.Context, store *index.Store, summaries *cache.Cache) (render.HTMLReport, string, error) {
 	idx, err := store.Wait(ctx)
 	if err != nil {
@@ -190,23 +240,24 @@ func (c *reportSnapshot) get(ctx context.Context, store *index.Store, summaries 
 	if summaries != nil {
 		generation = summaries.Generation()
 	}
+	root := idx.RootDir
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.built && c.idx == idx && c.generation == generation {
+	if c.built && c.store == store && c.idx == idx && c.root == root && c.generation == generation {
 		return c.data, c.etag, nil
 	}
 	data, err := report.BuildFromCache(ctx, idx, summaries)
 	if err != nil {
 		return render.HTMLReport{}, "", err
 	}
-	c.idx, c.generation, c.data, c.built = idx, generation, data, true
-	c.etag = reportETag(idx, generation)
+	c.store, c.idx, c.root, c.generation, c.data, c.built = store, idx, root, generation, data, true
+	c.etag = reportETag(root, idx.BuiltAt, generation)
 	return data, c.etag, nil
 }
 
-func reportETag(idx *index.Index, generation uint64) string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%d", idx.RootDir, idx.BuiltAt.UnixNano(), generation)))
+func reportETag(root string, builtAt time.Time, generation uint64) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%d", root, builtAt.UnixNano(), generation)))
 	return `"` + hex.EncodeToString(sum[:16]) + `"`
 }
 
@@ -229,12 +280,34 @@ func (s staticReportProjectSource) ReportProject() (*index.Store, *cache.Cache, 
 	return s.store, s.summaries, func() {}
 }
 
-// reportHandler is the single-project form used by tests and embedders.
-func reportHandler(store *index.Store, summaries *cache.Cache, logger *slog.Logger) http.Handler {
-	return reportHandlerFromSource(staticReportProjectSource{store: store, summaries: summaries}, logger)
+func (s staticReportProjectSource) ReportProjectState() reportProjectState {
+	return projectStateFromStore(s.store)
 }
 
-func reportHandlerFromSource(source reportProjectSource, logger *slog.Logger) http.Handler {
+// projectStateFromStore is the read-only fallback for embedders and tests that
+// use a single store rather than serveProjects.
+func projectStateFromStore(store *index.Store) reportProjectState {
+	if store == nil {
+		return reportProjectState{Recent: []reportRecentProject{}}
+	}
+	status := store.Status()
+	recent := make([]reportRecentProject, 0, 1)
+	if status.RootDir != "" {
+		recent = append(recent, reportRecentProject{RootDir: status.RootDir, Workspace: status.Workspace})
+	}
+	return reportProjectState{
+		RootDir: status.RootDir, Workspace: status.Workspace,
+		IndexState: status.IndexState, Indexing: status.Indexing, Ready: status.Ready,
+		ModulePath: status.ModulePath, LastError: status.LastError, Recent: recent,
+	}
+}
+
+// reportHandler is the single-project form used by tests and embedders.
+func reportHandler(store *index.Store, summaries *cache.Cache, logger *slog.Logger) http.Handler {
+	return reportHandlerFromSource(staticReportProjectSource{store: store, summaries: summaries}, logger, reportHandlerOptions{})
+}
+
+func reportHandlerFromSource(source reportProjectSource, logger *slog.Logger, options reportHandlerOptions) http.Handler {
 	mux := http.NewServeMux()
 	snapshot := &reportSnapshot{}
 	build := func(ctx context.Context) (render.HTMLReport, string, error) {
@@ -308,9 +381,117 @@ func reportHandlerFromSource(source reportProjectSource, logger *slog.Logger) ht
 			logger.Warn("report API encode failed", "err", err)
 		}
 	})
+	mux.HandleFunc("/api/project", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/project" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		state := source.ReportProjectState()
+		state.SwitchEnabled = options.switchEnabled
+		writeJSON(w, r, http.StatusOK, state)
+	})
+	mux.HandleFunc("/api/project/switch", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/project/switch" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST")
+			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		if !options.switchEnabled {
+			writeJSONError(w, http.StatusForbidden, "project switching is disabled; on non-loopback hosts restart goray with --report-switch")
+			return
+		}
+		if !requestIsSameOrigin(r) {
+			writeJSONError(w, http.StatusForbidden, "cross-origin project switch rejected")
+			return
+		}
+		if !requestHasJSONContentType(r) {
+			writeJSONError(w, http.StatusUnsupportedMediaType, "content type must be application/json")
+			return
+		}
+		switcher, ok := source.(reportProjectSwitcher)
+		if !ok {
+			writeJSONError(w, http.StatusForbidden, "project switching is unavailable in this server")
+			return
+		}
+		var request projectSwitchRequest
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&request); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid switch request: "+err.Error())
+			return
+		}
+		if strings.TrimSpace(request.RootDir) == "" {
+			writeJSONError(w, http.StatusBadRequest, "root_dir is required")
+			return
+		}
+		previous := source.ReportProjectState()
+		if _, err := switcher.SwitchProject(r.Context(), request.RootDir, request.Workspace); err != nil {
+			logger.Warn("report project switch failed", "root", request.RootDir, "err", err)
+			writeJSONError(w, http.StatusBadRequest, "switch failed: "+err.Error())
+			return
+		}
+		state := source.ReportProjectState()
+		state.SwitchEnabled = true
+		state.PreviousRootDir = previous.RootDir
+		logger.Info("report project switched", "root", state.RootDir, "previous_root", previous.RootDir, "workspace", state.Workspace)
+		writeJSON(w, r, http.StatusOK, state)
+	})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = io.WriteString(w, "ok\n")
 	})
 	return mux
+}
+
+func writeJSON(w http.ResponseWriter, r *http.Request, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	if r.Method == http.MethodHead {
+		return
+	}
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeJSONError(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(errorResponse{Error: message})
+}
+
+// requestHasJSONContentType blocks simple cross-site form posts; the project
+// selector itself always sends application/json.
+func requestHasJSONContentType(r *http.Request) bool {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && mediaType == "application/json"
+}
+
+// requestIsSameOrigin rejects browser mutations from another origin while
+// allowing non-browser clients such as curl (no Origin header).
+func requestIsSameOrigin(r *http.Request) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return strings.EqualFold(parsed.Scheme, scheme) && strings.EqualFold(parsed.Host, r.Host)
 }
