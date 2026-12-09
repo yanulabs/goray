@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
 ### Added
 
 - `switch_project` MCP tool for runtime project switching. It resolves and opens another module or `go.work` root, starts indexing it in the background, and atomically repoints every subsequent tool call and the local report UI at the new root. Switches are serialized against in-flight tools, failed switches keep the previous project active, and retired watchers, indexes, and summary caches are closed after the report UI releases them.
@@ -158,7 +160,8 @@ Initial public release.
 - Large report graphs no longer crash ELK after post-compaction.
 - Nil method packages no longer panic interface-dispatch registration.
 
-[Unreleased]: https://github.com/yanulabs/goray/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/yanulabs/goray/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/yanulabs/goray/releases/tag/v0.4.0
 [0.3.1]: https://github.com/yanulabs/goray/releases/tag/v0.3.1
 [0.3.0]: https://github.com/yanulabs/goray/releases/tag/v0.3.0
 [0.2.0]: https://github.com/yanulabs/goray/releases/tag/v0.2.0
