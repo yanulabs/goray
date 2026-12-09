@@ -93,7 +93,9 @@ Releases use Semantic Versioning and are published from annotated tags.
    git push origin v0.1.0
    ```
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`, which verifies the tree and publishes GoReleaser archives and `checksums.txt` for Linux, macOS, and Windows on amd64/arm64.
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which verifies the tree and publishes GoReleaser archives and `checksums.txt` for Linux, macOS, and Windows on amd64/arm64. It then generates `Formula/goray.rb` with `scripts/homebrew-formula`, publishes it to [`yanulabs/homebrew-tap`](https://github.com/yanulabs/homebrew-tap), and audits the published formula on macOS.
+
+The Homebrew step requires the `HOMEBREW_TAP_GITHUB_TOKEN` repository secret: a fine-grained personal access token with `Contents: Read and write` access to the tap repository only. The default `GITHUB_TOKEN` is scoped to this repository and cannot push to another one. Configure the secret before pushing a release tag; without it, the release fails while publishing the formula.
 
 ## Reporting security issues
 
