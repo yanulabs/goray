@@ -200,7 +200,7 @@ range; non-`EADDRINUSE` bind failures propagate unchanged.
 
 The report reflects the current index snapshot and summary cache. The live page reads `GET /api/report` every five seconds and updates in place, preserving the active view, filters, selection, and graph zoom. Polls send `If-None-Match`; unchanged snapshots return `304 Not Modified` with a stable `generated_at`, so idle pages do not re-encode or re-render the report. The initial index builds in the background. File edits trigger debounced rebuilds; incoming queries wait briefly for an in-flight rebuild or serve the last healthy snapshot while reporting `index_state`. Parse or type errors in production code never overwrite the last good snapshot; test-only compile errors are surfaced as warnings.
 
-The MCP `switch_project` tool repoints a running server at another module directory or `go.work` root without restarting it. The switch is serialized against other tool calls, starts indexing the new root in the background, and moves the report UI with it. The previous watcher and summary cache are closed after in-flight report requests finish. Switching requires per-root database paths; it is rejected when `--db`/`GORAY_DB` pins a single database file (the `:memory:` override is allowed).
+The MCP `switch_project` tool repoints a running server at another module directory or `go.work` root without restarting it. The switch is serialized against other tool calls, starts indexing the new root in the background, and moves the report UI with it. The previous watcher and summary cache are closed after in-flight report requests finish. With `--db`/`GORAY_DB`, the pinned database keeps one working snapshot per canonical root and shares summary tables, so switching preserves both roots' working state. The `:memory:` override creates a fresh database per session.
 
 Every project-scoped MCP tool (all tools except `switch_project`) also accepts optional `root_dir` and `workspace` arguments for a one-call override. The override resolves or reuses a cached session for that root without changing the default root reported by `project_info` or shown by the report UI. Omitting `root_dir` targets the active root; `workspace` alone reinterprets the active root as a `go.work` workspace. The server keeps up to 8 sessions and closes non-active sessions after 5 minutes idle, or sooner when the cache is full.
 
@@ -354,6 +354,11 @@ immediately reusable across branches.
 
 `--db` and `GORAY_DB` (including `:memory:`) switch to single-database mode:
 all tables live in that one database and no shared summary file is created.
+Pinned databases scope `working_symbols` and `working_edges` by
+`canonical_root`, so one file can hold working snapshots for several project
+roots while summary tables stay shared; schema v3 migrates existing working
+rows from `cache_meta.canonical_root`. `:memory:` remains per cache handle, so
+each project switch starts with an empty working database.
 
 * **Concurrency:** the summary database is attached per SQLite connection with
   WAL and a 5000 ms busy timeout. Working-state syncs never write summary
@@ -425,7 +430,7 @@ Every tool advertises MCP `annotations`: read-only queries set `readOnlyHint: tr
 | `run_tests` | Run `go test -race -count=1` on string or array package patterns, forwarding server build tags |
 | `run_lint` | Run `golangci-lint run`, falling back to `go vet` |
 | `reindex` | Force a full index rebuild and working-state sync |
-| `switch_project` | Repoint the running server and report UI at another module or `go.work` root; serialized against other tool calls and rejected when a single database file is pinned |
+| `switch_project` | Repoint the running server and report UI at another module or `go.work` root; serialized against other tool calls and keeps one working snapshot per root when a database file is pinned |
 
 ## Layout
 

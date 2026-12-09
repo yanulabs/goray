@@ -61,7 +61,15 @@ func (c *Cache) Stats(ctx context.Context) (Stats, error) {
 		{"symbol_history", c.summaryTable("symbol_history")},
 	} {
 		var count int
-		if err := c.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table.ref).Scan(&count); err != nil {
+		query := "SELECT COUNT(*) FROM " + table.ref
+		args := []any(nil)
+		if table.name == "working_symbols" || table.name == "working_edges" {
+			if where, rootArgs := c.rootCondition(""); where != "" {
+				query += " WHERE " + where
+				args = rootArgs
+			}
+		}
+		if err := c.db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
 			return Stats{}, err
 		}
 		stats.Tables[table.name] = count
@@ -70,24 +78,48 @@ func (c *Cache) Stats(ctx context.Context) (Stats, error) {
 	stats.CachedSummaries = stats.Tables["summary_cache"]
 	stats.SymbolHistory = stats.Tables["symbol_history"]
 
-	if err := scanCounts(ctx, c, "SELECT kind, COUNT(*) FROM working_symbols GROUP BY kind", stats.WorkingSymbolsByKind); err != nil {
+	for _, group := range []struct {
+		column string
+		target map[string]int
+	}{
+		{"kind", stats.WorkingSymbolsByKind},
+		{"module_name", stats.WorkingSymbolsByModule},
+	} {
+		query := "SELECT " + group.column + ", COUNT(*) FROM working_symbols"
+		var args []any
+		if where, rootArgs := c.rootCondition(""); where != "" {
+			query += " WHERE " + where
+			args = rootArgs
+		}
+		if err := scanCounts(ctx, c, query+" GROUP BY "+group.column, group.target, args...); err != nil {
+			return Stats{}, err
+		}
+	}
+	workingWhere, workingArgs := c.rootCondition("")
+	eligibleQuery := "SELECT COUNT(*) FROM working_symbols WHERE is_eligible = 1"
+	deadQuery := "SELECT COUNT(*) FROM working_symbols WHERE is_dead = 1"
+	if workingWhere != "" {
+		eligibleQuery += " AND " + workingWhere
+		deadQuery += " AND " + workingWhere
+	}
+	if err := c.db.QueryRowContext(ctx, eligibleQuery, workingArgs...).Scan(&stats.EligibleSymbols); err != nil {
 		return Stats{}, err
 	}
-	if err := scanCounts(ctx, c, "SELECT module_name, COUNT(*) FROM working_symbols GROUP BY module_name", stats.WorkingSymbolsByModule); err != nil {
-		return Stats{}, err
-	}
-	if err := c.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM working_symbols WHERE is_eligible = 1").Scan(&stats.EligibleSymbols); err != nil {
-		return Stats{}, err
-	}
-	if err := c.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM working_symbols WHERE is_dead = 1").Scan(&stats.DeadSymbols); err != nil {
+	if err := c.db.QueryRowContext(ctx, deadQuery, workingArgs...).Scan(&stats.DeadSymbols); err != nil {
 		return Stats{}, err
 	}
 	if err := scanCounts(ctx, c, "SELECT kind, COUNT(*) FROM "+c.summaryTable("summary_cache")+" GROUP BY kind", stats.CachedSummariesByKind); err != nil {
 		return Stats{}, err
 	}
 
-	stateQuery := "SELECT state, COUNT(*) FROM (SELECT " + c.stateExpr() + " AS state FROM working_symbols w WHERE w.is_eligible = 1) GROUP BY state"
-	rows, err := c.db.QueryContext(ctx, stateQuery, PromptVersion, PromptVersion, PromptVersion, PromptVersion)
+	stateQuery := "SELECT state, COUNT(*) FROM (SELECT " + c.stateExpr() + " AS state FROM working_symbols w WHERE w.is_eligible = 1"
+	stateArgs := []any{PromptVersion, PromptVersion, PromptVersion, PromptVersion}
+	if workingWhere != "" {
+		stateQuery += " AND " + workingWhere
+		stateArgs = append(stateArgs, workingArgs...)
+	}
+	stateQuery += ") GROUP BY state"
+	rows, err := c.db.QueryContext(ctx, stateQuery, stateArgs...)
 	if err != nil {
 		return Stats{}, err
 	}
@@ -150,8 +182,8 @@ func (c *Cache) schemaVersion(ctx context.Context) (int, error) {
 	return version, nil
 }
 
-func scanCounts(ctx context.Context, c *Cache, query string, target map[string]int) error {
-	rows, err := c.db.QueryContext(ctx, query)
+func scanCounts(ctx context.Context, c *Cache, query string, target map[string]int, args ...any) error {
+	rows, err := c.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}

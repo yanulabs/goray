@@ -7,13 +7,19 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 )
 
 // StateOf classifies one working symbol.
 func (c *Cache) StateOf(ctx context.Context, id string) (SyncState, error) {
 	var state string
-	err := c.db.QueryRowContext(ctx, "SELECT "+c.stateExpr()+" FROM working_symbols w WHERE w.id = ?",
-		PromptVersion, PromptVersion, PromptVersion, PromptVersion, id).Scan(&state)
+	query := "SELECT " + c.stateExpr() + " FROM working_symbols w WHERE w.id = ?"
+	args := []any{PromptVersion, PromptVersion, PromptVersion, PromptVersion, id}
+	if where, rootArgs := c.rootCondition("w"); where != "" {
+		query += " AND " + where
+		args = append(args, rootArgs...)
+	}
+	err := c.db.QueryRowContext(ctx, query, args...).Scan(&state)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("symbol not found: %s", id)
 	}
@@ -34,6 +40,10 @@ func (c *Cache) ListStale(ctx context.Context, filter StaleFilter) ([]StaleSymbo
 		"SELECT w.id, w.kind, w.module_name, w.pkg_path, w.file_path, w.self_hash, w.dep_hash, w.content_hash, w.loc, w.complexity, w.fan_in, " +
 		c.stateExpr() + " AS state FROM working_symbols w WHERE w.is_eligible = 1"
 	args := []any{PromptVersion, PromptVersion, PromptVersion, PromptVersion}
+	if where, rootArgs := c.rootCondition("w"); where != "" {
+		query += " AND " + where
+		args = append(args, rootArgs...)
+	}
 	if filter.Kind != "" {
 		query += " AND w.kind = ?"
 		args = append(args, filter.Kind)
@@ -84,9 +94,17 @@ func (c *Cache) ListStale(ctx context.Context, filter StaleFilter) ([]StaleSymbo
 func (c *Cache) Coverage(ctx context.Context, module string) (Coverage, error) {
 	query := "SELECT w.kind, w.module_name, w.is_eligible, " + c.stateExpr() + " AS state FROM working_symbols w"
 	args := []any{PromptVersion, PromptVersion, PromptVersion, PromptVersion}
+	conditions := make([]string, 0, 2)
+	if where, rootArgs := c.rootCondition("w"); where != "" {
+		conditions = append(conditions, where)
+		args = append(args, rootArgs...)
+	}
 	if module != "" {
-		query += " WHERE w.module_name = ?"
+		conditions = append(conditions, "w.module_name = ?")
 		args = append(args, module)
+	}
+	if len(conditions) > 0 {
+		query += " WHERE " + strings.Join(conditions, " AND ")
 	}
 	rows, err := c.db.QueryContext(ctx, query, args...)
 	if err != nil {

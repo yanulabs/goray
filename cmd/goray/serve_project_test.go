@@ -8,10 +8,10 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/yanulabs/goray/internal/cache"
 	"github.com/yanulabs/goray/internal/index"
 )
 
@@ -96,24 +96,56 @@ func TestServeContextSwitchProject(t *testing.T) {
 	}
 }
 
-func TestSwitchProjectRejectsPinnedDatabaseFile(t *testing.T) {
+func TestSwitchProjectPreservesPinnedDatabaseRoots(t *testing.T) {
 	first, _, _ := newTestModule(t)
 	second := filepath.Join(t.TempDir(), "Second")
 	writeTestModule(t, second, "example.com/second")
+	writeTestFile(t, filepath.Join(second, "second.go"), "package second\n\nfunc Value() int { return 2 }\n")
+	dbPath := filepath.Join(t.TempDir(), "fixed.db")
 	opts := serveOptions{
-		path: first, dbPath: filepath.Join(t.TempDir(), "fixed.db"),
-		logLevel: "off", port: 0, noWatch: true,
+		path: first, dbPath: dbPath, logLevel: "off", port: 0, noWatch: true,
 	}
 	logger := slog.New(slog.DiscardHandler)
 	projects, err := newServeProjects(context.Background(), opts, nil, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer projects.Close()
 
-	_, err = projects.SwitchProject(context.Background(), second, false)
-	if err == nil || !strings.Contains(err.Error(), "pins a single database file") {
-		t.Fatalf("SwitchProject error = %v", err)
+	firstSession := projects.Current()
+	if _, err := firstSession.store.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	firstRoot := firstSession.store.Root()
+
+	switched, err := projects.SwitchProject(context.Background(), second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := switched.Indexer.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	secondRoot := switched.Indexer.Root()
+	if firstRoot == secondRoot {
+		t.Fatalf("roots did not change: %q", firstRoot)
+	}
+	projects.Close()
+
+	for _, root := range []string{firstRoot, secondRoot} {
+		c, err := cache.OpenForRoot(dbPath, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stats, err := c.Stats(context.Background())
+		closeErr := c.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if stats.Tables["working_symbols"] == 0 {
+			t.Fatalf("root %q lost its working snapshot: %+v", root, stats.Tables)
+		}
 	}
 }
 

@@ -66,9 +66,13 @@ func (c *Cache) dependencies(ctx context.Context, sym *WorkingSymbol, idx *index
 			"sym:" + sym.PkgPath + ".(" + name + ").",
 			"sym:" + sym.PkgPath + ".(*" + name + ").",
 		}
-		rows, err := c.queryContext(ctx,
-			"SELECT id FROM working_symbols WHERE kind = 'method' AND (instr(id, ?) = 1 OR instr(id, ?) = 1) ORDER BY id",
-			prefixes[0], prefixes[1])
+		query := "SELECT id FROM working_symbols WHERE kind = 'method' AND (instr(id, ?) = 1 OR instr(id, ?) = 1)"
+		args := []any{prefixes[0], prefixes[1]}
+		if where, rootArgs := c.rootCondition(""); where != "" {
+			query += " AND " + where
+			args = append(args, rootArgs...)
+		}
+		rows, err := c.queryContext(ctx, query+" ORDER BY id", args...)
 		if err != nil {
 			return nil, err
 		}
@@ -86,8 +90,13 @@ func (c *Cache) dependencies(ctx context.Context, sym *WorkingSymbol, idx *index
 		}
 		_ = rows.Close()
 	} else {
-		rows, err := c.queryContext(ctx,
-			"SELECT dst_id FROM working_edges WHERE src_id = ? AND kind = 'calls' ORDER BY dst_id", sym.ID)
+		query := "SELECT dst_id FROM working_edges WHERE src_id = ? AND kind = 'calls'"
+		args := []any{sym.ID}
+		if where, rootArgs := c.rootCondition(""); where != "" {
+			query += " AND " + where
+			args = append(args, rootArgs...)
+		}
+		rows, err := c.queryContext(ctx, query+" ORDER BY dst_id", args...)
 		if err != nil {
 			return nil, err
 		}
@@ -109,8 +118,13 @@ func (c *Cache) dependencies(ctx context.Context, sym *WorkingSymbol, idx *index
 }
 
 func (c *Cache) children(ctx context.Context, sym *WorkingSymbol, idx *index.Index, needSummaries bool) ([]Dependency, error) {
-	rows, err := c.queryContext(ctx,
-		"SELECT id FROM working_symbols WHERE parent_id = ? ORDER BY kind, id", sym.ID)
+	query := "SELECT id FROM working_symbols WHERE parent_id = ?"
+	args := []any{sym.ID}
+	if where, rootArgs := c.rootCondition(""); where != "" {
+		query += " AND " + where
+		args = append(args, rootArgs...)
+	}
+	rows, err := c.queryContext(ctx, query+" ORDER BY kind, id", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -167,11 +181,17 @@ func (c *Cache) loadDependencies(ctx context.Context, ids []string, idx *index.I
 func (c *Cache) workingSymbol(ctx context.Context, id string) (*WorkingSymbol, error) {
 	var sym WorkingSymbol
 	var exported, dead, eligible int
-	err := c.queryRowContext(ctx, `
+	query := `
 SELECT id, parent_id, kind, module_name, pkg_path, file_path, start_line, end_line,
        loc, complexity, fan_in, is_exported, is_dead, is_eligible,
        sig_hash, self_hash, dep_hash, content_hash
-FROM working_symbols WHERE id = ?`, id).Scan(
+FROM working_symbols WHERE id = ?`
+	args := []any{id}
+	if where, rootArgs := c.rootCondition(""); where != "" {
+		query += " AND " + where
+		args = append(args, rootArgs...)
+	}
+	err := c.queryRowContext(ctx, query, args...).Scan(
 		&sym.ID, &sym.ParentID, &sym.Kind, &sym.ModuleName, &sym.PkgPath, &sym.FilePath,
 		&sym.StartLine, &sym.EndLine, &sym.LOC, &sym.Complexity, &sym.FanIn,
 		&exported, &dead, &eligible, &sym.SigHash, &sym.SelfHash, &sym.DepHash, &sym.ContentHash)
@@ -189,8 +209,13 @@ func (c *Cache) classify(ctx context.Context, sym *WorkingSymbol) SyncState {
 		return StateNotEligible
 	}
 	var state string
-	err := c.queryRowContext(ctx, "SELECT "+c.stateExpr()+" FROM working_symbols w WHERE w.id = ?",
-		PromptVersion, PromptVersion, PromptVersion, PromptVersion, sym.ID).Scan(&state)
+	query := "SELECT " + c.stateExpr() + " FROM working_symbols w WHERE w.id = ?"
+	args := []any{PromptVersion, PromptVersion, PromptVersion, PromptVersion, sym.ID}
+	if where, rootArgs := c.rootCondition("w"); where != "" {
+		query += " AND " + where
+		args = append(args, rootArgs...)
+	}
+	err := c.queryRowContext(ctx, query, args...).Scan(&state)
 	if err != nil {
 		return StateMissing
 	}
