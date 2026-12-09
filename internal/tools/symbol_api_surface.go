@@ -170,7 +170,7 @@ func (t *toolset) apiSurface() mcp.Tool {
 			"offset":            propInt("Pagination offset (default: 0)"),
 			"kind":              propEnum("Optional symbol kind filter", "interface", "type", "func", "const", "var"),
 		}, "package"),
-		Run: t.indexedCtx(func(ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
+		Run: t.indexedCtx(func(t *toolset, ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
 			arg := packageArg(args)
 			pkg, ok := idx.ResolvePackage(arg)
 			if !ok {

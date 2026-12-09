@@ -54,7 +54,7 @@ func (t *toolset) deadCode() mcp.Tool {
 			"group_by":          propEnum("Group results: none, module, or package (default: none)", "none", "module", "package"),
 			"limit":             propInt("Max results (or groups when grouped; default: 100)"),
 		}),
-		Run: t.indexed(func(idx *index.Index, args map[string]any) (string, bool) {
+		Run: t.indexed(func(t *toolset, idx *index.Index, args map[string]any) (string, bool) {
 			groupBy := strArg(args, "group_by", "none")
 			switch groupBy {
 			case "none", "module", "package":

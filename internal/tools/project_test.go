@@ -13,9 +13,11 @@ import (
 
 type fakeSwitcher struct {
 	project   Project
+	projects  map[string]Project
 	err       error
 	path      string
 	workspace bool
+	releases  int
 }
 
 func (f *fakeSwitcher) SwitchProject(_ context.Context, path string, workspace bool) (Project, error) {
@@ -25,6 +27,22 @@ func (f *fakeSwitcher) SwitchProject(_ context.Context, path string, workspace b
 		return Project{}, f.err
 	}
 	return f.project, nil
+}
+
+func (f *fakeSwitcher) ResolveProject(_ context.Context, path string, workspace bool) (Project, func(), error) {
+	f.path = path
+	f.workspace = workspace
+	if f.err != nil {
+		return Project{}, nil, f.err
+	}
+	project, ok := f.projects[path]
+	if f.projects != nil && !ok {
+		return Project{}, nil, errors.New("unknown root: " + path)
+	}
+	if f.projects == nil {
+		project = f.project
+	}
+	return project, func() { f.releases++ }, nil
 }
 
 func switchTool(t *testing.T, list []mcp.Tool) mcp.Tool {
@@ -121,5 +139,72 @@ func TestSwitchProjectFailureKeepsPreviousProject(t *testing.T) {
 	}
 	if payload.RootDir != "." || payload.DBPath != "/tmp/old.db" {
 		t.Fatalf("project changed after failed switch: %+v", payload)
+	}
+}
+
+func TestRootOverrideRoutesCallAndKeepsDefault(t *testing.T) {
+	altRoot := "/tmp/goray-alt"
+	alt := staticIndexer{
+		idx:    &index.Index{RootDir: altRoot},
+		status: index.Status{RootDir: altRoot},
+	}
+	switcher := &fakeSwitcher{projects: map[string]Project{
+		altRoot: {Indexer: alt, Summaries: fakeSummaries{path: "/tmp/alt.db"}},
+	}}
+	list := NewWithSwitcher(fakeIndexer{}, render.NewRegistry(), fakeSummaries{path: "/tmp/default.db"}, switcher)
+	info := list[0]
+	properties, _ := info.InputSchema["properties"].(map[string]any)
+	if _, ok := properties["root_dir"]; !ok {
+		t.Fatal("project_info schema is missing root_dir")
+	}
+
+	text, failed := info.Run(context.Background(), map[string]any{"root_dir": altRoot})
+	if failed {
+		t.Fatalf("project_info override failed: %s", text)
+	}
+	var payload struct {
+		RootDir string `json:"root_dir"`
+		DBPath  string `json:"db_path"`
+	}
+	if err := json.Unmarshal([]byte(text), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.RootDir != altRoot || payload.DBPath != "/tmp/alt.db" {
+		t.Fatalf("override payload = %+v", payload)
+	}
+	if switcher.path != altRoot || switcher.releases != 1 {
+		t.Fatalf("resolver = %q releases=%d", switcher.path, switcher.releases)
+	}
+
+	text, failed = info.Run(context.Background(), nil)
+	if failed {
+		t.Fatalf("default project_info failed: %s", text)
+	}
+	if err := json.Unmarshal([]byte(text), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.RootDir != "." || payload.DBPath != "/tmp/default.db" {
+		t.Fatalf("default project changed: %+v", payload)
+	}
+	if switcher.releases != 1 {
+		t.Fatalf("default call released an override: %d", switcher.releases)
+	}
+}
+
+func TestWorkspaceOnlyOverrideTargetsActiveRoot(t *testing.T) {
+	switcher := &fakeSwitcher{projects: map[string]Project{
+		"": {Indexer: staticIndexer{idx: &index.Index{RootDir: "."}}, Summaries: fakeSummaries{path: "/tmp/workspace.db"}},
+	}}
+	list := NewWithSwitcher(fakeIndexer{}, render.NewRegistry(), fakeSummaries{path: "/tmp/default.db"}, switcher)
+
+	text, failed := list[0].Run(context.Background(), map[string]any{"workspace": true})
+	if failed {
+		t.Fatalf("workspace override failed: %s", text)
+	}
+	if switcher.path != "" || !switcher.workspace {
+		t.Fatalf("resolver path=%q workspace=%v", switcher.path, switcher.workspace)
+	}
+	if switcher.releases != 1 {
+		t.Fatalf("releases = %d", switcher.releases)
 	}
 }

@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/yanulabs/goray/internal/index"
 )
 
 func TestServeContextSwitchProject(t *testing.T) {
@@ -111,6 +114,166 @@ func TestSwitchProjectRejectsPinnedDatabaseFile(t *testing.T) {
 	_, err = projects.SwitchProject(context.Background(), second, false)
 	if err == nil || !strings.Contains(err.Error(), "pins a single database file") {
 		t.Fatalf("SwitchProject error = %v", err)
+	}
+}
+
+func newTestProjects(t *testing.T) (*serveProjects, string) {
+	t.Helper()
+	first, _, _ := newTestModule(t)
+	opts := serveOptions{
+		path: first, dbPath: ":memory:", logLevel: "off", port: 0, noWatch: true,
+	}
+	projects, err := newServeProjects(context.Background(), opts, nil, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(projects.Close)
+	return projects, canonicalTestRoot(t, first)
+}
+
+func newTestModuleAt(t *testing.T, name, module string) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), name)
+	writeTestModule(t, root, module)
+	writeTestFile(t, filepath.Join(root, "main.go"), "package second\n\nfunc Value() int { return 2 }\n")
+	return canonicalTestRoot(t, root)
+}
+
+func sessionFor(projects *serveProjects, root string, workspace bool) *projectSession {
+	projects.mu.RLock()
+	defer projects.mu.RUnlock()
+	return projects.sessions[projects.sessionKeyFor(root, workspace)]
+}
+
+func TestResolveProjectReusesSessionWithoutChangingDefault(t *testing.T) {
+	projects, firstRoot := newTestProjects(t)
+	secondRoot := newTestModuleAt(t, "Second", "example.com/second")
+
+	active := projects.Current()
+	defaultProject, err := active.store.Wait(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active.root != firstRoot {
+		t.Fatalf("active root = %q, want %q", active.root, firstRoot)
+	}
+
+	first, releaseFirst, err := projects.ResolveProject(context.Background(), secondRoot, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseFirst()
+	if projects.Current() != active {
+		t.Fatal("per-call override changed the active project")
+	}
+	store := first.Indexer.(*index.Store)
+	if store.Root() != secondRoot {
+		t.Fatalf("resolved root = %q, want %q", store.Root(), secondRoot)
+	}
+	if _, err := store.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	second, releaseSecond, err := projects.ResolveProject(context.Background(), secondRoot, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseSecond()
+	if second.Indexer.(*index.Store) != store {
+		t.Fatal("repeated override did not reuse the cached session")
+	}
+
+	projects.mu.RLock()
+	count := len(projects.sessions)
+	projects.mu.RUnlock()
+	if count != 2 {
+		t.Fatalf("sessions = %d, want 2", count)
+	}
+	if currentDefault, err := projects.Current().store.Wait(context.Background()); err != nil || currentDefault != defaultProject {
+		t.Fatalf("default project changed: idx=%p err=%v", currentDefault, err)
+	}
+}
+
+func TestSweepIdleRetiresNonActiveSession(t *testing.T) {
+	projects, _ := newTestProjects(t)
+	secondRoot := newTestModuleAt(t, "Second", "example.com/second")
+
+	_, release, err := projects.ResolveProject(context.Background(), secondRoot, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := sessionFor(projects, secondRoot, false)
+	if session == nil {
+		t.Fatal("second session was not cached")
+	}
+	release()
+
+	projects.sweepIdle(time.Now().Add(time.Hour))
+	if sessionFor(projects, secondRoot, false) != nil {
+		t.Fatal("idle session was not removed from the cache")
+	}
+	select {
+	case <-session.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("idle session was not closed")
+	}
+}
+
+func TestEvictOverflowRetiresOldestIdleSession(t *testing.T) {
+	projects, _ := newTestProjects(t)
+	secondRoot := newTestModuleAt(t, "Second", "example.com/second")
+	thirdRoot := newTestModuleAt(t, "Third", "example.com/third")
+	projects.maxSessions = 2
+
+	_, releaseSecond, err := projects.ResolveProject(context.Background(), secondRoot, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := sessionFor(projects, secondRoot, false)
+	releaseSecond()
+
+	_, releaseThird, err := projects.ResolveProject(context.Background(), thirdRoot, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseThird()
+	if sessionFor(projects, secondRoot, false) != nil {
+		t.Fatal("overflow did not evict the oldest idle session")
+	}
+	select {
+	case <-second.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("evicted session was not closed")
+	}
+
+	projects.mu.RLock()
+	count := len(projects.sessions)
+	projects.mu.RUnlock()
+	if count != 2 {
+		t.Fatalf("sessions = %d, want 2", count)
+	}
+}
+
+func TestCloseRetiresCachedSessions(t *testing.T) {
+	projects, _ := newTestProjects(t)
+	secondRoot := newTestModuleAt(t, "Second", "example.com/second")
+
+	_, release, err := projects.ResolveProject(context.Background(), secondRoot, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := sessionFor(projects, secondRoot, false)
+	release()
+
+	projects.Close()
+	projects.Close()
+	select {
+	case <-session.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not retire the cached session")
+	}
+	if _, _, err := projects.ResolveProject(context.Background(), secondRoot, false); err == nil {
+		t.Fatal("ResolveProject succeeded after Close")
 	}
 }
 

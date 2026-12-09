@@ -18,7 +18,7 @@ func (t *toolset) impactAnalysis() mcp.Tool {
 			"package":   propString("Target relative package path (used if symbol_id is empty)"),
 			"depth":     propInt("Max traversal depth (default: 3)"),
 		}),
-		Run: t.indexed(func(idx *index.Index, args map[string]any) (string, bool) {
+		Run: t.indexed(func(t *toolset, idx *index.Index, args map[string]any) (string, bool) {
 			depth := intArg(args, "depth", 3)
 			symArg := symbolArg(args)
 			pkgArg := strings.TrimPrefix(packageArg(args), "./")

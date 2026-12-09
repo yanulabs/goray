@@ -200,6 +200,8 @@ The report reflects the current index snapshot and summary cache. The live page 
 
 The MCP `switch_project` tool repoints a running server at another module directory or `go.work` root without restarting it. The switch is serialized against other tool calls, starts indexing the new root in the background, and moves the report UI with it. The previous watcher and summary cache are closed after in-flight report requests finish. Switching requires per-root database paths; it is rejected when `--db`/`GORAY_DB` pins a single database file (the `:memory:` override is allowed).
 
+Every project-scoped MCP tool (all tools except `switch_project`) also accepts optional `root_dir` and `workspace` arguments for a one-call override. The override resolves or reuses a cached session for that root without changing the default root reported by `project_info` or shown by the report UI. Omitting `root_dir` targets the active root; `workspace` alone reinterprets the active root as a `go.work` workspace. The server keeps up to 8 sessions and closes non-active sessions after 5 minutes idle, or sooner when the cache is full.
+
 ### `export`
 
 ```sh

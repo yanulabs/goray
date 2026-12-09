@@ -23,7 +23,7 @@ func (t *toolset) references() mcp.Tool {
 			"module":        propString("Optional module filter for the referencing package"),
 			"package":       propString("Optional package filter for the referencing package"),
 		}, "symbol_id"),
-		Run: t.indexedCtx(func(ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
+		Run: t.indexedCtx(func(t *toolset, ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
 			sym, err := idx.SingleSymbol(symbolArg(args))
 			if err != nil {
 				return symbolErrorPayload(err), true
@@ -108,7 +108,7 @@ func (t *toolset) callGraph() mcp.Tool {
 			"limit":                      propInt("Max nodes (default: 80)"),
 			"include_interface_dispatch": propBool("Include in-module interface dispatch edges (default: true)"),
 		}, "symbol_id"),
-		Run: t.indexed(func(idx *index.Index, args map[string]any) (string, bool) {
+		Run: t.indexed(func(t *toolset, idx *index.Index, args map[string]any) (string, bool) {
 			sym, err := idx.SingleSymbol(symbolArg(args))
 			if err != nil {
 				return symbolErrorPayload(err), true
@@ -137,7 +137,7 @@ func (t *toolset) implementations() mcp.Tool {
 		InputSchema: object(map[string]any{
 			"symbol_id": propString("Interface or concrete type ID, full Go identifier, or repository-relative shorthand"),
 		}, "symbol_id"),
-		Run: t.indexed(func(idx *index.Index, args map[string]any) (string, bool) {
+		Run: t.indexed(func(t *toolset, idx *index.Index, args map[string]any) (string, bool) {
 			sym, err := idx.SingleSymbol(symbolArg(args))
 			if err != nil {
 				return symbolErrorPayload(err), true

@@ -28,10 +28,18 @@ type Project struct {
 	Summaries Summaries
 }
 
-// Switcher opens another project root and returns its live handles. The
-// implementation owns the lifecycle of the previous project (watcher, report
-// UI, and summary cache cleanup).
+// Resolver resolves a project root without changing the active default. The
+// returned release function must be called when the call finishes; it lets the
+// implementation close an idle session once the last reference is gone.
+type Resolver interface {
+	ResolveProject(ctx context.Context, path string, workspace bool) (Project, func(), error)
+}
+
+// Switcher owns the default project root and can resolve per-call roots. The
+// implementation owns session lifecycles (watchers, report UI, and summary
+// caches) and keeps recently used non-active roots cached for reuse.
 type Switcher interface {
+	Resolver
 	SwitchProject(ctx context.Context, path string, workspace bool) (Project, error)
 }
 
@@ -53,6 +61,55 @@ type toolset struct {
 	summaries Summaries
 	switcher  Switcher
 	count     int
+}
+
+// projectContextKey carries a per-call project resolved from root_dir or
+// workspace. Handlers use forCall to bind their receiver to that project
+// without mutating the default project observed by other calls.
+type projectContextKey struct{}
+
+// forCall returns a handler-local toolset bound to the call project when the
+// guard resolved a root override. Otherwise it returns the shared toolset,
+// whose default fields are protected by the read lock held by guardRead.
+func (t *toolset) forCall(ctx context.Context) *toolset {
+	project, ok := ctx.Value(projectContextKey{}).(Project)
+	if !ok {
+		return t
+	}
+	return &toolset{
+		src: project.Indexer, summaries: project.Summaries,
+		formats: t.formats, switcher: t.switcher, count: t.count,
+	}
+}
+
+// rootOverrideRequested reports whether the call supplied a root_dir or an
+// explicit workspace flag. A workspace-only override targets the active root
+// with the requested workspace interpretation.
+func rootOverrideRequested(args map[string]any) bool {
+	if strArg(args, "root_dir", "") != "" {
+		return true
+	}
+	_, hasWorkspace := args["workspace"]
+	return hasWorkspace
+}
+
+// withRootOverride advertises the common per-call project parameters on every
+// project-scoped tool. switch_project is excluded: its root_dir selects the
+// new default root rather than a one-call override.
+func (t *toolset) withRootOverride(tool mcp.Tool) mcp.Tool {
+	properties, ok := tool.InputSchema["properties"].(map[string]any)
+	if !ok {
+		properties = map[string]any{}
+		tool.InputSchema["properties"] = properties
+	}
+	if _, exists := properties["root_dir"]; !exists {
+		properties["root_dir"] = propString("Optional project path for this call only: a module directory, a subdirectory inside it, or a go.work root. It overrides the active root without changing switch_project's default.")
+	}
+	if _, exists := properties["workspace"]; !exists {
+		properties["workspace"] = propBool("Interpret root_dir (or the active root when root_dir is omitted) as a go.work workspace for this call only (default: false)")
+	}
+	tool.Description += " Optional root_dir/workspace target another project for this call without changing the active default."
+	return tool
 }
 
 // New returns all tools in stable order.
@@ -108,15 +165,31 @@ func NewWithSwitcher(src Indexer, formats *render.Registry, summaries Summaries,
 	return list
 }
 
-// guardRead serializes tool calls against switch_project. The read lock is
-// held for the whole call because handlers may touch both the index source and
-// the summary cache after their initial Wait.
+// guardRead protects default-project tool calls against switch_project and
+// routes per-call root_dir/workspace overrides through the session manager.
+// Calls with an explicit root do not take the default read lock, so different
+// roots can run concurrently; their handler-local toolset only sees the
+// resolved project.
 func (t *toolset) guardRead(tool mcp.Tool) mcp.Tool {
 	run := tool.Run
+	if t.switcher != nil {
+		tool = t.withRootOverride(tool)
+	}
 	tool.Run = func(ctx context.Context, args map[string]any) (string, bool) {
-		t.mu.RLock()
-		defer t.mu.RUnlock()
-		return run(ctx, args)
+		if !rootOverrideRequested(args) {
+			t.mu.RLock()
+			defer t.mu.RUnlock()
+			return run(ctx, args)
+		}
+		if t.switcher == nil {
+			return "root_dir/workspace overrides are unavailable in this server", true
+		}
+		project, release, err := t.switcher.ResolveProject(ctx, strArg(args, "root_dir", ""), boolArg(args, "workspace", false))
+		if err != nil {
+			return "resolve project: " + err.Error(), true
+		}
+		defer release()
+		return run(context.WithValue(ctx, projectContextKey{}, project), args)
 	}
 	return tool
 }
@@ -133,8 +206,9 @@ func indexingPayload(err error) (string, bool) {
 	return "", false
 }
 
-func (t *toolset) indexed(run func(*index.Index, map[string]any) (string, bool)) func(context.Context, map[string]any) (string, bool) {
+func (t *toolset) indexed(run func(*toolset, *index.Index, map[string]any) (string, bool)) func(context.Context, map[string]any) (string, bool) {
 	return func(ctx context.Context, args map[string]any) (string, bool) {
+		t := t.forCall(ctx)
 		idx, err := t.src.Wait(ctx)
 		if err != nil {
 			if text, ok := indexingPayload(err); ok {
@@ -142,12 +216,13 @@ func (t *toolset) indexed(run func(*index.Index, map[string]any) (string, bool))
 			}
 			return err.Error(), true
 		}
-		return run(idx, args)
+		return run(t, idx, args)
 	}
 }
 
-func (t *toolset) indexedCtx(run func(context.Context, *index.Index, map[string]any) (string, bool)) func(context.Context, map[string]any) (string, bool) {
+func (t *toolset) indexedCtx(run func(*toolset, context.Context, *index.Index, map[string]any) (string, bool)) func(context.Context, map[string]any) (string, bool) {
 	return func(ctx context.Context, args map[string]any) (string, bool) {
+		t := t.forCall(ctx)
 		idx, err := t.src.Wait(ctx)
 		if err != nil {
 			if text, ok := indexingPayload(err); ok {
@@ -155,7 +230,7 @@ func (t *toolset) indexedCtx(run func(context.Context, *index.Index, map[string]
 			}
 			return err.Error(), true
 		}
-		return run(ctx, idx, args)
+		return run(t, ctx, idx, args)
 	}
 }
 
@@ -163,9 +238,10 @@ func (t *toolset) projectInfo() mcp.Tool {
 	return mcp.Tool{
 		Name:        "project_info",
 		Annotations: readOnlyAnnotations(),
-		Description: "Index readiness, module path, package/symbol/xref counts, load errors, and available tools.",
+		Description: "Index readiness, module path, package/symbol/xref counts, load errors, and available tools. A root_dir/workspace override reports that project without changing the active default.",
 		InputSchema: object(nil),
-		Run: func(context.Context, map[string]any) (string, bool) {
+		Run: func(ctx context.Context, _ map[string]any) (string, bool) {
+			t := t.forCall(ctx)
 			type info struct {
 				index.Status
 				Tools         int    `json:"tools"`

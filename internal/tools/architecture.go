@@ -24,7 +24,7 @@ func (t *toolset) codebaseMap() mcp.Tool {
 			"sort_by":      propEnum("Compact module ordering", "prod_loc", "fan_in", "fan_out"),
 			"tracked_only": propBool("Exclude git-untracked files and modules (default: false)"),
 		}),
-		Run: t.indexedCtx(func(ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
+		Run: t.indexedCtx(func(t *toolset, ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
 			format := strArg(args, "format", "markdown")
 			if boolArg(args, "tracked_only", false) {
 				idx = idx.TrackedView()
@@ -102,7 +102,7 @@ func (t *toolset) moduleOverview() mcp.Tool {
 			"include_generated": propBool("Include generated symbols in hotspots and omit generated_omitted (default: false)"),
 			"tracked_only":      propBool("Exclude git-untracked files (default: false)"),
 		}, "module"),
-		Run: t.indexedCtx(func(ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
+		Run: t.indexedCtx(func(t *toolset, ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
 			if boolArg(args, "tracked_only", false) {
 				idx = idx.TrackedView()
 			}
@@ -179,7 +179,7 @@ func (t *toolset) dependencyGraph() mcp.Tool {
 			"depth":     propInt("BFS max depth (default: 2)"),
 			"format":    propEnum("Output format (default: json)", t.formats.GraphFormats()...),
 		}),
-		Run: t.indexed(func(idx *index.Index, args map[string]any) (string, bool) {
+		Run: t.indexed(func(t *toolset, idx *index.Index, args map[string]any) (string, bool) {
 			format := strArg(args, "format", "json")
 			root := strings.TrimPrefix(packageArg(args), "./")
 			if root == "" {
