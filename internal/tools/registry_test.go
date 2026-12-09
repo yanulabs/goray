@@ -96,7 +96,7 @@ func TestSkillDocCoversAllRegisteredTools(t *testing.T) {
 		t.Fatalf("read %s: %v", path, err)
 	}
 	doc := string(data)
-	list := New(fakeIndexer{}, render.NewRegistry(), nil)
+	list := NewWithSwitcher(fakeIndexer{}, render.NewRegistry(), nil, &fakeSwitcher{project: Project{Indexer: fakeIndexer{}}})
 	for _, tool := range list {
 		if !strings.Contains(doc, "`"+tool.Name+"`") {
 			t.Errorf("SKILL.md does not document registered tool %q", tool.Name)
@@ -112,6 +112,7 @@ func TestSkillDocCoversAllRegisteredTools(t *testing.T) {
 		"`symbol_id`", "`detail`", "`summary_only`", "`top_modules`",
 		"`include_generated`", "`offset`", "`generated_omitted`",
 		"`returned`", "`next_offset`", "`symbol_ids`", "`include_doc`",
+		"`root_dir`",
 	} {
 		if !strings.Contains(doc, required) {
 			t.Errorf("SKILL.md is missing critical parameter %s", required)
