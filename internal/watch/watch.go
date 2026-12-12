@@ -2,6 +2,7 @@
 package watch
 
 import (
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -80,6 +81,9 @@ func (w *Watcher) loop() {
 			if !ok {
 				return
 			}
+			if event.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
+				w.unwatchTree(event.Name)
+			}
 			if event.Op&fsnotify.Create != 0 {
 				if info, err := os.Stat(event.Name); err == nil && info.IsDir() {
 					if err := w.addTree(event.Name); err != nil {
@@ -125,6 +129,25 @@ func (w *Watcher) addTree(root string) error {
 		w.watched[path] = true
 		return nil
 	})
+}
+
+// unwatchTree prunes root and its descendants from the watched set. fsnotify
+// drops a directory watch when the directory is removed or renamed, so keeping
+// these entries would make a recreated directory look already watched and it
+// would never be added again. fsnotify may also keep stale watches for renamed
+// paths, so remove them explicitly.
+func (w *Watcher) unwatchTree(root string) {
+	root = filepath.Clean(root)
+	prefix := root + string(os.PathSeparator)
+	for path := range w.watched {
+		if path != root && !strings.HasPrefix(path, prefix) {
+			continue
+		}
+		delete(w.watched, path)
+		if err := w.w.Remove(path); err != nil && !errors.Is(err, fsnotify.ErrNonExistentWatch) {
+			w.log.Warn("unwatch directory", "path", path, "err", err)
+		}
+	}
 }
 
 func (w *Watcher) isRoot(path string) bool {
