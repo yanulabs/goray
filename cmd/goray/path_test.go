@@ -150,7 +150,7 @@ func TestHelpCommands(t *testing.T) {
 		if code != 0 || stderr != "" {
 			t.Fatalf("%v: code=%d stderr=%q", args, code, stderr)
 		}
-		for _, want := range []string{"Usage:", "serve [path]", "export <html|md|dot>", "db <info|path|rm|prune>", "index [path]", "GORAY_DB", "GORAY_LOG_LEVEL", "goray db path"} {
+		for _, want := range []string{"Usage:", "serve [path]", "export <html|md|dot>", "db <info|path|rm|prune|gc>", "index [path]", "GORAY_DB", "GORAY_LOG_LEVEL", "GORAY_SUMMARY_TTL", "GORAY_SUMMARY_CAPACITY", "goray db path"} {
 			if !strings.Contains(stdout, want) {
 				t.Fatalf("%v help missing %q:\n%s", args, want, stdout)
 			}
@@ -226,6 +226,8 @@ func TestUnknownAndInvalidCommands(t *testing.T) {
 }
 
 func TestFlagOrderingAndParsing(t *testing.T) {
+	t.Setenv("GORAY_SUMMARY_TTL", "")
+	t.Setenv("GORAY_SUMMARY_CAPACITY", "")
 	exportCases := []struct {
 		args []string
 		path string
@@ -301,6 +303,19 @@ func TestFlagOrderingAndParsing(t *testing.T) {
 	}
 	if _, err := parseServeArgs([]string{"--port", "70000"}); err == nil {
 		t.Fatal("out-of-range port should fail")
+	}
+	retentionOpts, err := parseServeArgs([]string{"--summary-ttl", "never", "--summary-capacity", "0", "/repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retentionOpts.retention.TTL != 0 || retentionOpts.retention.Capacity != 0 {
+		t.Fatalf("serve retention = %+v", retentionOpts.retention)
+	}
+	if _, err := parseServeArgs([]string{"--summary-ttl", "bogus"}); err == nil {
+		t.Fatal("invalid summary TTL should fail")
+	}
+	if _, err := parseServeArgs([]string{"--summary-capacity", "-1"}); err == nil {
+		t.Fatal("invalid summary capacity should fail")
 	}
 
 	dbCases := []struct {

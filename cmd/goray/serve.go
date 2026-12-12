@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/yanulabs/goray/internal/cache"
 	"github.com/yanulabs/goray/internal/mcp"
 	"github.com/yanulabs/goray/internal/render"
 	"github.com/yanulabs/goray/internal/tools"
@@ -22,23 +23,27 @@ import (
 var serveValueFlags = map[string]bool{
 	"db": true, "log-level": true, "port": true, "tags": true,
 	"host": true, "port-range": true, "port-file": true,
+	"summary-ttl": true, "summary-capacity": true,
 }
 
 type serveOptions struct {
-	path           string
-	dbPath         string
-	logLevel       string
-	tags           string
-	host           string
-	portFile       string
-	workspace      bool
-	port           int
-	portRange      int
-	strictPort     bool
-	noWatch        bool
-	retainPackages bool
-	open           bool
-	reportSwitch   bool
+	path            string
+	dbPath          string
+	logLevel        string
+	tags            string
+	host            string
+	portFile        string
+	summaryTTL      string
+	summaryCapacity string
+	workspace       bool
+	port            int
+	portRange       int
+	strictPort      bool
+	noWatch         bool
+	retainPackages  bool
+	open            bool
+	reportSwitch    bool
+	retention       cache.Retention
 	// reportSwitchSet distinguishes an explicit --report-switch=false (or
 	// GORAY_REPORT_SWITCH=false) from the loopback default.
 	reportSwitchSet bool
@@ -54,6 +59,8 @@ func parseServeArgs(args []string) (serveOptions, error) {
 	fs.IntVar(&opts.portRange, "port-range", envInt("GORAY_PORT_RANGE", defaultPortRange), "candidate port window")
 	fs.StringVar(&opts.host, "host", envOr("GORAY_HOST", defaultServeHost), "bind host")
 	fs.StringVar(&opts.portFile, "port-file", os.Getenv("GORAY_PORT_FILE"), "write chosen URL and PID")
+	fs.StringVar(&opts.summaryTTL, "summary-ttl", "", "summary TTL or never")
+	fs.StringVar(&opts.summaryCapacity, "summary-capacity", "", "unreferenced summary limit; 0 disables")
 	fs.BoolVar(&opts.strictPort, "strict-port", envBool("GORAY_STRICT_PORT", false), "fail instead of moving to another port")
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
 	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
@@ -86,6 +93,11 @@ func parseServeArgs(args []string) (serveOptions, error) {
 	if err != nil {
 		return serveOptions{}, err
 	}
+	retention, err := cache.ResolveRetention(opts.summaryTTL, opts.summaryCapacity)
+	if err != nil {
+		return serveOptions{}, usagef("%s", err)
+	}
+	opts.retention = retention
 	return opts, nil
 }
 
@@ -174,7 +186,8 @@ func serveContext(ctx context.Context, opts serveOptions, stdin io.Reader, stdou
 	}
 
 	if active.summaries != nil {
-		logger.Info("summary cache ready", "root", active.root, "worktree_db", active.summaries.Path(), "summary_db", active.summaries.SummaryPath())
+		logger.Info("summary cache ready", "root", active.root, "worktree_db", active.summaries.Path(), "summary_db", active.summaries.SummaryPath(),
+			"summary_ttl", retentionTTLLabel(opts.retention.TTL), "summary_capacity", opts.retention.Capacity)
 	} else {
 		logger.Warn("summary cache unavailable; analysis tools continue without summary state", "root", active.root)
 	}
@@ -227,4 +240,11 @@ func parseLevel(value string) (slog.Level, error) {
 	default:
 		return 0, fmt.Errorf("invalid log level %q (use off, error, or info)", value)
 	}
+}
+
+func retentionTTLLabel(ttl time.Duration) string {
+	if ttl <= 0 {
+		return "never"
+	}
+	return ttl.String()
 }

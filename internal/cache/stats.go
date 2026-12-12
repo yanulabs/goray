@@ -30,6 +30,7 @@ type Stats struct {
 	SummaryStates          map[string]int `json:"summary_states"`
 	RecentSummaries        []SummaryRow   `json:"recent_summaries"`
 	SymbolHistory          int            `json:"symbol_history"`
+	LastGC                 *GCResult      `json:"last_gc,omitempty"`
 }
 
 // Stats inspects the populated database without modifying it.
@@ -161,6 +162,11 @@ FROM `+c.summaryTable("summary_cache")+` ORDER BY last_accessed_at DESC LIMIT 10
 	if err := rows.Close(); err != nil {
 		return Stats{}, err
 	}
+	lastGC, err := c.LastGC(ctx)
+	if err != nil {
+		return Stats{}, err
+	}
+	stats.LastGC = lastGC
 	return stats, nil
 }
 
