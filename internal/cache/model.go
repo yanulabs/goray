@@ -1,10 +1,6 @@
 package cache
 
-import (
-	"encoding/json"
-
-	"github.com/yanulabs/goray/internal/index"
-)
+import "encoding/json"
 
 // SyncState is the freshness of a symbol's cached summary.
 type SyncState string
@@ -118,7 +114,7 @@ func SummarySchema(kind string) map[string]any {
 			"required": []string{"intent", "side_effects", "invariants"},
 			"properties": map[string]any{
 				"intent":       map[string]any{"type": "string", "minLength": 1, "maxLength": 400},
-				"side_effects": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": index.EffectValues()}},
+				"side_effects": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": append([]string{}, sideEffectValues...)}},
 				"invariants":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 				"concurrency":  map[string]any{"type": "string"},
 			},

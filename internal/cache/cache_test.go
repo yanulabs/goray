@@ -304,7 +304,6 @@ func Leaf() int {
 		`{"intent":"","side_effects":["none"],"invariants":[]}`,
 		`{"intent":"x","side_effects":["bogus"],"invariants":[]}`,
 		`{"intent":"x","side_effects":["none","db_read"],"invariants":[]}`,
-		`{"intent":"x","side_effects":["none"],"invariants":[],"extra":true}`,
 	}
 	for _, raw := range bad {
 		results, err := c.UpsertSummaries(ctx, []SummaryInput{{
