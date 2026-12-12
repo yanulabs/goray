@@ -113,6 +113,9 @@ func (t *toolset) callGraph() mcp.Tool {
 			if err != nil {
 				return symbolErrorPayload(err), true
 			}
+			if !callPathCallable(sym) {
+				return nonCallableGraphErrorPayload(sym), true
+			}
 			graph := idx.CallGraphWithOptions(
 				sym.ID,
 				strArg(args, "direction", "both"),
@@ -127,6 +130,18 @@ func (t *toolset) callGraph() mcp.Tool {
 			return render.JSON(out), false
 		}),
 	}
+}
+
+// nonCallableGraphErrorPayload reports a resolved symbol that cannot have call
+// edges and points at the tool that answers the question the caller probably
+// meant to ask.
+func nonCallableGraphErrorPayload(sym *index.Symbol) string {
+	return render.JSON(map[string]any{
+		"error": "not_callable_symbol",
+		"input": sym.ID,
+		"kind":  sym.Kind,
+		"hint":  "get_call_graph requires a function or method; use get_references or get_impact_analysis for types, values, and fields, inspect_type for type details, and find_implementations for interfaces",
+	})
 }
 
 func (t *toolset) implementations() mcp.Tool {
