@@ -73,6 +73,8 @@ type compactCodebase struct {
 	ReturnedCount         int                          `json:"returned_count"`
 	Hint                  string                       `json:"hint,omitempty"`
 	IndexState            index.State                  `json:"index_state"`
+	Partial               bool                         `json:"partial"`
+	ExcludedPackages      []string                     `json:"excluded_packages"`
 }
 
 type compactPackage struct {

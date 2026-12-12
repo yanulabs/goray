@@ -86,6 +86,11 @@ type ChangeImpactReport struct {
 	Offset       int  `json:"offset"`
 	Truncated    bool `json:"truncated"`
 	NextOffset   int  `json:"next_offset,omitempty"`
+
+	// Partial marks a report where either side omitted production packages that
+	// failed to load.
+	Partial          bool     `json:"partial,omitempty"`
+	ExcludedPackages []string `json:"excluded_packages,omitempty"`
 }
 
 // ChangeImpactSummary counts the full changed set before pagination.

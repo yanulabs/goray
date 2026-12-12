@@ -15,6 +15,8 @@ type diagnosticsPayload struct {
 	Diagnostics         []index.Diagnostic  `json:"diagnostics"`
 	Counts              map[string]int      `json:"counts_by_kind"`
 	IndexState          index.State         `json:"index_state"`
+	Partial             bool                `json:"partial"`
+	ExcludedPackages    []string            `json:"excluded_packages"`
 	LastHealthySnapshot lastHealthySnapshot `json:"last_healthy_snapshot"`
 }
 
@@ -31,7 +33,7 @@ func (t *toolset) diagnostics() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_diagnostics",
 		Annotations: readOnlyAnnotations(),
-		Description: "Structured package load diagnostics (list/parse/type) with file, line, column, package, and is_test flags. Production errors keep the last healthy index snapshot available. Test-only errors are captured on successful builds.",
+		Description: "Structured package load diagnostics (list/parse/type) with file, line, column, package, and is_test flags. Partial builds list excluded packages and their exclusion reasons; strict production errors keep the last healthy index snapshot available. Test-only errors are captured on successful builds.",
 		InputSchema: object(map[string]any{
 			"package":       propString("Optional package path, relative package path, or module name filter"),
 			"include_tests": propBool("Include test-only diagnostics (default: true)"),
@@ -63,10 +65,13 @@ func (t *toolset) diagnostics() mcp.Tool {
 				diagnostics = append(diagnostics, diagnostic)
 				counts[diagnostic.Kind]++
 			}
+			partial, excluded := t.partialIndexInfo(idx)
 			payload := diagnosticsPayload{
-				Diagnostics: diagnostics,
-				Counts:      counts,
-				IndexState:  status.IndexState,
+				Diagnostics:      diagnostics,
+				Counts:           counts,
+				IndexState:       status.IndexState,
+				Partial:          partial,
+				ExcludedPackages: excluded,
 			}
 			payload.Counts["total"] = len(diagnostics)
 			payload.LastHealthySnapshot = lastHealthy(status, idx)

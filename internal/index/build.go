@@ -52,6 +52,17 @@ func BuildWithOptionsContext(ctx context.Context, rootDir string, opts BuildOpti
 // artifacts. Incremental rebuilds merge preloaded unaffected packages with
 // freshly loaded affected packages and reuse this exact path.
 func buildFromPackages(ctx context.Context, absRoot string, opts BuildOptions, pkgs, testPkgs []*packages.Package, start time.Time) (*Index, error) {
+	var partial *partialFilterResult
+	if opts.Partial {
+		partial = filterPartialPackages(absRoot, pkgs, testPkgs)
+		if len(partial.excluded) > 0 {
+			pkgs = partial.packages
+			testPkgs = partial.tests
+			if len(pkgs) == 0 {
+				return nil, &LoadError{Errors: partial.loadErrors, Diagnostics: partial.diagnostics}
+			}
+		}
+	}
 	if loadErr := packageLoadErrors(absRoot, pkgs); loadErr != nil {
 		return nil, loadErr
 	}
@@ -70,6 +81,10 @@ func buildFromPackages(ctx context.Context, absRoot string, opts BuildOptions, p
 	idx := newIndex(absRoot, modPath, modulePaths, untracked)
 	idx.BuildTags = opts.Tags
 	idx.Workspace = opts.Workspace
+	if partial != nil && len(partial.excluded) > 0 {
+		idx.Partial = true
+		idx.ExcludedPackages = append([]string{}, partial.excluded...)
+	}
 
 	b := newBuilder(idx, absRoot)
 	b.registerTestPackages(testPkgs)
@@ -88,6 +103,11 @@ func buildFromPackages(ctx context.Context, absRoot string, opts BuildOptions, p
 	b.computeTestCoverage()
 	b.buildSummary(pkgs, testPkgs)
 	b.idx.Diagnostics = collectTestDiagnostics(absRoot, testPkgs)
+	if partial != nil && len(partial.excluded) > 0 {
+		b.idx.LoadErrors = append([]string{}, partial.loadErrors...)
+		b.idx.Diagnostics = append(b.idx.Diagnostics, partial.diagnostics...)
+		sortDiagnostics(b.idx.Diagnostics)
+	}
 	if hasTestFiles(b.idx.Packages) {
 		b.idx.TestLoadErrors = collectTestLoadErrors(testPkgs)
 	}

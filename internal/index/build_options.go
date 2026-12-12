@@ -16,6 +16,10 @@ type BuildOptions struct {
 	// built. Long-running servers should enable this to avoid retaining every
 	// AST and go/types graph; subsequent watched changes use a full rebuild.
 	ReleaseArtifacts bool
+	// Partial builds an index from production packages that type-checked when
+	// other packages fail, excluding failed packages and their reverse
+	// importers. Strict builds (false) return a *LoadError instead.
+	Partial bool
 }
 
 // NormalizeTags splits comma- or space-separated tags, trims, deduplicates,

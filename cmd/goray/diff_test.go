@@ -213,3 +213,30 @@ func TestDiffInvalidBaseRefAndNonGit(t *testing.T) {
 		t.Fatalf("non-git exit = %d", code)
 	}
 }
+
+func TestDiffStaysStrictUnlessPartial(t *testing.T) {
+	root := setupDiffRepo(t)
+	writeDiffFile(t, root, "broken/broken.go", "package broken\n\nfunc Broken() int { return \"not an int\" }\n")
+
+	var stdout, stderr bytes.Buffer
+	err := runDiff([]string{"HEAD", root, "--format", "json"}, &stdout, &stderr)
+	if err == nil {
+		t.Fatalf("strict diff accepted a broken package:\n%s", stdout.String())
+	}
+	if !strings.Contains(err.Error(), "package load errors") {
+		t.Fatalf("strict diff error = %v", err)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if err := runDiff([]string{"HEAD", root, "--format", "json", "--partial"}, &stdout, &stderr); err != nil {
+		t.Fatalf("partial diff: %v\nstderr=%s", err, stderr.String())
+	}
+	var report diff.Report
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, stdout.String())
+	}
+	if !report.Partial || !strings.Contains(strings.Join(report.ExcludedPackages, ","), "example.com/diff/broken") {
+		t.Fatalf("partial diff report = %+v", report)
+	}
+}

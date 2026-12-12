@@ -47,7 +47,16 @@ func (jsonRenderer) RenderCodebaseMap(idx *index.Index) string {
 		"large_files":             large,
 		"top_complex":             hotspots,
 		"top_hotspots":            hotspots,
+		"partial":                 idx.Partial || len(idx.ExcludedPackages) > 0,
+		"excluded_packages":       nonNilStrings(idx.ExcludedPackages),
 	})
+}
+
+func nonNilStrings(values []string) []string {
+	if values == nil {
+		return []string{}
+	}
+	return values
 }
 
 func (jsonRenderer) RenderModule(idx *index.Index, mod *index.ModSummary) string {

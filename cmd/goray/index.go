@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/yanulabs/goray/internal/cache"
@@ -20,6 +21,7 @@ type indexOptions struct {
 	tags      string
 	timeout   time.Duration
 	workspace bool
+	partial   bool
 	json      bool
 }
 
@@ -29,6 +31,8 @@ type indexResult struct {
 	ModulePaths      []string                `json:"module_paths,omitempty"`
 	BuildTags        []string                `json:"build_tags,omitempty"`
 	Workspace        bool                    `json:"workspace"`
+	Partial          bool                    `json:"partial"`
+	ExcludedPackages []string                `json:"excluded_packages,omitempty"`
 	BuildMode        string                  `json:"build_mode"`
 	DBPath           string                  `json:"db_path"`
 	SummaryDBPath    string                  `json:"summary_db_path"`
@@ -53,6 +57,7 @@ func parseIndexArgs(args []string) (indexOptions, error) {
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
 	fs.DurationVar(&opts.timeout, "timeout", 0, "indexing timeout (0 disables)")
 	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
+	fs.BoolVar(&opts.partial, "partial", false, "index the packages that load when others fail")
 	fs.BoolVar(&opts.json, "json", false, "emit JSON stats")
 	positionals, err := parseFlagSet(fs, args)
 	if err != nil {
@@ -85,9 +90,9 @@ func indexOnce(ctx context.Context, opts indexOptions, stdout, stderr io.Writer)
 		return err
 	}
 	tags := buildTags(opts.tags)
-	// Build before opening SQLite. Production load errors must leave any
-	// existing healthy working state untouched.
-	idx, err := index.BuildWithOptionsContext(ctx, root, index.BuildOptions{Tags: tags, Workspace: opts.workspace})
+	// Build before opening SQLite. Strict production load errors must leave any
+	// existing healthy working state untouched; --partial publishes what loaded.
+	idx, err := index.BuildWithOptionsContext(ctx, root, index.BuildOptions{Tags: tags, Workspace: opts.workspace, Partial: opts.partial})
 	if err != nil {
 		return err
 	}
@@ -96,6 +101,10 @@ func indexOnce(ctx context.Context, opts indexOptions, stdout, stderr io.Writer)
 	}
 	for _, warning := range idx.TestLoadErrors {
 		_, _ = fmt.Fprintf(stderr, "warning: %s\n", warning)
+	}
+	if idx.Partial {
+		_, _ = fmt.Fprintf(stderr, "warning: partial index: %d package(s) excluded: %s\n",
+			len(idx.ExcludedPackages), strings.Join(idx.ExcludedPackages, ", "))
 	}
 
 	dbPath, summaryDBPath, err := cache.ResolvePathsWithOptions(root, opts.dbPath, cache.PathOptions{
@@ -147,6 +156,8 @@ func indexOnce(ctx context.Context, opts indexOptions, stdout, stderr io.Writer)
 		ModulePaths:      idx.ModulePaths,
 		BuildTags:        idx.BuildTags,
 		Workspace:        idx.Workspace,
+		Partial:          idx.Partial,
+		ExcludedPackages: idx.ExcludedPackages,
 		BuildMode:        "full",
 		DBPath:           dbPath,
 		SummaryDBPath:    summaryDBPath,
@@ -192,6 +203,11 @@ func printIndexResult(w io.Writer, result indexResult, elapsed time.Duration) er
 	}
 	if result.Warnings > 0 {
 		if _, err := fmt.Fprintf(w, "  Warnings:  %d\n", result.Warnings); err != nil {
+			return err
+		}
+	}
+	if result.Partial {
+		if _, err := fmt.Fprintf(w, "  Partial:   true (%d packages excluded)\n", len(result.ExcludedPackages)); err != nil {
 			return err
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -32,6 +33,10 @@ type Options struct {
 	Tags      []string
 	Workspace bool
 	FailOn    []string
+	// Partial builds indexes from packages that load when others fail. It is
+	// opt-in because diff gates operate on whatever snapshot they receive and
+	// strict failure is the safer CI default.
+	Partial bool
 }
 
 // UsageError marks invalid user input (not a git repository, unknown base ref,
@@ -61,6 +66,7 @@ func buildOptions(opts Options) index.BuildOptions {
 		Tags:             opts.Tags,
 		Workspace:        opts.Workspace,
 		ReleaseArtifacts: true,
+		Partial:          opts.Partial,
 	}
 }
 
@@ -250,6 +256,7 @@ func finishWorkingTreeReport(ctx context.Context, opts Options, repo, baseCommit
 		report.Head = strings.TrimSpace(headCommit)
 	}
 	report.Failed = FailedGates(report, opts.FailOn)
+	report.Partial, report.ExcludedPackages = partialIndexState(base, head)
 	return report
 }
 
@@ -260,7 +267,34 @@ func finishRefReport(opts Options, baseCommit, headCommit string, base, head *in
 	report.HeadRef = strings.TrimSpace(opts.HeadRef)
 	report.Head = headCommit
 	report.Failed = FailedGates(report, opts.FailOn)
+	report.Partial, report.ExcludedPackages = partialIndexState(base, head)
 	return report
+}
+
+// partialIndexState merges partial-index markers from both compared snapshots.
+// Either side may have excluded packages; the union keeps the warning stable
+// regardless of which side is rendered.
+func partialIndexState(indexes ...*index.Index) (bool, []string) {
+	partial := false
+	seen := map[string]bool{}
+	var excluded []string
+	for _, idx := range indexes {
+		if idx == nil {
+			continue
+		}
+		if idx.Partial || len(idx.ExcludedPackages) > 0 {
+			partial = true
+		}
+		for _, pkg := range idx.ExcludedPackages {
+			if pkg == "" || seen[pkg] {
+				continue
+			}
+			seen[pkg] = true
+			excluded = append(excluded, pkg)
+		}
+	}
+	sort.Strings(excluded)
+	return partial, excluded
 }
 
 func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {

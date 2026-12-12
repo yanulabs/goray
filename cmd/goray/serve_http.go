@@ -172,6 +172,8 @@ type reportProjectState struct {
 	RootDir          string                  `json:"root_dir"`
 	Workspace        bool                    `json:"workspace"`
 	IndexState       index.State             `json:"index_state"`
+	Partial          bool                    `json:"partial,omitempty"`
+	ExcludedPackages []string                `json:"excluded_packages,omitempty"`
 	Indexing         bool                    `json:"indexing"`
 	Ready            bool                    `json:"ready"`
 	ModulePath       string                  `json:"module_path,omitempty"`
@@ -305,7 +307,8 @@ func projectStateFromStore(store *index.Store) reportProjectState {
 	}
 	return reportProjectState{
 		RootDir: status.RootDir, Workspace: status.Workspace,
-		IndexState: status.IndexState, Indexing: status.Indexing, Ready: status.Ready,
+		IndexState: status.IndexState, Partial: status.Partial, ExcludedPackages: status.ExcludedPackages,
+		Indexing: status.Indexing, Ready: status.Ready,
 		ModulePath: status.ModulePath, LastError: status.LastError,
 		CacheError: status.CacheError, CacheFailures: status.CacheFailures,
 		Recent: recent,

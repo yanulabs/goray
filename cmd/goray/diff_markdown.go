@@ -10,6 +10,9 @@ import (
 
 func printDiffMarkdown(w io.Writer, report diff.Report) error {
 	var b strings.Builder
+	if report.Partial {
+		fmt.Fprintf(&b, "> **Partial index:** %d package(s) excluded: %s\n\n", len(report.ExcludedPackages), strings.Join(report.ExcludedPackages, ", "))
+	}
 	writeDiffSummaryMarkdown(&b, report)
 	writeDiffCyclesMarkdown(&b, report.Cycles)
 	writeDiffAPIMarkdown(&b, report.API)

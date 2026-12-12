@@ -44,7 +44,7 @@ func (t *toolset) deadCode() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_dead_code",
 		Annotations: readOnlyAnnotations(),
-		Description: "Zero-reference functions/methods with closed-world and interface-satisfaction filtering. Supports generated/exported/module filters and grouped summaries.",
+		Description: "Zero-reference functions/methods with closed-world and interface-satisfaction filtering. Supports generated/exported/module filters and grouped summaries. Partial indexes add partial and excluded_packages because missing importers can inflate liveness gaps.",
 		InputSchema: object(map[string]any{
 			"package_prefix":    propString("Optional relative package prefix"),
 			"include_exported":  propBool("Include exported symbols in public packages (default: false; internal/ and cmd/ always audited)"),
@@ -84,10 +84,13 @@ func (t *toolset) deadCode() mcp.Tool {
 			})
 			total := len(dead)
 			limit := intArg(args, "limit", 100)
+			partial, excluded := t.partialIndexInfo(idx)
 			out := map[string]any{
-				"total_candidates": total,
-				"group_by":         groupBy,
-				"index_state":      t.src.Status().IndexState,
+				"total_candidates":  total,
+				"group_by":          groupBy,
+				"index_state":       t.src.Status().IndexState,
+				"partial":           partial,
+				"excluded_packages": excluded,
 			}
 			if groupBy == "none" {
 				if limit > 0 && len(dead) > limit {

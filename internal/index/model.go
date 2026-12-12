@@ -162,10 +162,17 @@ type Index struct {
 	BuildDuration  time.Duration
 	LoadErrors     []string
 	TestLoadErrors []string
-	// Diagnostics holds structured load errors captured on a successful build,
-	// which in practice are test-only errors. Production errors live on the
-	// Store alongside the last healthy snapshot.
+	// Diagnostics holds structured load errors captured on a successful build.
+	// Strict builds only retain test-only errors; partial builds also retain
+	// the production failures that caused exclusions. Production errors live on
+	// the Store alongside the last healthy snapshot after a strict failure.
 	Diagnostics []Diagnostic
+	// Partial reports that the snapshot was built from the packages that
+	// type-checked while production packages failed to load.
+	Partial bool
+	// ExcludedPackages lists the production package paths omitted from a partial
+	// index: failed packages and their reverse importers, sorted.
+	ExcludedPackages []string
 
 	Packages         map[string]*PkgInfo
 	RevImports       map[string][]string

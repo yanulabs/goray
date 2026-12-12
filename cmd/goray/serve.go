@@ -41,6 +41,7 @@ type serveOptions struct {
 	strictPort      bool
 	noWatch         bool
 	retainPackages  bool
+	partial         bool
 	open            bool
 	reportSwitch    bool
 	retention       cache.Retention
@@ -66,6 +67,7 @@ func parseServeArgs(args []string) (serveOptions, error) {
 	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
 	fs.BoolVar(&opts.noWatch, "no-watch", false, "disable watching")
 	fs.BoolVar(&opts.retainPackages, "retain-packages", false, "retain type-checked packages for faster incremental rebuilds (uses more memory)")
+	fs.BoolVar(&opts.partial, "partial", true, "serve an index from packages that load when others fail (default: true)")
 	fs.BoolVar(&opts.open, "open", false, "open local report")
 	fs.BoolVar(&opts.reportSwitch, "report-switch", envBool("GORAY_REPORT_SWITCH", false), "enable project switching in the report UI (default: loopback only)")
 	positionals, err := parseFlagSet(fs, args)

@@ -11,6 +11,9 @@ import (
 func printImpactMarkdown(w io.Writer, report diff.ChangeImpactReport) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# goray impact: `%s` vs working tree\n\n", report.BaseRef)
+	if report.Partial {
+		fmt.Fprintf(&b, "> **Partial index:** %d package(s) excluded: %s\n\n", len(report.ExcludedPackages), strings.Join(report.ExcludedPackages, ", "))
+	}
 	if report.BaseCommit != "" || report.Head != "" {
 		fmt.Fprintf(&b, "Base `%s` -> head `%s`.\n\n", shortCommit(report.BaseCommit), shortCommit(report.Head))
 	}

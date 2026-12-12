@@ -20,8 +20,12 @@ func newMarkdown() markdown {
 func (m markdown) RenderCodebaseMap(idx *index.Index) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Architecture Map: `%s`\n\n", idx.ModulePath)
-	fmt.Fprintf(&b, "- **Packages:** %d | **Modules:** %d | **Symbols:** %d | **Generated files:** %d | **Untracked files:** %d\n\n",
+	fmt.Fprintf(&b, "- **Packages:** %d | **Modules:** %d | **Symbols:** %d | **Generated files:** %d | **Untracked files:** %d\n",
 		len(idx.Packages), len(idx.Modules), len(idx.Symbols), generatedFileCount(idx), untrackedFileCount(idx))
+	if idx.Partial || len(idx.ExcludedPackages) > 0 {
+		fmt.Fprintf(&b, "- **Partial index:** %d package(s) excluded: %s\n", len(idx.ExcludedPackages), strings.Join(idx.ExcludedPackages, ", "))
+	}
+	b.WriteString("\n")
 
 	b.WriteString("## Module Scorecard\n\n")
 	b.WriteString("| Module | Pkgs | Files | Generated | Untracked | LOC | Fan-in | Fan-out |\n")

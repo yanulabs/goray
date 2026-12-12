@@ -33,6 +33,7 @@ type diffOptions struct {
 	out       string
 	timeout   time.Duration
 	workspace bool
+	partial   bool
 }
 
 func parseDiffArgs(args []string) (diffOptions, error) {
@@ -48,6 +49,7 @@ func parseDiffArgs(args []string) (diffOptions, error) {
 	fs.StringVar(&opts.out, "out", "", "output file (atomic replace)")
 	fs.DurationVar(&opts.timeout, "timeout", defaultDiffTimeout, "indexing timeout (0 disables)")
 	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
+	fs.BoolVar(&opts.partial, "partial", false, "index packages that load instead of failing on broken packages")
 	positionals, err := parseFlagSet(fs, args)
 	if err != nil {
 		return diffOptions{}, err
@@ -202,6 +204,7 @@ func buildDiffContext(ctx context.Context, opts diffOptions, stderr io.Writer) (
 		Tags:      buildTags(opts.tags),
 		Workspace: opts.workspace,
 		FailOn:    opts.failOn,
+		Partial:   opts.partial,
 	})
 	if err != nil {
 		var usage *diff.UsageError

@@ -29,6 +29,7 @@ type impactOptions struct {
 	callerLimit int
 	tags        string
 	workspace   bool
+	partial     bool
 }
 
 func parseImpactArgs(args []string) (impactOptions, error) {
@@ -48,6 +49,7 @@ func parseImpactArgs(args []string) (impactOptions, error) {
 	fs.IntVar(&opts.callerLimit, "caller-limit", diff.DefaultChangeCallerLimit, "max transitive callers per symbol")
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
 	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
+	fs.BoolVar(&opts.partial, "partial", false, "index packages that load instead of failing on broken packages")
 	positionals, err := parseFlagSet(fs, args)
 	if err != nil {
 		return impactOptions{}, err
@@ -107,6 +109,7 @@ func runImpact(args []string, stdout, stderr io.Writer) error {
 		Path:      opts.path,
 		Tags:      buildTags(opts.tags),
 		Workspace: opts.workspace,
+		Partial:   opts.partial,
 	}, diff.ChangeImpactOptions{
 		Files:       opts.files,
 		Depth:       opts.depth,

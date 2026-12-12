@@ -51,7 +51,7 @@ func compactEdges(idx *index.Index) []compactEdge {
 	return edges
 }
 
-func compactCodebaseResponse(idx *index.Index, detail string, summaryOnly bool, sortBy string, shown []compactModule, totalModules, omittedModules int, state index.State) compactCodebase {
+func compactCodebaseResponse(idx *index.Index, detail string, summaryOnly bool, sortBy string, shown []compactModule, totalModules, omittedModules int, state index.State, partial bool, excluded []string) compactCodebase {
 	generatedFiles, generatedSymbols, generatedLOC := generatedTotals(idx)
 	untrackedFiles := 0
 	for _, pkg := range idx.Packages {
@@ -63,6 +63,7 @@ func compactCodebaseResponse(idx *index.Index, detail string, summaryOnly bool, 
 		GeneratedLOC: generatedLOC, UntrackedFiles: untrackedFiles, Detail: detail, SummaryOnly: summaryOnly, SortBy: sortBy,
 		Modules: shown, TotalModules: totalModules, OmittedModules: omittedModules, OmittedCount: omittedModules,
 		TotalCount: totalModules, ReturnedCount: len(shown), IndexState: state,
+		Partial: partial, ExcludedPackages: excluded,
 	}
 }
 
@@ -116,7 +117,8 @@ func (t *toolset) compactCodebaseMap(ctx context.Context, idx *index.Index, args
 	allModules := compactModules(idx, sortBy)
 	totalModules := len(allModules)
 	shown, omittedModules := paginateCompactModules(allModules, topModules)
-	out := compactCodebaseResponse(idx, detail, summaryOnly, sortBy, shown, totalModules, omittedModules, t.src.Status().IndexState)
+	partial, excluded := t.partialIndexInfo(idx)
+	out := compactCodebaseResponse(idx, detail, summaryOnly, sortBy, shown, totalModules, omittedModules, t.src.Status().IndexState, partial, excluded)
 	t.enrichCompactModules(ctx, out.Modules)
 	populateCompactCodebaseDetails(&out, idx)
 	finalizeCompactCodebase(&out, summaryOnly, topModules, omittedModules)
@@ -174,8 +176,12 @@ func codebaseHint(summaryOnly bool, topModules, omitted, largeShown, largeTotal 
 func compactCodebaseMarkdown(out compactCodebase) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Architecture Map: `%s`\n\n", out.ModulePath)
-	fmt.Fprintf(&b, "- **Packages:** %d | **Modules:** %d | **Symbols:** %d | **Generated files:** %d | **Generated symbols:** %d | **Generated LOC:** %d | **Untracked files:** %d\n\n",
+	fmt.Fprintf(&b, "- **Packages:** %d | **Modules:** %d | **Symbols:** %d | **Generated files:** %d | **Generated symbols:** %d | **Generated LOC:** %d | **Untracked files:** %d\n",
 		out.Packages, out.ModuleCount, out.Symbols, out.GeneratedFiles, out.GeneratedSymbols, out.GeneratedLOC, out.UntrackedFiles)
+	if out.Partial {
+		fmt.Fprintf(&b, "- **Partial index:** %d package(s) excluded: %s\n", len(out.ExcludedPackages), strings.Join(out.ExcludedPackages, ", "))
+	}
+	b.WriteString("\n")
 	fmt.Fprintf(&b, "## Module Scorecard (top %d of %d by %s)\n\n", out.ReturnedCount, out.TotalModules, out.SortBy)
 	b.WriteString("| Module | Pkgs | Files | Gen files | Gen syms | Gen LOC | Untracked | LOC | Fan-in | Fan-out |\n")
 	b.WriteString("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")

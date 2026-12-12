@@ -41,6 +41,12 @@ func BuildIncrementalContext(ctx context.Context, rootDir string, opts BuildOpti
 	if prev == nil || prev.RootDir != absRoot || len(prev.pkgs) == 0 {
 		return full()
 	}
+	if prev.Partial || len(prev.ExcludedPackages) > 0 {
+		// Excluded packages have no retained artifacts to merge with, and a
+		// merged build could silently drop the partial marker while the tree is
+		// still broken. Re-evaluate the complete package set instead.
+		return full()
+	}
 	if prev.Workspace != opts.Workspace || !sameStrings(prev.BuildTags, opts.Tags) || len(changed) == 0 {
 		return full()
 	}

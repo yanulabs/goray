@@ -239,7 +239,7 @@ func (t *toolset) projectInfo() mcp.Tool {
 	return mcp.Tool{
 		Name:        "project_info",
 		Annotations: readOnlyAnnotations(),
-		Description: "Index readiness, module path, package/symbol/xref counts, load errors, and available tools. A root_dir/workspace override reports that project without changing the active default.",
+		Description: "Index readiness, module path, package/symbol/xref counts, load errors, partial-index exclusions, and available tools. A root_dir/workspace override reports that project without changing the active default.",
 		InputSchema: object(nil),
 		Run: func(ctx context.Context, _ map[string]any) (string, bool) {
 			t := t.forCall(ctx)

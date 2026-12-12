@@ -125,6 +125,16 @@ func TestServePortEnvAndFlagPrecedence(t *testing.T) {
 	if opts.port != 5000 || opts.portRange != 5 || opts.host != "0.0.0.0" || !opts.strictPort || opts.portFile != "/tmp/env-port-file" {
 		t.Fatalf("env options = %+v", opts)
 	}
+	if !opts.partial {
+		t.Fatal("serve must default to partial indexing")
+	}
+	opts, err = parseServeArgs([]string{"--partial=false"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.partial {
+		t.Fatal("--partial=false did not disable partial indexing")
+	}
 	opts, err = parseServeArgs([]string{"--port", "5001", "--port-range", "7", "--host", "127.0.0.1", "--strict-port=false", "--port-file", "/tmp/flag-port-file"})
 	if err != nil {
 		t.Fatal(err)

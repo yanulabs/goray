@@ -31,6 +31,37 @@ func cycleIndex() *index.Index {
 	}
 }
 
+func TestCodebaseMapPartialMarker(t *testing.T) {
+	idx := cycleIndex()
+	idx.Partial = true
+	idx.ExcludedPackages = []string{"example.com/cycles/broken"}
+	registry := NewRegistry()
+
+	jsonMap, ok := registry.RenderCodebaseMap("json", idx)
+	if !ok {
+		t.Fatal("json render failed")
+	}
+	var view map[string]any
+	if err := json.Unmarshal([]byte(jsonMap), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view["partial"] != true {
+		t.Fatalf("partial = %v", view["partial"])
+	}
+	excluded, _ := view["excluded_packages"].([]any)
+	if len(excluded) != 1 || excluded[0] != "example.com/cycles/broken" {
+		t.Fatalf("excluded_packages = %v", view["excluded_packages"])
+	}
+
+	markdown, ok := registry.RenderCodebaseMap("markdown", idx)
+	if !ok {
+		t.Fatal("markdown render failed")
+	}
+	if !strings.Contains(markdown, "Partial index") || !strings.Contains(markdown, "example.com/cycles/broken") {
+		t.Fatalf("markdown missing partial warning:\n%s", markdown)
+	}
+}
+
 func TestCodebaseMapCyclesUntrackedAndGenerated(t *testing.T) {
 	idx := cycleIndex()
 	registry := NewRegistry()
