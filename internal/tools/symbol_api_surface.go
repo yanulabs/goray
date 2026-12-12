@@ -172,6 +172,9 @@ func (t *toolset) apiSurface() mcp.Tool {
 		}, "package"),
 		Run: t.indexedCtx(func(t *toolset, ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
 			arg := packageArg(args)
+			if arg == "" {
+				return packageRequiredErrorPayload(idx), true
+			}
 			pkg, ok := idx.ResolvePackage(arg)
 			if !ok {
 				return "package not found: " + arg, true
@@ -200,6 +203,27 @@ func (t *toolset) apiSurface() mcp.Tool {
 			return render.JSON(out), false
 		}),
 	}
+}
+
+// packageRequiredErrorPayload turns the empty-package case into an actionable
+// error that names valid package paths instead of "package not found: ".
+func packageRequiredErrorPayload(idx *index.Index) string {
+	const maxListed = 10
+	paths := make([]string, 0, len(idx.Packages))
+	for path := range idx.Packages {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	total := len(paths)
+	if len(paths) > maxListed {
+		paths = paths[:maxListed]
+	}
+	return render.JSON(map[string]any{
+		"error":              "package_required",
+		"available_packages": paths,
+		"total_packages":     total,
+		"hint":               "pass package as a relative path or full import path; use get_codebase_map to discover package paths",
+	})
 }
 
 func apiKindMatches(kind, filter string) bool {
