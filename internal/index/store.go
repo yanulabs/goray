@@ -311,6 +311,7 @@ func (s *Store) rebuild(ctx context.Context, incremental bool) error {
 	s.log.Info("indexing started", "root", s.root, "tags", s.opts.Tags, "workspace", s.opts.Workspace, "mode", modeLabel)
 	var idx *Index
 	var err error
+	var hookErr error
 	affected := 0
 	func() {
 		defer func() {
@@ -332,12 +333,16 @@ func (s *Store) rebuild(ctx context.Context, incremental bool) error {
 				affected = len(idx.Packages)
 			}
 		}
+		if err == nil && hook != nil {
+			hookErr = hook(idx)
+		}
 	}()
 	if err == nil && hook != nil {
 		// The build hook usually persists working state to the summary cache.
 		// A cache failure must not discard a healthy freshly built index: keep
-		// serving it and expose the cache problem separately.
-		cacheErr := hook(idx)
+		// serving it and expose the cache problem separately. A panicking hook
+		// is caught by the build recovery above and remains a hard failure.
+		cacheErr := hookErr
 		if cacheErr != nil {
 			s.log.Warn("index cache sync failed; serving the in-memory index", "err", cacheErr)
 		}
