@@ -60,11 +60,14 @@ func loadPackages(ctx context.Context, absRoot string, opts BuildOptions) ([]*pa
 
 // workspacePatterns converts absolute module directories into single-load
 // patterns relative to the workspace root, including modules outside it.
+// Modules outside the root use absolute patterns: relative ".." patterns are
+// rejected by go list on Windows once the workspace file is outside the module
+// tree.
 func workspacePatterns(root string, dirs []string) []string {
 	patterns := make([]string, 0, len(dirs))
 	for _, dir := range dirs {
 		rel, err := filepath.Rel(root, dir)
-		if err != nil {
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			patterns = append(patterns, filepath.ToSlash(dir)+"/...")
 			continue
 		}

@@ -7,9 +7,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+func testExeSuffix() string {
+	if runtime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
+}
 
 func buildTestCLI(t *testing.T) string {
 	t.Helper()
@@ -17,7 +25,7 @@ func buildTestCLI(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binary := filepath.Join(t.TempDir(), "goray")
+	binary := filepath.Join(t.TempDir(), "goray"+testExeSuffix())
 	cmd := exec.Command("go", "build", "-o", binary, ".")
 	cmd.Dir = cwd
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -41,7 +49,10 @@ func runTestCLI(t *testing.T, binary, dir string, env []string, args ...string) 
 func cliEnv(cacheHome string, overrides map[string]string) []string {
 	values := map[string]string{
 		"HOME":           cacheHome,
+		"USERPROFILE":    cacheHome,
 		"XDG_CACHE_HOME": filepath.Join(cacheHome, "xdg"),
+		"LOCALAPPDATA":   filepath.Join(cacheHome, "localappdata"),
+		"APPDATA":        filepath.Join(cacheHome, "appdata"),
 		"GORAY_DB":       "",
 	}
 	for key, value := range overrides {
@@ -64,7 +75,10 @@ func isolateCLIEnv(t *testing.T) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "xdg"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "localappdata"))
+	t.Setenv("APPDATA", filepath.Join(home, "appdata"))
 	t.Setenv("GORAY_DB", "")
 }
 

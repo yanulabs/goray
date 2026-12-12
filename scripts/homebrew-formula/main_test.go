@@ -11,6 +11,22 @@ import (
 
 const validSum = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
+// normalizeLF makes golden comparisons independent of the checkout's line
+// endings. A Windows checkout may still convert text files to CRLF even when
+// .gitattributes asks for LF.
+func normalizeLF(data []byte) []byte {
+	return bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+}
+
+func readGolden(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return normalizeLF(data)
+}
+
 func TestParseChecksums(t *testing.T) {
 	t.Parallel()
 
@@ -129,11 +145,8 @@ func TestRenderFormula(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := os.ReadFile(filepath.Join("testdata", "goray.rb"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != string(want) {
+	want := readGolden(t, filepath.Join("testdata", "goray.rb"))
+	if string(normalizeLF(got)) != string(want) {
 		t.Fatalf("formula mismatch\n--- got ---\n%s\n--- want ---\n%s", got, want)
 	}
 }
@@ -149,11 +162,8 @@ func TestRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := os.ReadFile(filepath.Join("testdata", "goray.rb"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stdout.String() != string(want) {
+	want := readGolden(t, filepath.Join("testdata", "goray.rb"))
+	if string(normalizeLF(stdout.Bytes())) != string(want) {
 		t.Fatalf("stdout does not match golden formula")
 	}
 }
@@ -174,11 +184,8 @@ func TestRunWritesFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := os.ReadFile(filepath.Join("testdata", "goray.rb"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != string(want) {
+	want := readGolden(t, filepath.Join("testdata", "goray.rb"))
+	if string(normalizeLF(got)) != string(want) {
 		t.Fatalf("written formula does not match golden formula")
 	}
 }

@@ -191,6 +191,22 @@ func TestWorkspaceModulesHonorsCustomGOWORK(t *testing.T) {
 	}
 }
 
+func TestWorkspacePatternsOutsideRootAreAbsolute(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "module")
+	inside := filepath.Join(root, "inside")
+
+	got := workspacePatterns(root, []string{outside, inside, root})
+	want := []string{
+		filepath.ToSlash(outside) + "/...",
+		"./inside/...",
+		"./...",
+	}
+	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("workspace patterns = %v, want %v", got, want)
+	}
+}
+
 func TestResolveModuleRootMissingModule(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := ResolveModuleRoot(dir); err == nil {

@@ -11,7 +11,10 @@ func isolateCacheHome(t *testing.T) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "xdg"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "localappdata"))
+	t.Setenv("APPDATA", filepath.Join(home, "appdata"))
 	t.Setenv("GORAY_DB", "")
 }
 

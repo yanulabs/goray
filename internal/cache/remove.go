@@ -151,6 +151,15 @@ func RemoveDB(path string, opts RemoveOptions) (RemoveResult, error) {
 	}
 	for _, file := range existing {
 		if err := os.Remove(file.Path); err != nil && !os.IsNotExist(err) {
+			// Windows cannot unlink an open file. Surface the same actionable
+			// message as lock detection instead of a raw sharing violation.
+			if isFileBusy(err) {
+				message := fmt.Sprintf("database %s is in use by another process; stop goray serve", file.Path)
+				if !opts.Force {
+					message += " or pass --force"
+				}
+				return result, fmt.Errorf("%s: %w", message, err)
+			}
 			return result, err
 		}
 	}
