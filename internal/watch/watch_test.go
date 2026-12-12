@@ -3,6 +3,7 @@ package watch
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +17,76 @@ func waitChange(t *testing.T, changes <-chan []string) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for watch event")
 	}
+}
+
+type changeRecorder struct {
+	mu    sync.Mutex
+	paths []string
+}
+
+func (r *changeRecorder) notify(paths []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.paths = append(r.paths, paths...)
+}
+
+func (r *changeRecorder) reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.paths = nil
+}
+
+func (r *changeRecorder) snapshot() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.paths...)
+}
+
+func waitForChange(t *testing.T, recorder *changeRecorder, path string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, changed := range recorder.snapshot() {
+			if changed == path {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for change to %q; got %v", path, recorder.snapshot())
+}
+
+func waitForWatch(t *testing.T, watcher *Watcher, path string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, watched := range watcher.w.WatchList() {
+			if watched == path {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %q to be watched; watch list: %v", path, watcher.w.WatchList())
+}
+
+func waitForUnwatched(t *testing.T, watcher *Watcher, path string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		found := false
+		for _, watched := range watcher.w.WatchList() {
+			if watched == path {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %q to be unwatched; watch list: %v", path, watcher.w.WatchList())
 }
 
 func TestNewRejectsMissingRoot(t *testing.T) {
@@ -82,6 +153,88 @@ drain:
 		t.Fatal("ignored path produced a change notification")
 	case <-time.After(300 * time.Millisecond):
 	}
+}
+
+func TestWatcherRewatchRecreatedDirectory(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "pkg")
+	nested := filepath.Join(sub, "nested")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	recorder := &changeRecorder{}
+	watcher, err := New(root, nil, recorder.notify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = watcher.Close() }()
+
+	// Removing a directory reports a synthetic package change once the
+	// removal has been processed.
+	if err := os.RemoveAll(sub); err != nil {
+		t.Fatal(err)
+	}
+	waitForChange(t, recorder, filepath.Join(sub, "go.mod"))
+	recorder.reset()
+
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	waitForChange(t, recorder, filepath.Join(sub, "go.mod"))
+	waitForWatch(t, watcher, sub)
+	waitForWatch(t, watcher, nested)
+	recorder.reset()
+
+	file := filepath.Join(nested, "a.go")
+	if err := os.WriteFile(file, []byte("package pkg\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitForChange(t, recorder, file)
+}
+
+func TestWatcherRenameMovesWatch(t *testing.T) {
+	root := t.TempDir()
+	oldDir := filepath.Join(root, "pkg")
+	newDir := filepath.Join(root, "renamed")
+	oldNested := filepath.Join(oldDir, "nested")
+	newNested := filepath.Join(newDir, "nested")
+	if err := os.MkdirAll(oldNested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	recorder := &changeRecorder{}
+	watcher, err := New(root, nil, recorder.notify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = watcher.Close() }()
+
+	if err := os.Rename(oldDir, newDir); err != nil {
+		t.Fatal(err)
+	}
+	waitForWatch(t, watcher, newNested)
+	waitForUnwatched(t, watcher, oldDir)
+	waitForUnwatched(t, watcher, oldNested)
+	recorder.reset()
+
+	movedFile := filepath.Join(newNested, "a.go")
+	if err := os.WriteFile(movedFile, []byte("package renamed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitForChange(t, recorder, movedFile)
+
+	// Reusing the old path (for example after a git switch) must establish a
+	// new watch rather than trusting the stale pre-rename entry.
+	if err := os.Mkdir(oldDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	waitForWatch(t, watcher, oldDir)
+	recorder.reset()
+
+	reusedFile := filepath.Join(oldDir, "b.go")
+	if err := os.WriteFile(reusedFile, []byte("package pkg\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitForChange(t, recorder, reusedFile)
 }
 
 func TestRelevantWorkspaceFiles(t *testing.T) {
