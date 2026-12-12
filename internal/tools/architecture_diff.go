@@ -14,9 +14,10 @@ func (t *toolset) architectureDiff() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_architecture_diff",
 		Annotations: readOnlyAnnotations(),
-		Description: "Deterministic architecture diff between the live working-tree snapshot and a git base ref: new module cycles, breaking exported API, newly dead code, and untested complexity regressions. Only the base ref is indexed; the working tree reuses the in-memory index. JSON matches 'goray diff --format json'. Triggered fail_on gates are returned in failed_gates on a successful query, not as a tool error.",
+		Description: "Deterministic architecture diff between a git base ref and either the live working-tree snapshot or an optional head_ref commit: new module cycles, breaking exported API, newly dead code, and untested complexity regressions. Without head_ref only the base ref is indexed and the working tree reuses the in-memory index; with head_ref both revisions are indexed in temporary worktrees. JSON matches 'goray diff --format json'. Triggered fail_on gates are returned in failed_gates on a successful query, not as a tool error.",
 		InputSchema: object(map[string]any{
 			"base_ref": propString("Git revision to compare against (default: HEAD)"),
+			"head_ref": propString("Optional git revision for the head side (two-commit diff); omit to compare against the live working tree"),
 			"fail_on":  propStringOrArray("Optional gate(s): cycles, dead_code, breaking_api, untested_hotspots"),
 		}),
 		Run: func(ctx context.Context, args map[string]any) (string, bool) {
@@ -34,6 +35,7 @@ func (t *toolset) architectureDiff() mcp.Tool {
 			}
 			report, err := diff.BuildWithHeadContext(ctx, diff.Options{
 				BaseRef:   strArg(args, "base_ref", diff.DefaultBaseRef),
+				HeadRef:   strArg(args, "head_ref", ""),
 				Path:      t.src.Root(),
 				Tags:      head.BuildTags,
 				Workspace: head.Workspace,

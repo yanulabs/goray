@@ -16,12 +16,18 @@ import (
 // DefaultBaseRef is the revision compared when no base is provided.
 const DefaultBaseRef = "HEAD"
 
+// WorkingTreeRef is the Report.HeadRef label used when the head side is the
+// live working tree rather than a committed revision.
+const WorkingTreeRef = "working tree"
+
 // Options controls an architecture diff. Path defaults to the current
-// directory and BaseRef defaults to HEAD. FailOn accepts canonical gate names
-// (see GateNames); callers that accept user input should run NormalizeGates
-// first.
+// directory and BaseRef defaults to HEAD. HeadRef selects a second committed
+// revision; when empty the head side is the live working tree. FailOn accepts
+// canonical gate names (see GateNames); callers that accept user input should
+// run NormalizeGates first.
 type Options struct {
 	BaseRef   string
+	HeadRef   string
 	Path      string
 	Tags      []string
 	Workspace bool
@@ -40,6 +46,7 @@ func normalizeOptions(opts Options) Options {
 	if strings.TrimSpace(opts.BaseRef) == "" {
 		opts.BaseRef = DefaultBaseRef
 	}
+	opts.HeadRef = strings.TrimSpace(opts.HeadRef)
 	if strings.TrimSpace(opts.Path) == "" {
 		opts.Path = "."
 	}
@@ -58,10 +65,12 @@ func buildOptions(opts Options) index.BuildOptions {
 }
 
 // BuildContext indexes the working tree and a detached temporary worktree of
-// the base ref, then compares them. This is the CLI behavior.
+// the base ref, then compares them. When HeadRef is set it indexes detached
+// temporary worktrees for both refs and leaves the working tree untouched.
+// This is the CLI behavior.
 func BuildContext(ctx context.Context, opts Options) (Report, error) {
 	opts = normalizeOptions(opts)
-	repo, baseCommit, err := resolveRepoRef(ctx, opts)
+	repo, baseCommit, headCommit, err := resolveRepoRefs(ctx, opts)
 	if err != nil {
 		return Report{}, err
 	}
@@ -73,30 +82,56 @@ func BuildContext(ctx context.Context, opts Options) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	baseRoot, cleanup, err := addBaseWorktree(ctx, opts, repo, baseCommit, rel)
+	buildOpts := buildOptions(opts)
+	baseRoot, cleanupBase, err := addRefWorktree(ctx, opts, repo, baseCommit, rel, "base")
 	if err != nil {
 		return Report{}, err
 	}
-	defer cleanup()
+	defer cleanupBase()
 
-	buildOpts := buildOptions(opts)
-	head, err := index.BuildWithOptionsContext(ctx, headRoot, buildOpts)
-	if err != nil {
-		return Report{}, fmt.Errorf("index working tree: %w", err)
+	if headCommit == "" {
+		head, err := index.BuildWithOptionsContext(ctx, headRoot, buildOpts)
+		if err != nil {
+			return Report{}, fmt.Errorf("index working tree: %w", err)
+		}
+		base, err := index.BuildWithOptionsContext(ctx, baseRoot, buildOpts)
+		if err != nil {
+			return Report{}, fmt.Errorf("index base ref: %w", err)
+		}
+		return finishWorkingTreeReport(ctx, opts, repo, baseCommit, base, head), nil
 	}
+
+	headWorktreeRoot, cleanupHead, err := addRefWorktree(ctx, opts, repo, headCommit, rel, "head")
+	if err != nil {
+		return Report{}, err
+	}
+	defer cleanupHead()
+
 	base, err := index.BuildWithOptionsContext(ctx, baseRoot, buildOpts)
 	if err != nil {
 		return Report{}, fmt.Errorf("index base ref: %w", err)
 	}
-	return finishReport(ctx, opts, repo, baseCommit, base, head), nil
+	head, err := index.BuildWithOptionsContext(ctx, headWorktreeRoot, buildOpts)
+	if err != nil {
+		return Report{}, fmt.Errorf("index head ref: %w", err)
+	}
+	return finishRefReport(opts, baseCommit, headCommit, base, head), nil
 }
 
 // BuildWithHeadContext compares an existing live index snapshot (the working
 // tree) against a base ref. Only the base ref is indexed, so MCP callers never
-// rebuild the working tree they already have in memory.
+// rebuild the working tree they already have in memory. When HeadRef is set
+// the live snapshot cannot represent the head side, so both refs are indexed in
+// temporary worktrees; the snapshot only identifies the project root.
 func BuildWithHeadContext(ctx context.Context, opts Options, head *index.Index) (Report, error) {
 	if head == nil {
 		return Report{}, errors.New("head index is required")
+	}
+	if strings.TrimSpace(opts.HeadRef) != "" {
+		if head.RootDir != "" {
+			opts.Path = head.RootDir
+		}
+		return BuildContext(ctx, opts)
 	}
 	opts = normalizeOptions(opts)
 	repo, baseCommit, err := resolveRepoRef(ctx, opts)
@@ -114,7 +149,7 @@ func BuildWithHeadContext(ctx context.Context, opts Options, head *index.Index) 
 	if err != nil {
 		return Report{}, err
 	}
-	baseRoot, cleanup, err := addBaseWorktree(ctx, opts, repo, baseCommit, rel)
+	baseRoot, cleanup, err := addRefWorktree(ctx, opts, repo, baseCommit, rel, "base")
 	if err != nil {
 		return Report{}, err
 	}
@@ -124,7 +159,25 @@ func BuildWithHeadContext(ctx context.Context, opts Options, head *index.Index) 
 	if err != nil {
 		return Report{}, fmt.Errorf("index base ref: %w", err)
 	}
-	return finishReport(ctx, opts, repo, baseCommit, base, head), nil
+	return finishWorkingTreeReport(ctx, opts, repo, baseCommit, base, head), nil
+}
+
+// resolveRepoRefs resolves the git repository plus the base commit and, when
+// HeadRef is set, the head commit before any project root resolution, so a
+// non-git directory reports a usage error rather than a module-loading failure.
+func resolveRepoRefs(ctx context.Context, opts Options) (repo, baseCommit, headCommit string, err error) {
+	repo, baseCommit, err = resolveRepoRef(ctx, opts)
+	if err != nil {
+		return "", "", "", err
+	}
+	if strings.TrimSpace(opts.HeadRef) == "" {
+		return repo, baseCommit, "", nil
+	}
+	headCommit, err = gitOutput(ctx, repo, "rev-parse", "--verify", opts.HeadRef+"^{commit}")
+	if err != nil {
+		return "", "", "", &UsageError{Message: fmt.Sprintf("cannot resolve head ref %q: %v", opts.HeadRef, err)}
+	}
+	return repo, baseCommit, strings.TrimSpace(headCommit), nil
 }
 
 // resolveRepoRef resolves the git repository and base commit before any project
@@ -160,10 +213,10 @@ func repoRelative(repo, headRoot string) (string, error) {
 	return rel, nil
 }
 
-// addBaseWorktree creates a detached worktree for the base commit and returns
-// the corresponding indexed root plus a cleanup function. Cleanup runs in both
+// addRefWorktree creates a detached worktree for commit and returns the
+// corresponding indexed root plus a cleanup function. Cleanup runs in both
 // success and failure paths.
-func addBaseWorktree(ctx context.Context, opts Options, repo, baseCommit, rel string) (baseRoot string, cleanup func(), err error) {
+func addRefWorktree(ctx context.Context, opts Options, repo, commit, rel, label string) (root string, cleanup func(), err error) {
 	tmpDir, err := os.MkdirTemp("", "goray-diff-*")
 	if err != nil {
 		return "", nil, err
@@ -174,28 +227,38 @@ func addBaseWorktree(ctx context.Context, opts Options, repo, baseCommit, rel st
 		_, _ = gitOutput(cleanupCtx, repo, "worktree", "remove", "--force", tmpDir)
 		_ = os.RemoveAll(tmpDir)
 	}
-	if _, err := gitOutput(ctx, repo, "worktree", "add", "--detach", tmpDir, baseCommit); err != nil {
+	if _, err := gitOutput(ctx, repo, "worktree", "add", "--detach", tmpDir, commit); err != nil {
 		cleanup()
-		return "", nil, fmt.Errorf("create base worktree: %w", err)
+		return "", nil, fmt.Errorf("create %s worktree: %w", label, err)
 	}
-	baseRoot = filepath.Join(tmpDir, rel)
+	root = filepath.Join(tmpDir, rel)
 	if opts.Workspace {
-		if workspace, ok := index.FindGoWork(baseRoot); ok {
-			baseRoot = workspace
+		if workspace, ok := index.FindGoWork(root); ok {
+			root = workspace
 		}
 	}
-	return baseRoot, cleanup, nil
+	return root, cleanup, nil
 }
 
-func finishReport(ctx context.Context, opts Options, repo, baseCommit string, base, head *index.Index) Report {
+func finishWorkingTreeReport(ctx context.Context, opts Options, repo, baseCommit string, base, head *index.Index) Report {
 	report := Compare(base, head)
 	report.BaseRef = opts.BaseRef
 	report.BaseCommit = baseCommit
-	report.HeadRef = "working tree"
+	report.HeadRef = WorkingTreeRef
 	report.Head = baseCommit
 	if headCommit, err := gitOutput(ctx, repo, "rev-parse", "--verify", "HEAD^{commit}"); err == nil {
 		report.Head = strings.TrimSpace(headCommit)
 	}
+	report.Failed = FailedGates(report, opts.FailOn)
+	return report
+}
+
+func finishRefReport(opts Options, baseCommit, headCommit string, base, head *index.Index) Report {
+	report := Compare(base, head)
+	report.BaseRef = opts.BaseRef
+	report.BaseCommit = baseCommit
+	report.HeadRef = strings.TrimSpace(opts.HeadRef)
+	report.Head = headCommit
 	report.Failed = FailedGates(report, opts.FailOn)
 	return report
 }

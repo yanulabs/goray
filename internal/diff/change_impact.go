@@ -34,7 +34,7 @@ func BuildChangeImpactContext(ctx context.Context, opts Options, impactOpts Chan
 	if err != nil {
 		return ChangeImpactReport{}, err
 	}
-	baseRoot, cleanup, err := addBaseWorktree(ctx, opts, repo, baseCommit, rel)
+	baseRoot, cleanup, err := addRefWorktree(ctx, opts, repo, baseCommit, rel, "base")
 	if err != nil {
 		return ChangeImpactReport{}, err
 	}
@@ -76,7 +76,7 @@ func BuildChangeImpactWithHeadContext(ctx context.Context, opts Options, impactO
 	if err != nil {
 		return ChangeImpactReport{}, err
 	}
-	baseRoot, cleanup, err := addBaseWorktree(ctx, opts, repo, baseCommit, rel)
+	baseRoot, cleanup, err := addRefWorktree(ctx, opts, repo, baseCommit, rel, "base")
 	if err != nil {
 		return ChangeImpactReport{}, err
 	}

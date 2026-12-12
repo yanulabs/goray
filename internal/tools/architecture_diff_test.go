@@ -280,6 +280,123 @@ func TestGetArchitectureDiffCleansWorktreeWhenBaseBuildFails(t *testing.T) {
 	assertNoLeakedWorktrees(t, root)
 }
 
+func TestGetArchitectureDiffHeadRefMatchesCLIJSON(t *testing.T) {
+	root := setupArchRepo(t)
+	baseCommit := gitArchRun(t, root, "rev-parse", "HEAD")
+	modifyArchRepo(t, root)
+	gitArchRun(t, root, "add", "-A")
+	gitArchRun(t, root, "commit", "-q", "-m", "head")
+	headCommit := gitArchRun(t, root, "rev-parse", "HEAD")
+
+	live := buildArchIndex(t, root)
+	// The head_ref comparison must ignore later uncommitted changes.
+	writeArchFile(t, root, "api/uncommitted.go", "package api\n\nfunc Uncommitted() {}\n")
+
+	tool := toolMap(t, live)["get_architecture_diff"]
+	props, ok := tool.InputSchema["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("schema properties = %+v", tool.InputSchema["properties"])
+	}
+	if _, ok := props["head_ref"]; !ok {
+		t.Fatalf("head_ref missing from schema: %+v", props)
+	}
+	text := mustRunTool(t, tool, map[string]any{
+		"base_ref": baseCommit,
+		"head_ref": headCommit,
+	})
+	toolReport := decodeArchReport(t, text)
+
+	if toolReport.BaseRef != baseCommit || toolReport.HeadRef != headCommit {
+		t.Fatalf("refs = %q/%q, want %q/%q", toolReport.BaseRef, toolReport.HeadRef, baseCommit, headCommit)
+	}
+	if toolReport.BaseCommit != baseCommit || toolReport.Head != headCommit {
+		t.Fatalf("commits = %q/%q, want %q/%q", toolReport.BaseCommit, toolReport.Head, baseCommit, headCommit)
+	}
+	if len(toolReport.Cycles.New) == 0 || len(toolReport.API.Removed) == 0 || len(toolReport.API.Modified) == 0 || len(toolReport.Dead.New) == 0 || len(toolReport.Hotspots.New) == 0 {
+		t.Fatalf("two-ref fixture did not exercise every diff section: %+v", toolReport)
+	}
+	for _, added := range toolReport.API.Added {
+		if added.Name == "Uncommitted" {
+			t.Fatalf("head_ref diff included uncommitted working-tree file")
+		}
+	}
+
+	cliReport, err := diff.BuildContext(context.Background(), diff.Options{
+		BaseRef: baseCommit,
+		HeadRef: headCommit,
+		Path:    root,
+	})
+	if err != nil {
+		t.Fatalf("CLI report: %v", err)
+	}
+	cliJSON, err := json.Marshal(cliReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolJSON, err := json.Marshal(toolReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cliView, toolView map[string]any
+	if err := json.Unmarshal(cliJSON, &cliView); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(toolJSON, &toolView); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cliView, toolView) {
+		t.Fatalf("tool JSON differs from CLI JSON\nCLI:  %s\nTool: %s", cliJSON, toolJSON)
+	}
+	assertNoLeakedWorktrees(t, root)
+}
+
+func TestGetArchitectureDiffHeadRefWorkspace(t *testing.T) {
+	root := t.TempDir()
+	writeArchFile(t, root, "go.work", "go 1.23\n\nuse (\n\t./a\n\t./b\n)\n")
+	writeArchFile(t, root, "a/go.mod", "module example.com/ws/a\n\ngo 1.23\n")
+	writeArchFile(t, root, "a/a.go", "package a\n\nfunc Stable(x int) int { return x }\n")
+	writeArchFile(t, root, "b/go.mod", "module example.com/ws/b\n\ngo 1.23\n")
+	writeArchFile(t, root, "b/b.go", "package b\n\nimport \"example.com/ws/a\"\n\nfunc Use() { _ = a.Stable(1) }\n")
+	commitArchRepo(t, root)
+	baseCommit := gitArchRun(t, root, "rev-parse", "HEAD")
+
+	writeArchFile(t, root, "a/a.go", "package a\n\nfunc Stable(x int64) int64 { return x }\n")
+	gitArchRun(t, root, "add", "-A")
+	gitArchRun(t, root, "commit", "-q", "-m", "head")
+	headCommit := gitArchRun(t, root, "rev-parse", "HEAD")
+
+	live, err := index.BuildWithOptionsContext(context.Background(), root, index.BuildOptions{Workspace: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := toolMap(t, live)["get_architecture_diff"]
+	text := mustRunTool(t, tool, map[string]any{
+		"base_ref": baseCommit,
+		"head_ref": headCommit,
+	})
+	report := decodeArchReport(t, text)
+	if report.HeadRef != headCommit || report.Head != headCommit || report.BaseCommit != baseCommit {
+		t.Fatalf("workspace refs = %+v", report)
+	}
+	if len(report.API.Modified) == 0 || report.API.Modified[0].Name != "Stable" {
+		t.Fatalf("workspace modified API = %+v", report.API.Modified)
+	}
+	assertNoLeakedWorktrees(t, root)
+}
+
+func TestGetArchitectureDiffRejectsUnknownHeadRef(t *testing.T) {
+	root := setupArchRepo(t)
+	tool := toolMap(t, buildArchIndex(t, root))["get_architecture_diff"]
+	text, failed := tool.Run(context.Background(), map[string]any{
+		"base_ref": "HEAD",
+		"head_ref": "does-not-exist",
+	})
+	if !failed || !strings.Contains(text, "head ref") {
+		t.Fatalf("head ref validation = %q, failed=%v", text, failed)
+	}
+	assertNoLeakedWorktrees(t, root)
+}
+
 func TestGetArchitectureDiffRejectsUnknownGate(t *testing.T) {
 	root := setupArchRepo(t)
 	tool := toolMap(t, buildArchIndex(t, root))["get_architecture_diff"]

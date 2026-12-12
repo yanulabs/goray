@@ -19,7 +19,7 @@ import (
 	"github.com/yanulabs/goray/internal/report"
 )
 
-var exportValueFlags = map[string]bool{"o": true, "out": true, "db": true, "tags": true}
+var exportValueFlags = map[string]bool{"o": true, "out": true, "db": true, "tags": true, "timeout": true}
 
 type exportOptions struct {
 	format    string
@@ -27,6 +27,7 @@ type exportOptions struct {
 	out       string
 	dbPath    string
 	tags      string
+	timeout   time.Duration
 	workspace bool
 	open      bool
 }
@@ -51,11 +52,15 @@ func parseExportArgs(args []string) (exportOptions, error) {
 	fs.StringVar(&opts.out, "out", "", "output file")
 	fs.StringVar(&opts.dbPath, "db", "", "SQLite cache path")
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
+	fs.DurationVar(&opts.timeout, "timeout", 0, "indexing timeout (0 disables)")
 	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
 	fs.BoolVar(&opts.open, "open", false, "open HTML report")
 	positionals, err := parseFlagSet(fs, args[1:])
 	if err != nil {
 		return exportOptions{}, err
+	}
+	if opts.timeout < 0 {
+		return exportOptions{}, usagef("--timeout must be non-negative")
 	}
 	opts.path, err = singlePath(positionals, "export "+opts.format)
 	if err != nil {
@@ -72,15 +77,17 @@ func runExport(args []string, stdout, stderr io.Writer, opener func(string) erro
 	if err != nil {
 		return err
 	}
-	return export(opts, stdout, stderr, opener)
+	ctx, cancel := commandContext(context.Background(), opts.timeout)
+	defer cancel()
+	return export(ctx, opts, stdout, stderr, opener)
 }
 
-func export(opts exportOptions, stdout, stderr io.Writer, opener func(string) error) error {
+func export(ctx context.Context, opts exportOptions, stdout, stderr io.Writer, opener func(string) error) error {
 	root, err := index.ResolveProjectRoot(opts.path, opts.workspace)
 	if err != nil {
 		return err
 	}
-	content, err := renderExport(root, opts, stderr)
+	content, err := renderExport(ctx, root, opts, stderr)
 	if err != nil {
 		return err
 	}
@@ -106,10 +113,13 @@ func export(opts exportOptions, stdout, stderr io.Writer, opener func(string) er
 	return err
 }
 
-func renderExport(root string, opts exportOptions, stderr io.Writer) (string, error) {
+func renderExport(ctx context.Context, root string, opts exportOptions, stderr io.Writer) (string, error) {
 	tags := buildTags(opts.tags)
-	idx, err := index.BuildWithOptions(root, index.BuildOptions{Tags: tags, Workspace: opts.workspace})
+	idx, err := index.BuildWithOptionsContext(ctx, root, index.BuildOptions{Tags: tags, Workspace: opts.workspace})
 	if err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	formats := render.NewRegistry()
@@ -120,13 +130,13 @@ func renderExport(root string, opts exportOptions, stderr io.Writer) (string, er
 		if err != nil {
 			return "", err
 		}
-		return buildHTML(idx, workingPath, summaryPath, stderr)
+		return buildHTML(ctx, idx, workingPath, summaryPath, stderr)
 	case "md":
 		base, ok := formats.RenderCodebaseMap("markdown", idx)
 		if !ok {
 			return "", errors.New("markdown renderer is not registered")
 		}
-		summaries, err := markdownSummaries(root, idx, opts.dbPath, pathOpts, stderr)
+		summaries, err := markdownSummaries(ctx, root, idx, opts.dbPath, pathOpts, stderr)
 		if err != nil {
 			return "", err
 		}
@@ -141,7 +151,7 @@ func renderExport(root string, opts exportOptions, stderr io.Writer) (string, er
 	return "", usagef("unknown export format %q (use html, md, or dot)", opts.format)
 }
 
-func markdownSummaries(root string, idx *index.Index, dbFlag string, pathOpts cache.PathOptions, stderr io.Writer) (string, error) {
+func markdownSummaries(ctx context.Context, root string, idx *index.Index, dbFlag string, pathOpts cache.PathOptions, stderr io.Writer) (string, error) {
 	workingPath, summaryPath, err := cache.ResolvePathsWithOptions(root, dbFlag, pathOpts)
 	if err != nil {
 		return "", err
@@ -149,14 +159,14 @@ func markdownSummaries(root string, idx *index.Index, dbFlag string, pathOpts ca
 	summaries, err := cache.OpenSplitForRoot(workingPath, summaryPath, idx.RootDir)
 	if err != nil {
 		printCacheFailure(stderr, err)
-		return report.MarkdownSummaries(context.Background(), idx, nil)
+		return report.MarkdownSummaries(ctx, idx, nil)
 	}
 	printCacheQuarantine(stderr, summaries)
-	section, sectionErr := report.MarkdownSummaries(context.Background(), idx, summaries)
+	section, sectionErr := report.MarkdownSummaries(ctx, idx, summaries)
 	if sectionErr != nil {
 		printCacheFailure(stderr, sectionErr)
 		_ = summaries.Close()
-		return report.MarkdownSummaries(context.Background(), idx, nil)
+		return report.MarkdownSummaries(ctx, idx, nil)
 	}
 	if closeErr := summaries.Close(); closeErr != nil {
 		printCacheFailure(stderr, fmt.Errorf("close summary cache: %w", closeErr))
@@ -164,18 +174,18 @@ func markdownSummaries(root string, idx *index.Index, dbFlag string, pathOpts ca
 	return section, nil
 }
 
-func buildHTML(idx *index.Index, workingPath, summaryPath string, stderr io.Writer) (string, error) {
+func buildHTML(ctx context.Context, idx *index.Index, workingPath, summaryPath string, stderr io.Writer) (string, error) {
 	summaries, err := cache.OpenSplitForRoot(workingPath, summaryPath, idx.RootDir)
 	if err != nil {
 		printCacheFailure(stderr, err)
-		return buildHTMLWithoutCache(idx)
+		return buildHTMLWithoutCache(ctx, idx)
 	}
 	printCacheQuarantine(stderr, summaries)
-	reportData, err := report.Build(context.Background(), idx, summaries)
+	reportData, err := report.Build(ctx, idx, summaries)
 	if err != nil {
 		printCacheFailure(stderr, err)
 		_ = summaries.Close()
-		return buildHTMLWithoutCache(idx)
+		return buildHTMLWithoutCache(ctx, idx)
 	}
 	html, err := render.RenderHTML(reportData)
 	closeErr := summaries.Close()
@@ -188,8 +198,8 @@ func buildHTML(idx *index.Index, workingPath, summaryPath string, stderr io.Writ
 	return html, nil
 }
 
-func buildHTMLWithoutCache(idx *index.Index) (string, error) {
-	reportData, err := report.Build(context.Background(), idx, nil)
+func buildHTMLWithoutCache(ctx context.Context, idx *index.Index) (string, error) {
+	reportData, err := report.Build(ctx, idx, nil)
 	if err != nil {
 		return "", err
 	}
@@ -198,7 +208,7 @@ func buildHTMLWithoutCache(idx *index.Index) (string, error) {
 
 func writeReport(path string, data []byte, format string) error {
 	if format == "html" {
-		return writeAtomic(path, data)
+		return writeAtomic(path, data, ".goray-report-*.html")
 	}
 	dir := filepath.Dir(path)
 	//nolint:gosec // exported reports are user-facing artifacts and must remain readable.
@@ -209,13 +219,13 @@ func writeReport(path string, data []byte, format string) error {
 	return os.WriteFile(path, data, 0o644)
 }
 
-func writeAtomic(path string, data []byte) (err error) {
+func writeAtomic(path string, data []byte, pattern string) (err error) {
 	dir := filepath.Dir(path)
 	//nolint:gosec // exported reports are user-facing artifacts and must remain readable.
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".goray-report-*.html")
+	tmp, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		return err
 	}

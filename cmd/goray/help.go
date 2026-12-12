@@ -16,7 +16,8 @@ Commands:
   export <html|md|dot> [path]  Export an architecture report or dependency graph
   db <info|path|rm|prune|gc>  Inspect, locate, remove, prune, or collect SQLite databases
   index [path]                 Build and sync the semantic index once
-  diff [base-ref] [path]       Compare architecture against a git ref (CI gate)
+  diff [base-ref|base..head] [path]
+                               Compare architecture against a git ref (CI gate)
   impact [base-ref] [path]     Changed symbols, callers, and tests for a git ref
   version                      Print version and exit
   help [command]               Show help for goray or a command
@@ -45,6 +46,7 @@ Examples:
   goray export dot | dot -Tsvg > deps.svg
   goray index --json .
   goray diff main --fail-on cycles,breaking_api
+  goray diff v0.3.0..v0.4.0
   goray impact main
   goray impact --format json
   sqlite3 "$(goray db path)"
@@ -106,6 +108,7 @@ Flags:
   --db <path>       SQLite cache path for cached HTML/Markdown summaries
                     (default: user cache directory; env GORAY_DB)
   --tags <list>     Go build tags (comma- or space-separated; env GORAY_BUILD_TAGS)
+  --timeout <dur>   Indexing timeout (default: none; 0 disables)
   --workspace       Index all modules in the active go.work
   --open            Open the HTML report in the default browser (HTML only)
   -h, --help        Show this help
@@ -116,6 +119,7 @@ Examples:
   goray export md . -o ARCHITECTURE.md
   goray export dot | dot -Tsvg > deps.svg
   goray export dot /path/to/repo --out deps.dot
+  goray export html --timeout 10m -o report.html
 `)
 }
 
@@ -187,6 +191,7 @@ Flags:
   --db <path>    Single SQLite database override (default: user cache directory;
                  env GORAY_DB; supports :memory:)
   --tags <list>  Go build tags (comma- or space-separated; env GORAY_BUILD_TAGS)
+  --timeout <dur> Indexing timeout (default: none; 0 disables)
   --workspace    Index all modules in the active go.work
   --json         Emit one machine-readable JSON object to stdout
   -h, --help     Show this help
@@ -197,6 +202,7 @@ Examples:
   goray index --json .
   goray index --tags integration .
   goray index --workspace /path/to/workspace
+  goray index --timeout 10m .
   goray index . --db :memory:
   goray index --db /tmp/goray.db /path/to/repo
 `)
@@ -204,20 +210,24 @@ Examples:
 
 func printDiffHelp(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
-  goray diff [base-ref] [path] [flags]
+  goray diff [base-ref|base..head] [path] [flags]
 
 Index the working tree and a detached temporary worktree of base-ref, then
 report deterministic architectural deltas: new/resolved cross-module cycles,
 breaking exported API changes, new untested complexity hotspots, new dead code,
 and package/file/LOC/symbol/edge counters. base-ref defaults to HEAD.
 
-The user's working tree is never modified. The temporary worktree is removed
-even when indexing fails.
+Use base..head or --head <ref> to compare two committed revisions without
+touching the working tree. Both revisions are indexed in detached temporary
+worktrees; the temporary worktrees are removed even when indexing fails.
 
 Flags:
   --format <md|json>  Output format (default: md)
   --fail-on <gates>   Comma-separated gates that exit 1 when triggered:
                       cycles, dead_code, breaking_api, untested_hotspots
+  --head <ref>        Compare against this revision instead of the working tree
+  -o, --out <file>    Write the report to a file with an atomic replace
+  --timeout <dur>     Indexing timeout (default: 2m; 0 disables)
   --tags <list>       Go build tags (comma- or space-separated)
   --workspace         Index all modules in the active go.work
   -h, --help          Show this help
@@ -225,8 +235,10 @@ Flags:
 Examples:
   goray diff
   goray diff main
-  goray diff origin/main . --format json
-  goray diff main --fail-on cycles,dead_code,breaking_api,untested_hotspots
+  goray diff v0.3.0..v0.4.0
+  goray diff v0.3.0 --head v0.4.0
+  goray diff origin/main . --format json -o diff.json
+  goray diff main --timeout 5m --fail-on cycles,dead_code,breaking_api,untested_hotspots
 `)
 }
 
