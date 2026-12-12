@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Require Go 1.26.12 and use Go 1.27.5 for CI and release builds so published binaries include the latest standard-library security fixes. `govulncheck` passes with no known vulnerabilities.
 
+### Fixed
+
+- The MCP stdio transport now survives oversized lines by draining and rejecting them with a `-32600` error instead of exiting, negotiates `initialize` protocol versions from the supported `2024-11-05`, `2025-03-26`, and `2025-06-18` revisions, rejects batch arrays with a specific error, and emits `notifications/progress` for tool calls that supply `params._meta.progressToken`.
+
 ## [0.4.0] - 2026-12-09
 
 ### Added

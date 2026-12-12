@@ -22,10 +22,35 @@ type Response struct {
 	Error   *Error          `json:"error,omitempty"`
 }
 
+// Notification is one JSON-RPC notification emitted by the server.
+type Notification struct {
+	JSONRPC string `json:"jsonrpc"`
+	Method  string `json:"method"`
+	Params  any    `json:"params,omitempty"`
+}
+
 // Error is a JSON-RPC error object.
 type Error struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+}
+
+// supportedProtocolVersions lists the MCP revisions this server understands.
+var supportedProtocolVersions = []string{"2024-11-05", "2025-03-26", "2025-06-18"}
+
+// latestProtocolVersion is advertised when the client requests an unknown
+// revision or omits one.
+const latestProtocolVersion = "2025-06-18"
+
+// negotiateProtocolVersion echoes a supported client revision and otherwise
+// falls back to the latest revision the server implements.
+func negotiateProtocolVersion(requested string) string {
+	for _, version := range supportedProtocolVersions {
+		if requested == version {
+			return version
+		}
+	}
+	return latestProtocolVersion
 }
 
 // ToolAnnotations are the optional MCP behavioral hints clients use to

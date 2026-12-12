@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -441,4 +443,245 @@ func TestToolCallValidatesArguments(t *testing.T) {
 	if ran.Load() != 1 {
 		t.Fatalf("handler ran %d times, want 1", ran.Load())
 	}
+}
+
+func TestOversizedMessageKeepsServing(t *testing.T) {
+	oversized := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"text":"` +
+		strings.Repeat("x", maxMessageSize) + `"}}}`
+	input := strings.Join([]string{
+		oversized,
+		`{"jsonrpc":"2.0","id":2,"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"shutdown"}`,
+	}, "\n")
+
+	var out bytes.Buffer
+	srv := NewServer(strings.NewReader(input), &out, []Tool{{
+		Name: "echo",
+		Run: func(context.Context, map[string]any) (string, bool) {
+			t.Fatal("oversized request must not reach the tool")
+			return "", false
+		},
+	}})
+	if err := srv.Serve(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	responses := decodeResponses(t, out.String())
+	tooLarge, ok := responses["null"]
+	if !ok {
+		t.Fatalf("missing oversized error response:\n%s", out.String())
+	}
+	if code := errorCode(t, tooLarge); code != -32600 {
+		t.Fatalf("oversized error code = %d, want -32600", code)
+	}
+	message := errorMessage(t, tooLarge)
+	for _, want := range []string{"maximum size", strconv.Itoa(maxMessageSize), "tools/call"} {
+		if !strings.Contains(message, want) {
+			t.Fatalf("oversized error message %q missing %q", message, want)
+		}
+	}
+	if _, ok := responses["2"]; !ok {
+		t.Fatalf("later request did not succeed:\n%s", out.String())
+	}
+}
+
+func TestReadMessageDrainsOversizedLine(t *testing.T) {
+	next := `{"jsonrpc":"2.0","id":1,"method":"ping"}`
+	reader := bufio.NewReader(strings.NewReader(
+		strings.Repeat("x", maxMessageSize+128) + "\n" + next + "\n",
+	))
+
+	line, tooLarge, err := readMessage(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tooLarge || len(line) != 0 {
+		t.Fatalf("first line = %d bytes, tooLarge = %v; want discarded oversized line", len(line), tooLarge)
+	}
+
+	line, tooLarge, err = readMessage(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tooLarge || strings.TrimSpace(string(line)) != next {
+		t.Fatalf("next line = %q, tooLarge = %v", line, tooLarge)
+	}
+
+	line, tooLarge, err = readMessage(bufio.NewReader(strings.NewReader(strings.Repeat("x", maxMessageSize+1))))
+	if !tooLarge || len(line) != 0 || !errors.Is(err, io.EOF) {
+		t.Fatalf("unterminated oversized line = %d bytes, tooLarge = %v, err = %v", len(line), tooLarge, err)
+	}
+}
+
+func TestInitializeProtocolVersionNegotiation(t *testing.T) {
+	cases := []struct {
+		name   string
+		params string
+		want   string
+	}{
+		{name: "2024-11-05", params: `{"protocolVersion":"2024-11-05"}`, want: "2024-11-05"},
+		{name: "2025-03-26", params: `{"protocolVersion":"2025-03-26"}`, want: "2025-03-26"},
+		{name: "2025-06-18", params: `{"protocolVersion":"2025-06-18"}`, want: "2025-06-18"},
+		{name: "unknown", params: `{"protocolVersion":"2099-01-01"}`, want: latestProtocolVersion},
+		{name: "missing field", params: `{}`, want: latestProtocolVersion},
+		{name: "null params", params: `null`, want: latestProtocolVersion},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			input := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":%s}`, tc.params)
+			var out bytes.Buffer
+			if err := NewServer(strings.NewReader(input), &out, nil).Serve(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			responses := decodeResponses(t, out.String())
+			result := resultOf(t, responses["1"])
+			if got := result["protocolVersion"]; got != tc.want {
+				t.Fatalf("protocolVersion = %v, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestInitializeRejectsInvalidParams(t *testing.T) {
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":"nope"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"ping"}`,
+	}, "\n")
+
+	var out bytes.Buffer
+	if err := NewServer(strings.NewReader(input), &out, nil).Serve(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	responses := decodeResponses(t, out.String())
+	invalid, ok := responses["1"]
+	if !ok {
+		t.Fatalf("missing invalid-params response:\n%s", out.String())
+	}
+	if code := errorCode(t, invalid); code != -32602 {
+		t.Fatalf("invalid initialize params code = %d, want -32602", code)
+	}
+	if message := errorMessage(t, invalid); !strings.Contains(message, "invalid initialize params") {
+		t.Fatalf("invalid initialize params message = %q", message)
+	}
+	if _, ok := responses["2"]; !ok {
+		t.Fatalf("later request did not succeed:\n%s", out.String())
+	}
+}
+
+func TestBatchRequestRejected(t *testing.T) {
+	input := strings.Join([]string{
+		`[{"jsonrpc":"2.0","id":1,"method":"ping"}]`,
+		`{"jsonrpc":"2.0","id":2,"method":"ping"}`,
+	}, "\n")
+
+	var out bytes.Buffer
+	if err := NewServer(strings.NewReader(input), &out, nil).Serve(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	responses := decodeResponses(t, out.String())
+	batch, ok := responses["null"]
+	if !ok {
+		t.Fatalf("missing batch error response:\n%s", out.String())
+	}
+	if code := errorCode(t, batch); code != -32600 {
+		t.Fatalf("batch error code = %d, want -32600", code)
+	}
+	if message := errorMessage(t, batch); !strings.Contains(message, "batch requests are not supported") {
+		t.Fatalf("batch error message = %q", message)
+	}
+	if _, ok := responses["2"]; !ok {
+		t.Fatalf("later request did not succeed:\n%s", out.String())
+	}
+}
+
+func TestToolProgressNotifications(t *testing.T) {
+	cases := []struct {
+		name  string
+		token string
+		want  any
+	}{
+		{name: "string token", token: `"tok-1"`, want: "tok-1"},
+		{name: "numeric token", token: `7`, want: float64(7)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			input := fmt.Sprintf(
+				`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"text":"hi"},"_meta":{"progressToken":%s}}}`,
+				tc.token,
+			)
+			var out bytes.Buffer
+			srv := NewServer(strings.NewReader(input), &out, []Tool{{
+				Name: "echo",
+				Run: func(context.Context, map[string]any) (string, bool) {
+					return "echo:hi", false
+				},
+			}})
+			if err := srv.Serve(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+
+			responses := map[string]map[string]json.RawMessage{}
+			var progress []map[string]any
+			for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+				if line == "" {
+					continue
+				}
+				var raw map[string]json.RawMessage
+				if err := json.Unmarshal([]byte(line), &raw); err != nil {
+					t.Fatalf("stdout line is not JSON-RPC: %q: %v", line, err)
+				}
+				var method string
+				if rawMethod, ok := raw["method"]; ok {
+					if err := json.Unmarshal(rawMethod, &method); err != nil {
+						t.Fatalf("notification method: %v", err)
+					}
+				}
+				if method == "notifications/progress" {
+					var params map[string]any
+					if err := json.Unmarshal(raw["params"], &params); err != nil {
+						t.Fatalf("progress params: %v", err)
+					}
+					progress = append(progress, params)
+					continue
+				}
+				id := ""
+				if rawID, ok := raw["id"]; ok {
+					id = strings.Trim(string(rawID), `"`)
+				}
+				responses[id] = raw
+			}
+
+			if len(progress) != 2 {
+				t.Fatalf("progress notifications = %d, want 2\n%s", len(progress), out.String())
+			}
+			for i, want := range []float64{0, 1} {
+				if progress[i]["progressToken"] != tc.want {
+					t.Fatalf("progress[%d] token = %v, want %v", i, progress[i]["progressToken"], tc.want)
+				}
+				if progress[i]["progress"] != want {
+					t.Fatalf("progress[%d] value = %v, want %v", i, progress[i]["progress"], want)
+				}
+				if progress[i]["total"] != float64(1) {
+					t.Fatalf("progress[%d] total = %v, want 1", i, progress[i]["total"])
+				}
+			}
+			result := resultOf(t, responses["1"])
+			if result["isError"] != false {
+				t.Fatalf("tool result = %v", result)
+			}
+		})
+	}
+}
+
+func errorMessage(t *testing.T, raw map[string]json.RawMessage) string {
+	t.Helper()
+	var errObj struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(raw["error"], &errObj); err != nil {
+		t.Fatalf("error: %v", err)
+	}
+	return errObj.Message
 }
