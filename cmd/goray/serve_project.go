@@ -41,6 +41,7 @@ type serveProjects struct {
 	dbPath         string
 	noWatch        bool
 	retainPackages bool
+	retention      cache.Retention
 
 	mu       sync.RWMutex
 	active   *projectSession
@@ -93,6 +94,7 @@ func newServeProjects(ctx context.Context, opts serveOptions, tags []string, log
 	projects := &serveProjects{
 		ctx: ctx, logger: logger, tags: tags, dbPath: opts.dbPath,
 		noWatch: opts.noWatch, retainPackages: opts.retainPackages,
+		retention:     opts.retention,
 		sessions:      make(map[sessionKey]*projectSession),
 		maxSessions:   defaultMaxProjectSessions,
 		idleTimeout:   defaultProjectSessionIdleTimeout,
@@ -140,6 +142,13 @@ func (p *serveProjects) openSession(ctx context.Context, root string, workspace 
 				"database", event.Database, "path", event.Path,
 				"quarantined_path", event.QuarantinedPath, "reason", event.Reason)
 		}
+	}
+	if summaries != nil {
+		summaries.SetGCOptions(cache.GCOptions{
+			TTL:      p.retention.TTL,
+			Capacity: p.retention.Capacity,
+			Logger:   p.logger,
+		})
 	}
 
 	sessionCtx, cancel := context.WithCancel(ctx)

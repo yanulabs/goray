@@ -21,8 +21,6 @@ const (
 	PromptVersion = "v2"
 	touchInterval = 30 * time.Second
 	gcInterval    = time.Hour
-	gcTTL         = 30 * 24 * time.Hour
-	gcCapacity    = 50_000
 )
 
 // Cache owns SQLite working state and the content-addressed summary cache. In
@@ -46,8 +44,10 @@ type Cache struct {
 	closeOnce sync.Once
 	closeErr  error
 
-	gcMu   sync.Mutex
-	lastGC time.Time
+	gcMu         sync.Mutex
+	lastGC       time.Time
+	gcOptions    GCOptions
+	gcConfigured bool
 
 	generation atomic.Uint64
 	sqlQueries atomic.Uint64
@@ -139,7 +139,11 @@ func open(workingPath, summaryPath string, split bool, root string) (*Cache, err
 			touches:       map[touchKey]time.Time{},
 			stop:          make(chan struct{}),
 			done:          make(chan struct{}),
-			quarantined:   quarantined,
+			gcOptions: GCOptions{
+				TTL:      DefaultSummaryTTL,
+				Capacity: DefaultSummaryCapacity,
+			},
+			quarantined: quarantined,
 		}
 		go c.touchLoop()
 		return c, nil

@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/url"
@@ -14,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	modernsqlite "modernc.org/sqlite"
 
@@ -337,4 +340,117 @@ func TestDBPruneCLI(t *testing.T) {
 	}
 	mustNotExist(t, orphanDB)
 	mustExist(t, aliveDB, summaryDB)
+}
+
+func seedSummaryRow(t *testing.T, path, hash string, accessed time.Time) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	stamp := accessed.UTC().Format(time.RFC3339Nano)
+	if _, err := db.Exec(`
+INSERT INTO summary_cache
+    (content_hash, prompt_version, self_hash, dep_hash, kind, model_id, summary_json, created_at, last_accessed_at)
+VALUES (?, ?, '', '', 'func', 'test', '{"intent":"cli"}', ?, ?)`,
+		hash, cache.PromptVersion, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func countSummaryRows(t *testing.T, path string) int {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM summary_cache").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
+func TestDBGCCLI(t *testing.T) {
+	t.Setenv("GORAY_SUMMARY_TTL", "")
+	t.Setenv("GORAY_SUMMARY_CAPACITY", "")
+	root, _, summary := setupDBModule(t, "example.com/gccli")
+	seedSummaryRow(t, summary, "hash-old", time.Now().Add(-48*time.Hour))
+	seedSummaryRow(t, summary, "hash-new", time.Now())
+
+	code, out, errOut := runDBCli(t, "db", "gc", "--dry-run", "--ttl", "1h", root)
+	if code != 0 {
+		t.Fatalf("gc dry-run exit %d: %s", code, errOut)
+	}
+	var dry struct {
+		DryRun           bool            `json:"dry_run"`
+		TTLSeconds       int64           `json:"ttl_seconds"`
+		RemovedSummaries int             `json:"removed_summaries"`
+		DBPath           string          `json:"db_path"`
+		SummaryDBPath    string          `json:"summary_db_path"`
+		Entries          []cache.GCEntry `json:"entries"`
+	}
+	if err := json.Unmarshal([]byte(out), &dry); err != nil {
+		t.Fatalf("decode gc output: %v\n%s", err, out)
+	}
+	if !dry.DryRun || dry.TTLSeconds != 3600 || dry.RemovedSummaries != 1 || len(dry.Entries) != 1 {
+		t.Fatalf("gc dry-run payload = %+v", dry)
+	}
+	if dry.Entries[0].ContentHash != "hash-old" || dry.SummaryDBPath != summary {
+		t.Fatalf("gc dry-run entry = %+v (summary path %q)", dry.Entries[0], dry.SummaryDBPath)
+	}
+	if count := countSummaryRows(t, summary); count != 2 {
+		t.Fatalf("dry run changed summary rows: %d", count)
+	}
+
+	code, out, errOut = runDBCli(t, "db", "gc", "--ttl", "1h", root)
+	if code != 0 {
+		t.Fatalf("gc exit %d: %s", code, errOut)
+	}
+	if !strings.Contains(out, `"removed_summaries": 1`) {
+		t.Fatalf("gc output = %q", out)
+	}
+	if count := countSummaryRows(t, summary); count != 1 {
+		t.Fatalf("summary rows after gc = %d", count)
+	}
+
+	code, out, errOut = runDBCli(t, "db", "info", root)
+	if code != 0 {
+		t.Fatalf("db info exit %d: %s", code, errOut)
+	}
+	if !strings.Contains(out, `"last_gc"`) || !strings.Contains(out, `"removed_summaries": 1`) {
+		t.Fatalf("db info missing last_gc: %s", out)
+	}
+
+	// "never" disables TTL eviction even for old unreferenced rows.
+	seedSummaryRow(t, summary, "hash-older", time.Now().Add(-365*24*time.Hour))
+	code, out, errOut = runDBCli(t, "db", "gc", "--ttl", "never", root)
+	if code != 0 {
+		t.Fatalf("gc never exit %d: %s", code, errOut)
+	}
+	if !strings.Contains(out, `"ttl_seconds": 0`) || !strings.Contains(out, `"removed_summaries": 0`) {
+		t.Fatalf("gc never output = %q", out)
+	}
+	if count := countSummaryRows(t, summary); count != 2 {
+		t.Fatalf("ttl=never removed rows: %d", count)
+	}
+
+	// The environment variable has the same effect when no flag is present.
+	t.Setenv("GORAY_SUMMARY_TTL", "never")
+	code, out, errOut = runDBCli(t, "db", "gc", root)
+	if code != 0 || !strings.Contains(out, `"ttl_seconds": 0`) {
+		t.Fatalf("gc env never exit %d: %s\n%s", code, errOut, out)
+	}
+	t.Setenv("GORAY_SUMMARY_TTL", "")
+
+	code, _, errOut = runDBCli(t, "db", "gc", "--ttl", "bogus", root)
+	if code != 2 || !strings.Contains(errOut, "invalid summary TTL") {
+		t.Fatalf("invalid ttl exit %d: %s", code, errOut)
+	}
+	code, _, errOut = runDBCli(t, "db", "gc", "--capacity", "-1", root)
+	if code != 2 || !strings.Contains(errOut, "invalid summary capacity") {
+		t.Fatalf("invalid capacity exit %d: %s", code, errOut)
+	}
 }

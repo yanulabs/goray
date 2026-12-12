@@ -185,6 +185,7 @@ goray <command> [flags] [path]
 goray serve [path] [--db <path>] [--log-level off|error|info] \
   [--port <n>] [--port-range <n>] [--strict-port] [--host <addr>] \
   [--port-file <path>] [--tags <list>] [--workspace] [--retain-packages] \
+  [--summary-ttl <duration|never>] [--summary-capacity <n>] \
   [--open] [--report-switch] [--no-watch]
 
 ```
@@ -198,6 +199,8 @@ goray serve [path] [--db <path>] [--log-level off|error|info] \
 * `--port-file <path>` — write the chosen URL and PID to a file and remove it on clean shutdown (env `GORAY_PORT_FILE`). Useful for following a moved port from the Vite dev proxy.
 * `--tags <list>` — Go build tags, comma- or space-separated (env `GORAY_BUILD_TAGS`).
 * `--workspace` — index every module in the active `go.work` as one semantic graph.
+* `--summary-ttl <value>` — summary retention TTL as a Go duration or `never` (default: `720h`; env `GORAY_SUMMARY_TTL`). `0` also disables age-based eviction.
+* `--summary-capacity <n>` — maximum unreferenced summaries retained; `0` disables capacity eviction (default: `50000`; env `GORAY_SUMMARY_CAPACITY`).
 * `--retain-packages` — keep type-checked ASTs for faster incremental rebuilds at the cost of substantially higher long-running memory use. By default, Goray releases these artifacts after each build and watched changes use a full rebuild.
 * `--open` — open the local report URL in the default browser.
 * `--report-switch` — enable project switching from the report UI (default: enabled on loopback binds, disabled on non-loopback binds; env `GORAY_REPORT_SWITCH`). The endpoint requires a same-origin JSON `POST`.
@@ -256,6 +259,7 @@ goray db path [path] [--db <path>] [--summaries]
 goray db info [path] [--db <path>]
 goray db rm [path] [--summaries] [--all] [--dry-run] [--force] [--db <path>]
 goray db prune [--dry-run] [--force]
+goray db gc [path] [--dry-run] [--ttl <duration|never>] [--capacity <n>] [--db <path>]
 ```
 
 `db path` prints only the resolved working database path to `stdout` without
@@ -266,7 +270,8 @@ sqlite3 "$(goray db path)"
 ```
 
 `db path --summaries` prints only the shared summary database path. `db info`
-prints JSON statistics and includes both `db_path` and `summary_db_path`.
+prints JSON statistics, includes both `db_path` and `summary_db_path`, and
+reports the persisted `last_gc` result after the first collection pass.
 
 `db rm` is safe by default:
 
@@ -300,6 +305,34 @@ in-memory index: `serve` keeps answering analysis calls, summary tools report
 that the cache is unavailable, and `project_info` plus `GET /api/project`
 expose `cache_error` and `cache_failures` (and `cache_quarantined` after a
 recovery).
+
+`db gc` evicts unreferenced summaries by age and capacity and prints a JSON
+report with `removed_summaries`, `removed_history`, `removed_bytes`, the oldest
+removed age, the applied limits, and (with `--dry-run`) an `entries` list of the
+exact rows that would be deleted. `--dry-run` never changes the database and is
+not recorded as the last GC result. A normal pass persists its result as
+`summary_meta.last_gc`, which `db info` and the `project_info` MCP tool expose.
+
+```sh
+goray db gc --dry-run                 # list eviction candidates only
+goray db gc --ttl 2160h               # 90 days instead of the default 720h
+goray db gc --ttl never               # disable age-based eviction
+goray db gc --capacity 0              # disable capacity eviction
+```
+
+Retention defaults to 720h (30 days) and 50,000 unreferenced summaries. Set
+`GORAY_SUMMARY_TTL` / `GORAY_SUMMARY_CAPACITY` or the matching
+`--summary-ttl` / `--summary-capacity` flags on `serve`. A TTL of `never` or `0`
+disables age-based eviction; capacity `0` disables capacity eviction. Invalid
+values fail the invoking command with an actionable error.
+
+GC treats a summary as live when any known worktree database still references
+its content hash. By default it scans `<user-cache>/goray/worktrees/*.db`;
+when the summary database lives in the standard shared layout, a branch that has
+been idle past the TTL is therefore preserved as long as its worktree database
+still references that summary. An unreadable or locked worktree database aborts
+deletion rather than risking a blind eviction, and non-zero removals are logged
+at info level with the row count and oldest age.
 
 ### `index`
 
@@ -446,7 +479,12 @@ each project switch starts with an empty working database.
   `cmd/<name>`, `internal/<name>`, `pkg/<name>`, or the first path segment
   (`root` for top-level packages).
 * **Maintenance:** batched LRU access tracking with periodic garbage collection
-  and optimistic hash checks on write.
+  and optimistic hash checks on write. GC scans known worktree databases before
+  eviction, so shared summaries referenced by another branch are not deleted
+  merely because the current checkout has not read them recently. Retention is
+  configurable through `GORAY_SUMMARY_TTL`, `GORAY_SUMMARY_CAPACITY`,
+  `--summary-ttl`, and `--summary-capacity`; `goray db gc --dry-run` previews
+  eviction.
 
 ## MCP tools
 
@@ -456,7 +494,7 @@ Every tool advertises MCP `annotations`: read-only queries set `readOnlyHint: tr
 
 | Tool | Purpose |
 | --- | --- |
-| `project_info` | Index state, module path, working and summary DB paths, symbol counts, load errors |
+| `project_info` | Index state, module path, working and summary DB paths, last summary GC result, symbol counts, load errors |
 | `get_diagnostics` | Structured `package`/`file`/`line`/`col`/`kind`/`message` compile diagnostics with `include_tests` and `package` filters; production errors keep the last healthy snapshot |
 | `get_codebase_map` | Compact module scorecard with generated and untracked rollups, cached module summaries, cross-module edge counts, cycles, large files, top hotspots, pagination metadata; `detail`, `summary_only`, `top_modules`, `sort_by`, `tracked_only` (`md`/`json`/`dot`/`mermaid`) |
 | `get_module_overview` | Compact package rollups, dependency edges, large files, top hotspots, and the cached module summary with `include_generated`; `detail=full` for the legacy projection (`md`/`json`) |

@@ -251,6 +251,7 @@ func (t *toolset) projectInfo() mcp.Tool {
 				SummaryDBPath    string                  `json:"summary_db_path"`
 				PromptVersion    string                  `json:"summary_prompt_version,omitempty"`
 				CacheQuarantined []cache.QuarantineEvent `json:"cache_quarantined,omitempty"`
+				LastGC           *cache.GCResult         `json:"last_gc,omitempty"`
 			}
 			out := info{Status: t.src.Status(), Tools: t.count, Summaries: t.summaries != nil}
 			if t.summaries != nil {
@@ -261,6 +262,13 @@ func (t *toolset) projectInfo() mcp.Tool {
 					Quarantined() []cache.QuarantineEvent
 				}); ok {
 					out.CacheQuarantined = reporter.Quarantined()
+				}
+				if reader, ok := t.summaries.(interface {
+					LastGC(context.Context) (*cache.GCResult, error)
+				}); ok {
+					if result, err := reader.LastGC(ctx); err == nil {
+						out.LastGC = result
+					}
 				}
 			}
 			return render.JSON(out), false

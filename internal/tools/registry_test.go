@@ -123,6 +123,11 @@ func TestSkillDocCoversAllRegisteredTools(t *testing.T) {
 type fakeSummaries struct {
 	path        string
 	summaryPath string
+	lastGC      *cache.GCResult
+}
+
+func (f fakeSummaries) LastGC(context.Context) (*cache.GCResult, error) {
+	return f.lastGC, nil
 }
 
 func (f fakeSummaries) Enrich(context.Context, string) (json.RawMessage, cache.SyncState, bool, error) {
@@ -190,5 +195,26 @@ func TestProjectInfoIncludesSplitSummaryDBPath(t *testing.T) {
 	}
 	if info.DBPath != "/tmp/work.db" || info.SummaryDBPath != "/tmp/summary.db" {
 		t.Fatalf("paths = %+v", info)
+	}
+}
+
+func TestProjectInfoIncludesLastGC(t *testing.T) {
+	list := New(fakeIndexer{}, render.NewRegistry(), fakeSummaries{
+		path:        "/tmp/work.db",
+		summaryPath: "/tmp/summary.db",
+		lastGC:      &cache.GCResult{CollectedAt: "2026-12-12T00:00:00Z", RemovedSummaries: 3, RemovedBytes: 512},
+	})
+	text, failed := list[0].Run(context.Background(), nil)
+	if failed {
+		t.Fatalf("project_info failed: %s", text)
+	}
+	var info struct {
+		LastGC *cache.GCResult `json:"last_gc"`
+	}
+	if err := json.Unmarshal([]byte(text), &info); err != nil {
+		t.Fatal(err)
+	}
+	if info.LastGC == nil || info.LastGC.RemovedSummaries != 3 || info.LastGC.RemovedBytes != 512 {
+		t.Fatalf("last_gc = %+v", info.LastGC)
 	}
 }

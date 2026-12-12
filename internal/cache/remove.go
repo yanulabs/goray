@@ -180,17 +180,22 @@ type PruneResult struct {
 	ReclaimedBytes int64         `json:"reclaimed_bytes"`
 }
 
+// worktreeDBPaths lists the per-checkout databases in the standard cache
+// layout. A missing directory yields an empty list.
+func worktreeDBPaths() ([]string, error) {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return nil, err
+	}
+	return filepath.Glob(filepath.Join(base, "goray", "worktrees", "*.db"))
+}
+
 // Prune removes worktree databases whose canonical_root no longer exists. It
 // never touches the shared summaries directory. Locked databases and databases
 // without metadata are skipped and reported instead of aborting the pass.
 func Prune(opts RemoveOptions) (PruneResult, error) {
 	result := PruneResult{Removed: []RemovedFile{}, Skipped: []SkippedDB{}}
-	base, err := os.UserCacheDir()
-	if err != nil {
-		return result, err
-	}
-	pattern := filepath.Join(base, "goray", "worktrees", "*.db")
-	matches, err := filepath.Glob(pattern)
+	matches, err := worktreeDBPaths()
 	if err != nil {
 		return result, err
 	}

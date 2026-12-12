@@ -14,7 +14,7 @@ Usage:
 Commands:
   serve [path]                 Run the MCP stdio server + local report UI (default: .)
   export <html|md|dot> [path]  Export an architecture report or dependency graph
-  db <info|path|rm|prune>      Inspect, locate, remove, or prune SQLite databases
+  db <info|path|rm|prune|gc>  Inspect, locate, remove, prune, or collect SQLite databases
   index [path]                 Build and sync the semantic index once
   diff [base-ref] [path]       Compare architecture against a git ref (CI gate)
   impact [base-ref] [path]     Changed symbols, callers, and tests for a git ref
@@ -34,6 +34,8 @@ Environment:
   GORAY_STRICT_PORT   fail instead of moving to another port
   GORAY_PORT_FILE     write the chosen report URL and PID to a file
   GORAY_BUILD_TAGS    Go build tags (comma- or space-separated)
+  GORAY_SUMMARY_TTL   summary retention TTL (default: 720h; never disables)
+  GORAY_SUMMARY_CAPACITY  max unreferenced summaries (default: 50000; 0 disables)
 
 Examples:
   goray serve
@@ -49,6 +51,7 @@ Examples:
   goray db info
   goray db rm --dry-run
   goray db prune
+  goray db gc --dry-run
 `)
 }
 
@@ -69,6 +72,8 @@ Flags:
   --host <addr>        Bind address (default: 127.0.0.1; env GORAY_HOST)
   --port-file <path>   Write chosen URL and PID; removed on shutdown (env GORAY_PORT_FILE)
   --tags <list>        Go build tags (env GORAY_BUILD_TAGS)
+  --summary-ttl <d>    Summary retention TTL or "never" (default: 720h; env GORAY_SUMMARY_TTL)
+  --summary-capacity <n>  Unreferenced summary limit; 0 disables (default: 50000; env GORAY_SUMMARY_CAPACITY)
   --workspace          Index all modules in the active go.work
   --retain-packages    Keep AST/type data for faster incremental rebuilds (more memory)
   --open               Open the local report in the default browser
@@ -116,29 +121,37 @@ Examples:
 
 func printDBHelp(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
-  goray db <info|path|rm|prune> [flags] [path]
+  goray db <info|path|rm|prune|gc> [flags] [path]
 
-Inspect, locate, remove, or prune the SQLite databases. The path defaults to
-".". By default two databases are used: a per-checkout working database under
-<user-cache>/goray/worktrees/ and a shared summary database under
+Inspect, locate, remove, prune, or collect the SQLite databases. The path
+defaults to ".". By default two databases are used: a per-checkout working
+database under <user-cache>/goray/worktrees/ and a shared summary database under
 <user-cache>/goray/summaries/. Worktrees and clones of the same module share
 summaries while keeping working state isolated.
 
 Subcommands:
-  info    Print cache statistics and recent summaries as JSON
+  info    Print cache statistics, the last GC result, and recent summaries as JSON
   path    Print only the resolved working database path
   rm      Remove the working DB (default), summary DB, or both
   prune   Remove worktree DBs whose checkout directory no longer exists
+  gc      Evict unreferenced summaries by age and capacity
 
 Flags:
-  --db <path>   Single-database override for info/path/rm (env GORAY_DB)
+  --db <path>   Single-database override for info/path/rm/gc (env GORAY_DB)
   --tags <list> Build tags for working DB selection (env GORAY_BUILD_TAGS)
   --workspace   Resolve paths in the active go.work
   --summaries   With "path" or "rm", target only the shared summary database
   --all         With "rm", remove both working and summary databases
-  --dry-run     Print exact files and sizes without deleting (rm/prune)
+  --dry-run     Print exact files and sizes without deleting (rm/prune);
+                with "gc", report what would be removed without changing the DB
   --force       Remove even if another process holds the DB lock (rm/prune)
+  --ttl <value> With "gc", summary TTL as a duration or "never" (env GORAY_SUMMARY_TTL)
+  --capacity <n> With "gc", unreferenced summary limit; 0 disables (env GORAY_SUMMARY_CAPACITY)
   -h, --help    Show this help
+
+"gc" never evicts summaries referenced by working_symbols in any known worktree
+database under <user-cache>/goray/worktrees/. The last GC result is persisted
+and shown by "db info" and the project_info MCP tool.
 
 Examples:
   goray db path
@@ -150,6 +163,9 @@ Examples:
   goray db rm --db /tmp/goray.db
   goray db rm --force .
   goray db prune --dry-run
+  goray db gc --dry-run
+  goray db gc --ttl 2160h --capacity 100000
+  goray db gc --ttl never
   sqlite3 "$(goray db path)"
 `)
 }
