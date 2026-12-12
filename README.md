@@ -175,6 +175,7 @@ goray <command> [flags] [path]
 | `goray db <info|path|rm|prune> [path]` | Inspect, locate, remove, or prune SQLite databases |
 | `goray index [path]` | Build and sync the semantic index once |
 | `goray diff [base-ref] [path]` | Deterministic architectural delta vs a git ref, with CI gates |
+| `goray impact [base-ref] [path]` | Changed symbols, callers, exported API, and tests for a git ref or working tree |
 | `goray version` | Print version (`-v` / `--version` also accepted) |
 | `goray help [command]` | Show help for root or a specific command |
 
@@ -350,6 +351,38 @@ goray diff main --fail-on cycles,breaking_api
 goray diff origin/main . --format json > diff.json
 ```
 
+### `impact`
+
+```sh
+goray impact [base-ref] [path] [--format md|json] [--files <paths>] \
+  [--depth <n>] [--caller-limit <n>] [--limit <n>] [--offset <n>] \
+  [--tags <list>] [--workspace]
+```
+
+Indexes the working tree and a temporary detached worktree of `base-ref`
+(default `HEAD`, including staged and unstaged changes), parses
+`git diff --unified=0` hunks, and maps changed line ranges to symbols:
+
+* added symbols come from the live working-tree index;
+* removed and renamed symbols are resolved from the base index;
+* modified symbols are matched by ID across both indexes.
+
+For every changed symbol the report includes direct references, bounded
+transitive callers, affected interface implementations, `exported_api` and
+`breaking_api` flags (using the same rules as `goray diff`), the concrete test
+entry points (`Test*`, `Benchmark*`, `Fuzz*`, `Example*`) that statically reach
+it, and its covering test packages. Top-level `tests`, `test_packages`,
+`untested_changes`, and `breaking_api` sections summarize the diff, and
+`limit`/`offset` paginate the changed-symbol list. `--files` restricts the
+analysis to specific repository- or module-relative paths.
+
+```sh
+goray impact
+goray impact main
+goray impact origin/main . --format json > impact.json
+goray impact --files internal/index/impact.go
+```
+
 ## Storage and caching
 
 By default, storage is split into two SQLite databases outside the repository so
@@ -430,6 +463,7 @@ Every tool advertises MCP `annotations`: read-only queries set `readOnlyHint: tr
 | `find_call_path` | Deterministic shortest call chains between two functions/methods with per-hop `file:line`, `edge_kind` (`direct`/`interface_dispatch`/`func_value`), and reverse-path hints |
 | `find_implementations` | `go/types.Implements` interface-to-type matrix, including test mocks |
 | `get_impact_analysis` | Kind-aware blast radius: implementations, test mocks, direct refs, composite literals, transitive callers, and test packages |
+| `get_change_impact` | Changed symbols for `base_ref` or the working tree, with bounded callers, implementations, exported/breaking API flags, concrete reaching tests, covering test packages, and untested changes; reuses the live snapshot and matches `goray impact --format json` |
 | `get_dead_code` | Unreferenced functions/methods with closed-world, interface, generated, module, and grouped filters |
 | `get_hotspots` | Rank funcs/files/types by risk, complexity, LOC, or fan-in; static test reachability and module/generated/untracked filters |
 | `get_function_body` | Source body, LOC, and cyclomatic complexity for funcs, methods, and type declarations; batched `symbol_ids` (max 10) and optional doc comments |

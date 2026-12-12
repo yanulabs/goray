@@ -143,7 +143,7 @@ func (idx *Index) collectInterfaceImpact(sym *Symbol, acc *impactAccumulator) (i
 		// satisfy it. Promoted methods resolve to their declaring embedded type,
 		// and unrelated methods on the implementing type stay out of the blast
 		// radius.
-		methodIDs := sortedKeys(match.MethodIDs)
+		methodIDs := sortedMapValues(match.MethodIDs)
 		if len(methodIDs) == 0 {
 			methodIDs = idx.methodsOfType(impl)
 		}
