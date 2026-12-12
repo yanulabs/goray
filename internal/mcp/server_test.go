@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -290,6 +291,73 @@ func TestQueuedToolCallHonorsCancellation(t *testing.T) {
 				t.Fatal("queued tool ran after cancellation")
 			}
 		})
+	}
+}
+
+func TestToolPanicRecoveredAndLogged(t *testing.T) {
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"boom","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{"text":"ok"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"shutdown"}`,
+	}, "\n")
+
+	var out, logs bytes.Buffer
+	srv := NewServer(strings.NewReader(input), &out, []Tool{
+		{
+			Name: "boom",
+			Run: func(context.Context, map[string]any) (string, bool) {
+				panic("boom goes the tool")
+			},
+		},
+		{
+			Name: "echo",
+			Run: func(_ context.Context, args map[string]any) (string, bool) {
+				return "echo:" + args["text"].(string), false
+			},
+		},
+	})
+	srv.SetLogger(slog.New(slog.NewTextHandler(&logs, nil)))
+	if err := srv.Serve(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	responses := decodeResponses(t, out.String())
+	if len(responses) != 3 {
+		t.Fatalf("responses = %d, want 3\n%s", len(responses), out.String())
+	}
+	panicked := resultOf(t, responses["1"])
+	if panicked["isError"] != true {
+		t.Fatalf("panic result = %v", panicked)
+	}
+	text, _ := panicked["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(text, "internal error: boom panicked") {
+		t.Fatalf("panic text = %q", text)
+	}
+
+	echo := resultOf(t, responses["2"])
+	if echo["isError"] != false {
+		t.Fatalf("healthy result = %v", echo)
+	}
+	echoText := echo["content"].([]any)[0].(map[string]any)["text"]
+	if echoText != "echo:ok" {
+		t.Fatalf("healthy text = %q", echoText)
+	}
+
+	logged := logs.String()
+	for _, want := range []string{"tool handler panicked", "boom goes the tool", "goroutine"} {
+		if !strings.Contains(logged, want) {
+			t.Fatalf("stderr log missing %q:\n%s", want, logged)
+		}
+	}
+	if strings.Contains(out.String(), "goroutine") {
+		t.Fatalf("stack trace leaked to stdout:\n%s", out.String())
+	}
+
+	srv.callsMu.Lock()
+	pending := len(srv.calls)
+	srv.callsMu.Unlock()
+	if pending != 0 {
+		t.Fatalf("panic left %d calls tracked", pending)
 	}
 }
 

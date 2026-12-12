@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -42,6 +43,14 @@ func (f *fakeReportSource) SwitchProject(_ context.Context, path string, workspa
 	return tools.Project{}, nil
 }
 
+type panickingReportSource struct {
+	fakeReportSource
+}
+
+func (*panickingReportSource) ReportProject() (*index.Store, *cache.Cache, func()) {
+	panic("report boom")
+}
+
 func decodeProjectState(t *testing.T, recorder *httptest.ResponseRecorder) reportProjectState {
 	t.Helper()
 	var state reportProjectState
@@ -76,6 +85,32 @@ func TestReportProjectStateEndpoint(t *testing.T) {
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodHead, "/api/project", nil))
 	if recorder.Code != http.StatusOK || recorder.Body.Len() != 0 {
 		t.Fatalf("HEAD status=%d body=%q", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestReportHandlerRecoversFromPanic(t *testing.T) {
+	var logs bytes.Buffer
+	handler := reportHandlerFromSource(&panickingReportSource{}, slog.New(slog.NewTextHandler(&logs, nil)), reportHandlerOptions{})
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), "internal server error") {
+		t.Fatalf("body = %q", recorder.Body.String())
+	}
+	logged := logs.String()
+	for _, want := range []string{"report handler panicked", "report boom", "goroutine"} {
+		if !strings.Contains(logged, want) {
+			t.Fatalf("log missing %q:\n%s", want, logged)
+		}
+	}
+
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if recorder.Code != http.StatusOK || recorder.Body.String() != "ok\n" {
+		t.Fatalf("healthy request after panic = %d %q", recorder.Code, recorder.Body.String())
 	}
 }
 
