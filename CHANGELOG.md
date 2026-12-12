@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `goray diff base..head` (and `--head <ref>`), plus the `head_ref` argument on `get_architecture_diff`, compare two committed revisions in detached temporary worktrees without reading or modifying the working tree. Reports carry the input labels in `base_ref`/`head_ref` and the resolved commit SHAs in `base_commit`/`head`.
+- `goray diff -o/--out <file>` writes Markdown or JSON through an atomic temp-file rename. `goray index`, `goray export`, and `goray diff` accept `--timeout <duration>`; `0` disables the deadline, and `diff` keeps its 2m default.
 - `goray impact [base-ref] [path]` and the `get_change_impact` MCP tool map a git ref or working-tree diff to added, modified, removed, and renamed symbols. Each change reports direct references, bounded transitive callers, implementations, exported/breaking API flags, and the concrete tests that statically reach it, plus covering test packages and changed symbols with no test reachability. Removed and renamed symbols resolve from the base-ref index, and JSON matches between the CLI and MCP.
 
 ### Security

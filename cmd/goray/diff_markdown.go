@@ -23,7 +23,12 @@ func printDiffMarkdown(w io.Writer, report diff.Report) error {
 }
 
 func writeDiffSummaryMarkdown(b *strings.Builder, report diff.Report) {
-	fmt.Fprintf(b, "# goray diff: `%s` vs working tree\n\n", report.BaseRef)
+	head := diff.WorkingTreeRef
+	if report.HeadRef != "" && report.HeadRef != diff.WorkingTreeRef {
+		head = fmt.Sprintf("`%s`", report.HeadRef)
+	}
+	fmt.Fprintf(b, "# goray diff: `%s` vs %s\n\n", report.BaseRef, head)
+	fmt.Fprintf(b, "Base commit: `%s`  \nHead commit: `%s`\n\n", report.BaseCommit, report.Head)
 	fmt.Fprintf(b, "| Metric | Base | Head | Delta |\n|---|---:|---:|---:|\n")
 	row := func(name string, before, after int) {
 		fmt.Fprintf(b, "| %s | %d | %d | %+d |\n", name, before, after, after-before)

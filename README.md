@@ -174,7 +174,7 @@ goray <command> [flags] [path]
 | `goray export <html|md|dot> [path]` | Export an HTML report, Markdown map, or Graphviz DOT graph |
 | `goray db <info|path|rm|prune|gc> [path]` | Inspect, locate, remove, prune, or garbage-collect SQLite caches |
 | `goray index [path]` | Build and sync the semantic index once |
-| `goray diff [base-ref] [path]` | Deterministic architectural delta vs a git ref, with CI gates |
+| `goray diff [base-ref|base..head] [path]` | Deterministic architectural delta vs a git ref or between two refs, with CI gates |
 | `goray impact [base-ref] [path]` | Changed symbols, callers, exported API, and tests for a git ref or working tree |
 | `goray version` | Print version (`-v` / `--version` also accepted) |
 | `goray help [command]` | Show help for root or a specific command |
@@ -235,13 +235,14 @@ The report UI shows the active root, workspace flag, and index state. Its projec
 ### `export`
 
 ```sh
-goray export <html|md|dot> [path] [-o <file>] [--db <path>] [--tags <list>] [--workspace] [--open]
+goray export <html|md|dot> [path] [-o <file>] [--db <path>] [--tags <list>] [--timeout <duration>] [--workspace] [--open]
 
 ```
 
 * `-o, --out <file>` — write to a file instead of `stdout`.
 * `--db <path>` — SQLite cache path used to enrich `html`/`md` exports with cached summaries.
 * `--tags <list>` / `--workspace` — same build-tag and `go.work` semantics as `serve`/`index`.
+* `--timeout <duration>` — indexing deadline (for example `10m`). The default is no timeout; `0` also disables it.
 * `--open` — open the generated report in the default browser (`html` only). Without `-o`, writes to `$TMPDIR/goray-<repo-slug>-report.html` and prints the path to `stderr`.
 
 ```sh
@@ -339,12 +340,13 @@ at info level with the row count and oldest age.
 ### `index`
 
 ```sh
-goray index [path] [--db <path>] [--tags <list>] [--workspace] [--json]
+goray index [path] [--db <path>] [--tags <list>] [--timeout <duration>] [--workspace] [--json]
 ```
 
 Builds the semantic index exactly once and syncs `working_symbols` and
 `working_edges` to SQLite. It does not start fsnotify, the MCP stdio server, or
-the local report UI.
+the local report UI. `--timeout <duration>` bounds the build (for example
+`10m`); the default is no timeout, and `0` also disables it.
 
 ```sh
 goray index
@@ -375,7 +377,7 @@ print warnings to stderr, and exit `0`.
 ### `diff`
 
 ```sh
-goray diff [base-ref] [path] [--format md|json] [--fail-on <gates>] [--tags <list>] [--workspace]
+goray diff [base-ref|base..head] [path] [--head <ref>] [--format md|json] [--fail-on <gates>] [-o <file>] [--timeout <duration>] [--tags <list>] [--workspace]
 ```
 
 Indexes the working tree against a temporary detached git worktree of
@@ -388,14 +390,25 @@ Indexes the working tree against a temporary detached git worktree of
 * newly introduced and newly removed dead symbols;
 * package, file, LOC, symbol, cross-module edge, and untested-hotspot counters.
 
+`base..head` (or `base-ref --head <ref>`) compares two committed revisions.
+Both revisions are indexed in detached temporary worktrees, and the working
+tree is never read or modified. JSON reports the input labels in `base_ref` and
+`head_ref` and the resolved commit SHAs in `base_commit` and `head`. Markdown
+shows both refs and commits.
+
 `--fail-on` accepts `cycles`, `dead_code`, `breaking_api`, and
 `untested_hotspots` (comma-separated). Triggered gates exit `1`; success exits
-`0`. A missing git repository or unresolvable base ref exits `2`. Temporary
-worktrees are always removed, including on error.
+`0`. A missing git repository or unresolvable ref exits `2`. Temporary
+worktrees are always removed, including on error. `-o, --out <file>` writes the
+report through a temp file and atomic rename, and `--timeout <duration>` bounds
+the run (default `2m`; `0` disables it).
 
 ```sh
 goray diff main --fail-on cycles,breaking_api
-goray diff origin/main . --format json > diff.json
+goray diff v0.3.0..v0.4.0 --format json
+goray diff v0.3.0 --head v0.4.0
+goray diff origin/main . --format json -o diff.json
+goray diff main --timeout 5m
 ```
 
 ### `impact`
@@ -502,7 +515,7 @@ Every tool advertises MCP `annotations`: read-only queries set `readOnlyHint: tr
 | `get_module_overview` | Compact package rollups, dependency edges, large files, top hotspots, and the cached module summary with `include_generated`; `detail=full` for the legacy projection (`md`/`json`) |
 | `get_dependency_graph` | Package BFS dependency graph and fan-in/fan-out ranking (`json`/`mermaid`/`dot`) |
 | `explain_dependency` | Exact imports, `file:line` symbol usages, blank/dot imports, enclosing callers, and counters behind a module/package edge |
-| `get_architecture_diff` | Deterministic architecture diff against `base_ref` (default `HEAD`) with optional `fail_on` gates; reuses the live working-tree snapshot and returns CLI-identical JSON |
+| `get_architecture_diff` | Deterministic architecture diff against `base_ref` (default `HEAD`) and either the live working tree or an optional `head_ref` commit, with optional `fail_on` gates; reuses the live working-tree snapshot unless `head_ref` is set, and returns CLI-identical JSON |
 
 ### Symbols, calls, and impact
 

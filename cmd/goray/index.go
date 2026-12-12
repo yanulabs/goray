@@ -12,12 +12,13 @@ import (
 	"github.com/yanulabs/goray/internal/index"
 )
 
-var indexValueFlags = map[string]bool{"db": true, "tags": true}
+var indexValueFlags = map[string]bool{"db": true, "tags": true, "timeout": true}
 
 type indexOptions struct {
 	path      string
 	dbPath    string
 	tags      string
+	timeout   time.Duration
 	workspace bool
 	json      bool
 }
@@ -50,11 +51,15 @@ func parseIndexArgs(args []string) (indexOptions, error) {
 	var opts indexOptions
 	fs.StringVar(&opts.dbPath, "db", "", "SQLite cache path")
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
+	fs.DurationVar(&opts.timeout, "timeout", 0, "indexing timeout (0 disables)")
 	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
 	fs.BoolVar(&opts.json, "json", false, "emit JSON stats")
 	positionals, err := parseFlagSet(fs, args)
 	if err != nil {
 		return indexOptions{}, err
+	}
+	if opts.timeout < 0 {
+		return indexOptions{}, usagef("--timeout must be non-negative")
 	}
 	opts.path, err = singlePath(positionals, "index")
 	if err != nil {
@@ -68,10 +73,12 @@ func runIndex(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return indexOnce(opts, stdout, stderr)
+	ctx, cancel := commandContext(context.Background(), opts.timeout)
+	defer cancel()
+	return indexOnce(ctx, opts, stdout, stderr)
 }
 
-func indexOnce(opts indexOptions, stdout, stderr io.Writer) error {
+func indexOnce(ctx context.Context, opts indexOptions, stdout, stderr io.Writer) error {
 	start := time.Now()
 	root, err := index.ResolveProjectRoot(opts.path, opts.workspace)
 	if err != nil {
@@ -80,8 +87,11 @@ func indexOnce(opts indexOptions, stdout, stderr io.Writer) error {
 	tags := buildTags(opts.tags)
 	// Build before opening SQLite. Production load errors must leave any
 	// existing healthy working state untouched.
-	idx, err := index.BuildWithOptions(root, index.BuildOptions{Tags: tags, Workspace: opts.workspace})
+	idx, err := index.BuildWithOptionsContext(ctx, root, index.BuildOptions{Tags: tags, Workspace: opts.workspace})
 	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	for _, warning := range idx.TestLoadErrors {
@@ -104,7 +114,6 @@ func indexOnce(opts indexOptions, stdout, stderr io.Writer) error {
 	} else {
 		quarantine = summaries.Quarantined()
 		printCacheQuarantine(stderr, summaries)
-		ctx := context.Background()
 		switch err := summaries.Sync(ctx, idx); {
 		case err != nil:
 			cacheErr = fmt.Errorf("sync index: %w", err)

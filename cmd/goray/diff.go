@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,25 +16,37 @@ import (
 	"github.com/yanulabs/goray/internal/diff"
 )
 
-var diffValueFlags = map[string]bool{"format": true, "fail-on": true, "tags": true}
+var diffValueFlags = map[string]bool{
+	"format": true, "fail-on": true, "tags": true, "head": true,
+	"o": true, "out": true, "timeout": true,
+}
+
+const defaultDiffTimeout = 2 * time.Minute
 
 type diffOptions struct {
 	baseRef   string
+	headRef   string
 	path      string
 	format    string
 	failOn    []string
 	tags      string
+	out       string
+	timeout   time.Duration
 	workspace bool
 }
 
 func parseDiffArgs(args []string) (diffOptions, error) {
 	fs := flag.NewFlagSet("diff", flag.ContinueOnError)
 	quietFlagSet(fs)
-	opts := diffOptions{baseRef: diff.DefaultBaseRef, path: ".", format: "md"}
+	opts := diffOptions{baseRef: diff.DefaultBaseRef, path: ".", format: "md", timeout: defaultDiffTimeout}
 	fs.StringVar(&opts.format, "format", "md", "output format: md or json")
 	var failOn string
 	fs.StringVar(&failOn, "fail-on", "", "comma-separated gates: cycles, dead_code, breaking_api, untested_hotspots")
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
+	fs.StringVar(&opts.headRef, "head", "", "git revision for the head side (two-commit diff)")
+	fs.StringVar(&opts.out, "o", "", "output file (atomic replace)")
+	fs.StringVar(&opts.out, "out", "", "output file (atomic replace)")
+	fs.DurationVar(&opts.timeout, "timeout", defaultDiffTimeout, "indexing timeout (0 disables)")
 	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
 	positionals, err := parseFlagSet(fs, args)
 	if err != nil {
@@ -44,13 +57,32 @@ func parseDiffArgs(args []string) (diffOptions, error) {
 	default:
 		return diffOptions{}, usagef("unknown diff format %q (use md or json)", opts.format)
 	}
+	if opts.timeout < 0 {
+		return diffOptions{}, usagef("--timeout must be non-negative")
+	}
 	if len(positionals) > 2 {
 		return diffOptions{}, usagef("diff accepts at most a base ref and a path")
+	}
+	applyBase := func(value string) error {
+		base, head, err := parseDiffRange(value)
+		if err != nil {
+			return err
+		}
+		if base != "" {
+			opts.baseRef = base
+		}
+		// An explicit --head always wins over a base..head positional.
+		if opts.headRef == "" && head != "" {
+			opts.headRef = head
+		}
+		return nil
 	}
 	switch len(positionals) {
 	case 2:
 		if positionals[0] != "" {
-			opts.baseRef = positionals[0]
+			if err := applyBase(positionals[0]); err != nil {
+				return diffOptions{}, err
+			}
 		}
 		if positionals[1] != "" {
 			opts.path = positionals[1]
@@ -61,8 +93,8 @@ func parseDiffArgs(args []string) (diffOptions, error) {
 			// `goray diff ./subpkg` must compare HEAD with that subtree.
 			if isDiffPathArg(positionals[0]) {
 				opts.path = positionals[0]
-			} else {
-				opts.baseRef = positionals[0]
+			} else if err := applyBase(positionals[0]); err != nil {
+				return diffOptions{}, err
 			}
 		}
 	}
@@ -77,6 +109,26 @@ func parseDiffArgs(args []string) (diffOptions, error) {
 		opts.failOn = append(opts.failOn, gate)
 	}
 	return opts, nil
+}
+
+// parseDiffRange splits base..head syntax. A value without ".." is a plain
+// base ref; empty sides default to HEAD, matching git's range convention.
+func parseDiffRange(value string) (base, head string, err error) {
+	if strings.Contains(value, "...") {
+		return "", "", usagef("invalid diff range %q (use base..head)", value)
+	}
+	if !strings.Contains(value, "..") {
+		return value, "", nil
+	}
+	parts := strings.SplitN(value, "..", 2)
+	base, head = parts[0], parts[1]
+	if base == "" {
+		base = diff.DefaultBaseRef
+	}
+	if head == "" {
+		head = diff.DefaultBaseRef
+	}
+	return base, head, nil
 }
 
 // isDiffPathArg reports whether a single positional argument denotes a path
@@ -99,13 +151,7 @@ func runDiff(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if opts.format == "json" {
-		encoder := json.NewEncoder(stdout)
-		encoder.SetIndent("", "  ")
-		if err := encoder.Encode(report); err != nil {
-			return err
-		}
-	} else if err := printDiffMarkdown(stdout, report); err != nil {
+	if err := writeDiffOutput(stdout, report, opts); err != nil {
 		return err
 	}
 	if len(report.Failed) > 0 {
@@ -114,17 +160,44 @@ func runDiff(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
+// writeDiffOutput renders the report to stdout or atomically replaces --out.
+func writeDiffOutput(stdout io.Writer, report diff.Report, opts diffOptions) error {
+	var data []byte
+	if opts.format == "json" {
+		var buf bytes.Buffer
+		encoder := json.NewEncoder(&buf)
+		encoder.SetIndent("", "  ")
+		if err := encoder.Encode(report); err != nil {
+			return err
+		}
+		data = buf.Bytes()
+	} else {
+		var buf strings.Builder
+		if err := printDiffMarkdown(&buf, report); err != nil {
+			return err
+		}
+		data = []byte(buf.String())
+	}
+	if opts.out != "" {
+		return writeAtomic(opts.out, data, ".goray-diff-*.tmp")
+	}
+	_, err := stdout.Write(data)
+	return err
+}
+
 func buildDiff(opts diffOptions, stderr io.Writer) (diff.Report, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := commandContext(context.Background(), opts.timeout)
 	defer cancel()
 	return buildDiffContext(ctx, opts, stderr)
 }
 
-// buildDiffContext compares the working tree with a git revision. The caller
-// owns ctx so long indexing runs can be canceled.
+// buildDiffContext compares the working tree with a git revision, or two git
+// revisions when headRef is set. The caller owns ctx so long indexing runs can
+// be canceled.
 func buildDiffContext(ctx context.Context, opts diffOptions, stderr io.Writer) (diff.Report, error) {
 	report, err := diff.BuildContext(ctx, diff.Options{
 		BaseRef:   opts.baseRef,
+		HeadRef:   opts.headRef,
 		Path:      opts.path,
 		Tags:      buildTags(opts.tags),
 		Workspace: opts.workspace,
@@ -138,8 +211,8 @@ func buildDiffContext(ctx context.Context, opts diffOptions, stderr io.Writer) (
 		return diff.Report{}, err
 	}
 	if stderr != nil {
-		_, _ = fmt.Fprintf(stderr, "goray diff: base %s (%d symbols) -> head (%d symbols)\n",
-			opts.baseRef, report.Summary.SymbolsBase, report.Summary.Symbols)
+		_, _ = fmt.Fprintf(stderr, "goray diff: base %s (%d symbols) -> %s (%d symbols)\n",
+			report.BaseRef, report.Summary.SymbolsBase, report.HeadRef, report.Summary.Symbols)
 	}
 	return report, nil
 }
