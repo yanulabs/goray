@@ -3,6 +3,7 @@ package watch
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -193,6 +194,9 @@ func TestWatcherRewatchRecreatedDirectory(t *testing.T) {
 }
 
 func TestWatcherRenameMovesWatch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows denies renaming a directory while fsnotify holds its watch handle")
+	}
 	root := t.TempDir()
 	oldDir := filepath.Join(root, "pkg")
 	newDir := filepath.Join(root, "renamed")
