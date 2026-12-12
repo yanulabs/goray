@@ -183,12 +183,16 @@ type Index struct {
 	Callers          map[string][]string
 	Callees          map[string][]string
 	CallEdgeKinds    map[string]CallEdge
-	IfaceImpls       map[string][]ImplMatch
-	TypeImpls        map[string][]ImplMatch
-	IfaceMethods     map[string]bool
-	Modules          map[string]*ModSummary
-	LargeFiles       []FileMetric
-	Summary          *SummaryData
+	// DirectEffects and DirectSignals record deterministic side-effect and
+	// concurrency evidence discovered in function bodies during indexing.
+	DirectEffects map[string][]EffectEvidence
+	DirectSignals map[string][]EffectSignal
+	IfaceImpls    map[string][]ImplMatch
+	TypeImpls     map[string][]ImplMatch
+	IfaceMethods  map[string]bool
+	Modules       map[string]*ModSummary
+	LargeFiles    []FileMetric
+	Summary       *SummaryData
 	// TypeDetails is compact declaration metadata for structs, interfaces,
 	// named types, and aliases. It is computed from go/types during the build
 	// so inspect_type works after ReleaseArtifacts drops package artifacts.
@@ -220,6 +224,10 @@ type Index struct {
 	// Index value copies only the reference, never a lock; derived snapshots
 	// that replace Modules must clear it (see TrackedView).
 	cycleCache *moduleCycleCache
+	// effectsCache memoizes transitive effect reports per symbol and depth.
+	// Like cycleCache it is a pointer, and TrackedView clears it because the
+	// tracked snapshot removes symbols the report may have traversed.
+	effectsCache *effectReportCache
 }
 
 // TotalXRefs returns the number of recorded references.

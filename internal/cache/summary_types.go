@@ -1,6 +1,10 @@
 package cache
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/yanulabs/goray/internal/index"
+)
 
 // Dependency is one summary-context dependency link.
 type Dependency struct {
@@ -32,6 +36,12 @@ type SummaryContext struct {
 	Directives          []string        `json:"directives,omitempty"`
 	Dependencies        []Dependency    `json:"dependencies,omitempty"`
 	Note                string          `json:"note,omitempty"`
+	// InferredEffects is additive, deterministic guidance derived from the
+	// indexed call graph. SuggestedSideEffects uses the v2 enum, including
+	// ["none"] for pure functions.
+	InferredEffects      *index.EffectReport `json:"inferred_effects,omitempty"`
+	SuggestedSideEffects []string            `json:"suggested_side_effects,omitempty"`
+	SuggestedConcurrency string              `json:"suggested_concurrency,omitempty"`
 
 	ParentPackageID            string    `json:"parent_package_id,omitempty"`
 	ParentModuleID             string    `json:"parent_module_id,omitempty"`

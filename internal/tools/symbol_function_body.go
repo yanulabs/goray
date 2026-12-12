@@ -73,6 +73,13 @@ func (t *toolset) singleFunctionBody(ctx context.Context, idx *index.Index, id s
 	if summary, state, depsChanged := t.enrich(ctx, sym); len(summary) > 0 {
 		fmt.Fprintf(&b, "// sync_state: %s deps_changed=%v\n// summary: %s\n", state, depsChanged, summary)
 	}
+	if report, ok := idx.Effects(sym.ID, index.EffectDefaultDepth); ok {
+		fmt.Fprintf(&b, "// effects: %s | direct: %s\n",
+			strings.Join(report.Transitive.Effects, ", "), strings.Join(report.Direct.Effects, ", "))
+		if report.ConcurrencyHint != "" {
+			fmt.Fprintf(&b, "// concurrency: %s\n", report.ConcurrencyHint)
+		}
+	}
 	fmt.Fprintf(&b, "// %s (%s:%d-%d | LOC=%d | cyclomatic=%d)\n",
 		sym.ID, sym.File, sym.Line, sym.EndLine, sym.LOC, sym.Cyclomatic)
 	for i := start; i < end; i++ {
@@ -95,6 +102,12 @@ type functionBodyEntry struct {
 	SyncState   string          `json:"sync_state,omitempty"`
 	DepsChanged bool            `json:"deps_changed,omitempty"`
 	Source      string          `json:"source"`
+
+	DirectEffects     []string             `json:"direct_effects,omitempty"`
+	TransitiveEffects []string             `json:"transitive_effects,omitempty"`
+	Effects           []string             `json:"effects,omitempty"`
+	EffectPaths       []index.EffectPath   `json:"effect_paths,omitempty"`
+	EffectSignals     []index.EffectSignal `json:"effect_signals,omitempty"`
 }
 
 // functionBodyFailure reports one batch item that could not be returned while
@@ -169,6 +182,13 @@ func (t *toolset) batchFunctionBodies(ctx context.Context, idx *index.Index, ids
 			entry.Summary = summary
 			entry.SyncState = string(state)
 			entry.DepsChanged = depsChanged
+		}
+		if report, ok := idx.Effects(sym.ID, index.EffectDefaultDepth); ok {
+			entry.DirectEffects = report.Direct.Effects
+			entry.TransitiveEffects = report.Transitive.Effects
+			entry.Effects = report.Transitive.Effects
+			entry.EffectPaths = report.Paths
+			entry.EffectSignals = report.Signals
 		}
 		raw, err := json.Marshal(entry)
 		if err != nil {

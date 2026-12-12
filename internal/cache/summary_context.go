@@ -45,6 +45,7 @@ func (c *Cache) SummaryContext(ctx context.Context, id string, idx *index.Index)
 			out.Signature = meta.Signature
 			out.Directives = meta.Directives
 		}
+		populateInferredEffects(idx, sym, &out)
 	}
 	if state == StateNotEligible {
 		out.Note = "symbol is not eligible for summarization; use the parent package/module summary or raw source"
@@ -78,6 +79,25 @@ func (c *Cache) SummaryContext(ctx context.Context, id string, idx *index.Index)
 		}
 	}
 	return out, nil
+}
+
+// populateInferredEffects attaches deterministic side-effect suggestions for
+// func/method targets. The report is bounded by the default effect depth.
+func populateInferredEffects(idx *index.Index, sym *WorkingSymbol, out *SummaryContext) {
+	if idx == nil || sym == nil || (sym.Kind != "func" && sym.Kind != "method") {
+		return
+	}
+	raw := idx.CanonicalSymbols[sym.ID]
+	if raw == nil {
+		return
+	}
+	report, ok := idx.Effects(raw.ID, index.EffectDefaultDepth)
+	if !ok {
+		return
+	}
+	out.InferredEffects = &report
+	out.SuggestedSideEffects = report.SuggestedSideEffects
+	out.SuggestedConcurrency = report.ConcurrencyHint
 }
 
 func (c *Cache) populateSummaryParents(ctx context.Context, sym *WorkingSymbol, out *SummaryContext) {

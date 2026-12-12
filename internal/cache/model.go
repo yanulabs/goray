@@ -1,6 +1,10 @@
 package cache
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/yanulabs/goray/internal/index"
+)
 
 // SyncState is the freshness of a symbol's cached summary.
 type SyncState string
@@ -73,9 +77,11 @@ type SummaryInput struct {
 
 // UpsertResult reports one item's outcome.
 type UpsertResult struct {
-	SymbolID string `json:"symbol_id"`
-	Status   string `json:"status"`
-	Error    string `json:"error,omitempty"`
+	SymbolID        string   `json:"symbol_id"`
+	Status          string   `json:"status"`
+	Error           string   `json:"error,omitempty"`
+	Warnings        []string `json:"warnings,omitempty"`
+	InferredEffects []string `json:"inferred_effects,omitempty"`
 }
 
 // CoverageCounts aggregates summary coverage.
@@ -112,7 +118,7 @@ func SummarySchema(kind string) map[string]any {
 			"required": []string{"intent", "side_effects", "invariants"},
 			"properties": map[string]any{
 				"intent":       map[string]any{"type": "string", "minLength": 1, "maxLength": 400},
-				"side_effects": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{"none", "db_read", "db_write", "network_io", "fs_io", "exec", "mutates_receiver", "mutates_global", "spawns_goroutine", "panics", "env_read"}}},
+				"side_effects": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": index.EffectValues()}},
 				"invariants":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 				"concurrency":  map[string]any{"type": "string"},
 			},

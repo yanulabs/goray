@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -27,10 +28,45 @@ type archSummary struct {
 	Boundaries    *[]string `json:"boundaries"`
 }
 
-var sideEffectEnum = map[string]bool{
-	"none": true, "db_read": true, "db_write": true, "network_io": true,
-	"fs_io": true, "exec": true, "mutates_receiver": true, "mutates_global": true,
-	"spawns_goroutine": true, "panics": true, "env_read": true,
+var sideEffectEnum = func() map[string]bool {
+	out := make(map[string]bool, len(index.EffectValues()))
+	for _, effect := range index.EffectValues() {
+		out[effect] = true
+	}
+	return out
+}()
+
+// ValidateSummaryEffects compares a func/method summary's side_effects with the
+// inferred transitive effects. It only reports inferred effects missing from
+// the summary, so client-added effects outside the inferred set are preserved.
+// The returned messages are warnings; callers decide whether strict mode turns
+// them into validation errors. Missing is sorted and suitable for diagnostics.
+func ValidateSummaryEffects(raw json.RawMessage, inferred []string) (warnings, missing []string) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil, nil
+	}
+	var payload funcSummary
+	if err := json.Unmarshal(raw, &payload); err != nil || payload.SideEffects == nil {
+		return nil, nil
+	}
+	have := make(map[string]bool, len(*payload.SideEffects))
+	for _, effect := range *payload.SideEffects {
+		have[effect] = true
+	}
+	for _, effect := range inferred {
+		if effect == "" || effect == index.EffectNone || have[effect] {
+			continue
+		}
+		missing = append(missing, effect)
+	}
+	if len(missing) == 0 {
+		return nil, nil
+	}
+	sort.Strings(missing)
+	if have[index.EffectNone] {
+		return []string{"side_effects claims 'none' but inferred effects are: " + strings.Join(missing, ", ")}, missing
+	}
+	return []string{"side_effects omits inferred effects: " + strings.Join(missing, ", ")}, missing
 }
 
 func validateSummary(kind string, raw json.RawMessage) error {

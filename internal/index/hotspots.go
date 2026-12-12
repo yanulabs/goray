@@ -66,6 +66,11 @@ type Hotspot struct {
 	Methods         int    `json:"methods,omitempty"`
 	Generated       bool   `json:"generated,omitempty"`
 	Untracked       bool   `json:"untracked,omitempty"`
+	// DirectEffects, TransitiveEffects, and Effects are additive deterministic
+	// facts for function and method hotspots. Pure functions report ["none"].
+	DirectEffects     []string `json:"direct_effects,omitempty"`
+	TransitiveEffects []string `json:"transitive_effects,omitempty"`
+	Effects           []string `json:"effects,omitempty"`
 }
 
 // Hotspots returns ranked items and the total number of matches before limit.
@@ -86,7 +91,26 @@ func (idx *Index) Hotspots(opts HotspotOptions) ([]Hotspot, int) {
 	if opts.Limit > 0 && len(items) > opts.Limit {
 		items = items[:opts.Limit]
 	}
+	idx.attachHotspotEffects(items)
 	return items, total
+}
+
+// attachHotspotEffects enriches only the returned page so effect inference never
+// changes ranking and bounded limits keep transitive discovery proportionally
+// small.
+func (idx *Index) attachHotspotEffects(items []Hotspot) {
+	for i := range items {
+		if items[i].Kind != "func" && items[i].Kind != "method" {
+			continue
+		}
+		report, ok := idx.Effects(items[i].ID, EffectDefaultDepth)
+		if !ok {
+			continue
+		}
+		items[i].DirectEffects = report.Direct.Effects
+		items[i].TransitiveEffects = report.Transitive.Effects
+		items[i].Effects = report.Transitive.Effects
+	}
 }
 
 // riskScore weights complexity linearly and fan-in logarithmically so trivial
