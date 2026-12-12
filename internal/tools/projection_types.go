@@ -42,32 +42,37 @@ type compactEdge struct {
 }
 
 type compactCodebase struct {
-	ModulePath       string             `json:"module_path"`
-	Packages         int                `json:"packages"`
-	ModuleCount      int                `json:"module_count"`
-	Symbols          int                `json:"symbols"`
-	GeneratedFiles   int                `json:"generated_files"`
-	GeneratedSymbols int                `json:"generated_symbols"`
-	GeneratedLOC     int                `json:"generated_loc"`
-	UntrackedFiles   int                `json:"untracked_files"`
-	Detail           string             `json:"detail"`
-	SummaryOnly      bool               `json:"summary_only"`
-	SortBy           string             `json:"sort_by"`
-	Modules          []compactModule    `json:"modules"`
-	TotalModules     int                `json:"total_modules"`
-	OmittedModules   int                `json:"omitted_modules"`
-	OmittedCount     int                `json:"omitted_count"`
-	CrossModuleEdges []compactEdge      `json:"cross_module_edges,omitempty"`
-	ModuleCycles     []string           `json:"module_cycles,omitempty"`
-	LargeFiles       []index.FileMetric `json:"large_files,omitempty"`
-	TotalLargeFiles  int                `json:"total_large_files,omitempty"`
-	TopHotspots      []index.Hotspot    `json:"top_hotspots,omitempty"`
-	TotalHotspots    int                `json:"total_hotspots,omitempty"`
-	Truncated        bool               `json:"truncated"`
-	TotalCount       int                `json:"total_count"`
-	ReturnedCount    int                `json:"returned_count"`
-	Hint             string             `json:"hint,omitempty"`
-	IndexState       index.State        `json:"index_state"`
+	ModulePath       string          `json:"module_path"`
+	Packages         int             `json:"packages"`
+	ModuleCount      int             `json:"module_count"`
+	Symbols          int             `json:"symbols"`
+	GeneratedFiles   int             `json:"generated_files"`
+	GeneratedSymbols int             `json:"generated_symbols"`
+	GeneratedLOC     int             `json:"generated_loc"`
+	UntrackedFiles   int             `json:"untracked_files"`
+	Detail           string          `json:"detail"`
+	SummaryOnly      bool            `json:"summary_only"`
+	SortBy           string          `json:"sort_by"`
+	Modules          []compactModule `json:"modules"`
+	TotalModules     int             `json:"total_modules"`
+	OmittedModules   int             `json:"omitted_modules"`
+	OmittedCount     int             `json:"omitted_count"`
+	CrossModuleEdges []compactEdge   `json:"cross_module_edges,omitempty"`
+	ModuleCycles     []string        `json:"module_cycles,omitempty"`
+	// ModuleCycleComponents is the bounded primary signal: every nontrivial
+	// SCC with a feedback edge set that would break its cycles.
+	ModuleCycleComponents []index.ModuleCycleComponent `json:"module_cycle_components,omitempty"`
+	ModuleCyclesTruncated bool                         `json:"module_cycles_truncated,omitempty"`
+	TotalSCCSize          int                          `json:"total_scc_size"`
+	LargeFiles            []index.FileMetric           `json:"large_files,omitempty"`
+	TotalLargeFiles       int                          `json:"total_large_files,omitempty"`
+	TopHotspots           []index.Hotspot              `json:"top_hotspots,omitempty"`
+	TotalHotspots         int                          `json:"total_hotspots,omitempty"`
+	Truncated             bool                         `json:"truncated"`
+	TotalCount            int                          `json:"total_count"`
+	ReturnedCount         int                          `json:"returned_count"`
+	Hint                  string                       `json:"hint,omitempty"`
+	IndexState            index.State                  `json:"index_state"`
 }
 
 type compactPackage struct {

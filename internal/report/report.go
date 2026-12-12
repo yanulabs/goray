@@ -44,7 +44,8 @@ func build(ctx context.Context, idx *index.Index, store *cache.Cache, syncIndex 
 	if err != nil {
 		return render.HTMLReport{}, err
 	}
-	cycles := idx.ModuleCycles()
+	cycleReport := idx.ModuleCycleReport()
+	cycles := cycleReport.Cycles
 	if cycles == nil {
 		cycles = [][]string{}
 	}
@@ -64,7 +65,10 @@ func build(ctx context.Context, idx *index.Index, store *cache.Cache, syncIndex 
 			Modules:  render.LayoutGraph(buildModuleGraph(idx, symbols.cached)),
 			Packages: render.LayoutGraph(buildPackageGraph(idx, symbols.cached)),
 		},
-		Tree:         buildTree(idx, symbols.cached, symbols.canonical),
-		ModuleCycles: cycles,
+		Tree:                  buildTree(idx, symbols.cached, symbols.canonical),
+		ModuleCycles:          cycles,
+		Truncated:             cycleReport.Truncated,
+		TotalSCCSize:          cycleReport.TotalSCCSize,
+		ModuleCycleComponents: cycleReport.Components,
 	}, nil
 }

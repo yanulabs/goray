@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/yanulabs/goray/internal/index"
 )
 
 // reportHTML is the Vite single-file build committed at dist/report.html.
@@ -38,6 +40,11 @@ type HTMLReport struct {
 	Graphs          HTMLGraphs        `json:"graphs"`
 	Tree            []*HTMLTreeNode   `json:"tree"`
 	ModuleCycles    [][]string        `json:"module_cycles"`
+	// Truncated reports that the elementary-cycle list was bounded. The SCC
+	// components below remain complete and are the primary signal.
+	Truncated             bool                         `json:"truncated"`
+	TotalSCCSize          int                          `json:"total_scc_size"`
+	ModuleCycleComponents []index.ModuleCycleComponent `json:"module_cycle_components,omitempty"`
 }
 
 // HTMLMetrics is the report header rollup.

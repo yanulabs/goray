@@ -71,11 +71,14 @@ func populateCompactCodebaseDetails(out *compactCodebase, idx *index.Index) {
 		return
 	}
 	out.CrossModuleEdges = compactEdges(idx)
-	cycles := idx.ModuleCycles()
-	out.ModuleCycles = make([]string, 0, len(cycles))
-	for _, cycle := range cycles {
+	cycleReport := idx.ModuleCycleReport()
+	out.ModuleCycles = make([]string, 0, len(cycleReport.Cycles))
+	for _, cycle := range cycleReport.Cycles {
 		out.ModuleCycles = append(out.ModuleCycles, strings.Join(cycle, " -> "))
 	}
+	out.ModuleCycleComponents = cycleReport.Components
+	out.ModuleCyclesTruncated = cycleReport.Truncated
+	out.TotalSCCSize = cycleReport.TotalSCCSize
 	out.LargeFiles, out.TotalLargeFiles = pageLargeFiles(idx.LargeFiles, false)
 	hotspots, total := idx.Hotspots(index.HotspotOptions{Target: "func", SortBy: "risk", Limit: 10})
 	out.TotalHotspots = total
@@ -83,11 +86,18 @@ func populateCompactCodebaseDetails(out *compactCodebase, idx *index.Index) {
 }
 
 func finalizeCompactCodebase(out *compactCodebase, summaryOnly bool, topModules, omittedModules int) {
-	out.Truncated = omittedModules > 0 || summaryOnly
+	out.Truncated = omittedModules > 0 || summaryOnly || out.ModuleCyclesTruncated
 	if !summaryOnly && (len(out.LargeFiles) < out.TotalLargeFiles || len(out.TopHotspots) < out.TotalHotspots) {
 		out.Truncated = true
 	}
 	out.Hint = codebaseHint(summaryOnly, topModules, omittedModules, len(out.LargeFiles), out.TotalLargeFiles, len(out.TopHotspots), out.TotalHotspots)
+	if out.ModuleCyclesTruncated {
+		hint := fmt.Sprintf("cycle enumeration truncated at %d; inspect module_cycle_components and total_scc_size", index.MaxModuleCycles)
+		if out.Hint != "" {
+			out.Hint += "; "
+		}
+		out.Hint += hint
+	}
 }
 
 func (t *toolset) compactCodebaseMap(ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
@@ -195,11 +205,24 @@ func compactCodebaseMarkdown(out compactCodebase) string {
 		}
 	}
 	b.WriteString("\n## Cross-Module Cycles\n\n")
+	if out.TotalSCCSize > 0 {
+		fmt.Fprintf(&b, "- Modules in strongly connected components: %d\n", out.TotalSCCSize)
+	}
+	if out.ModuleCyclesTruncated {
+		fmt.Fprintf(&b, "- Cycle list truncated; showing %d shortest elementary cycles\n", len(out.ModuleCycles))
+	}
 	if len(out.ModuleCycles) == 0 {
 		b.WriteString("- None\n")
 	} else {
 		for _, cycle := range out.ModuleCycles {
 			fmt.Fprintf(&b, "- `%s`\n", cycle)
+		}
+	}
+	if len(out.ModuleCycleComponents) > 0 {
+		b.WriteString("\n### Strongly Connected Components\n\n")
+		for _, component := range out.ModuleCycleComponents {
+			fmt.Fprintf(&b, "- `%s`: remove `%s`\n",
+				strings.Join(component.Members, ", "), component.FeedbackEdgeString())
 		}
 	}
 	if len(out.LargeFiles) > 0 {

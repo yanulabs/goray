@@ -22,24 +22,31 @@ func (jsonRenderer) RenderCodebaseMap(idx *index.Index) string {
 	}
 	large = limit(large, 10)
 
-	cycles := idx.ModuleCycles()
-	cycleStrings := make([]string, 0, len(cycles))
-	for _, cycle := range cycles {
+	cycleReport := idx.ModuleCycleReport()
+	cycleStrings := make([]string, 0, len(cycleReport.Cycles))
+	for _, cycle := range cycleReport.Cycles {
 		cycleStrings = append(cycleStrings, strings.Join(cycle, " -> "))
+	}
+	components := cycleReport.Components
+	if components == nil {
+		components = []index.ModuleCycleComponent{}
 	}
 
 	return JSON(map[string]any{
-		"module_path":        idx.ModulePath,
-		"packages":           len(idx.Packages),
-		"symbols":            len(idx.Symbols),
-		"generated_files":    generatedFileCount(idx),
-		"untracked_files":    untrackedFileCount(idx),
-		"modules":            idx.ModulesByLOC(),
-		"cross_module_edges": moduleEdges(idx),
-		"module_cycles":      cycleStrings,
-		"large_files":        large,
-		"top_complex":        hotspots,
-		"top_hotspots":       hotspots,
+		"module_path":             idx.ModulePath,
+		"packages":                len(idx.Packages),
+		"symbols":                 len(idx.Symbols),
+		"generated_files":         generatedFileCount(idx),
+		"untracked_files":         untrackedFileCount(idx),
+		"modules":                 idx.ModulesByLOC(),
+		"cross_module_edges":      moduleEdges(idx),
+		"module_cycles":           cycleStrings,
+		"module_cycle_components": components,
+		"truncated":               cycleReport.Truncated,
+		"total_scc_size":          cycleReport.TotalSCCSize,
+		"large_files":             large,
+		"top_complex":             hotspots,
+		"top_hotspots":            hotspots,
 	})
 }
 

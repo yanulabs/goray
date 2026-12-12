@@ -37,12 +37,23 @@ func writeDiffSummaryMarkdown(b *strings.Builder, report diff.Report) {
 }
 
 func writeDiffCyclesMarkdown(b *strings.Builder, cycles diff.Cycles) {
-	fmt.Fprintf(b, "\n## Cycles\n\n- New: %d\n- Resolved: %d\n", len(cycles.New), len(cycles.Resolved))
+	fmt.Fprintf(b, "\n## Cycles\n\n- New: %d\n- Resolved: %d\n- SCC modules: %d\n- Truncated: %t\n",
+		len(cycles.New), len(cycles.Resolved), cycles.TotalSCCSize, cycles.Truncated)
 	for _, cycle := range cycles.New {
 		fmt.Fprintf(b, "  - `%s`\n", cycle)
 	}
 	for _, cycle := range cycles.Resolved {
 		fmt.Fprintf(b, "  - resolved `%s`\n", cycle)
+	}
+	for _, edge := range cycles.NewSCCEdges {
+		fmt.Fprintf(b, "  - new SCC edge `%s`\n", edge)
+	}
+	if len(cycles.Components) > 0 {
+		b.WriteString("\n### Strongly Connected Components\n\n")
+		for _, component := range cycles.Components {
+			fmt.Fprintf(b, "- `%s`: remove `%s`\n",
+				strings.Join(component.Members, ", "), component.FeedbackEdgeString())
+		}
 	}
 }
 
