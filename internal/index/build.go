@@ -138,6 +138,8 @@ func newIndex(absRoot, modPath string, modulePaths []string, untracked map[strin
 		Callers:           map[string][]string{},
 		Callees:           map[string][]string{},
 		CallEdgeKinds:     map[string]CallEdge{},
+		DirectEffects:     map[string][]EffectEvidence{},
+		DirectSignals:     map[string][]EffectSignal{},
 		CompositeLiterals: map[string][]CompositeSite{},
 		IfaceImpls:        map[string][]ImplMatch{},
 		TypeImpls:         map[string][]ImplMatch{},

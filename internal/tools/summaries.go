@@ -339,15 +339,16 @@ func (t *toolset) upsertSummaries() mcp.Tool {
 				},
 			},
 			"model_id": propString("Default model identifier for items"),
+			"strict":   propBool("Treat inferred side_effect contradictions as validation errors instead of warnings (default: false)"),
 		}, "items"),
-		Run: func(ctx context.Context, args map[string]any) (string, bool) {
-			t := t.forCall(ctx)
+		Run: t.indexedCtx(func(t *toolset, ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
 			if t.summaries == nil {
 				return t.summariesUnavailable(), true
 			}
 			var payload struct {
 				Items   []cache.SummaryInput `json:"items"`
 				ModelID string               `json:"model_id"`
+				Strict  bool                 `json:"strict"`
 			}
 			data, err := json.Marshal(args)
 			if err != nil {
@@ -364,7 +365,7 @@ func (t *toolset) upsertSummaries() mcp.Tool {
 					payload.Items[i].ModelID = payload.ModelID
 				}
 			}
-			results, err := t.summaries.UpsertSummaries(ctx, payload.Items)
+			results, err := t.upsertChecked(ctx, idx, payload.Items, payload.Strict)
 			if err != nil {
 				return err.Error(), true
 			}
@@ -373,8 +374,50 @@ func (t *toolset) upsertSummaries() mcp.Tool {
 				"prompt_version": cache.PromptVersion,
 				"results":        nonNil(results),
 			}), false
-		},
+		}),
 	}
+}
+
+// upsertChecked validates inferred effects before writing, preserves input
+// order, and attaches warnings to successful items. Strict contradictions are
+// reported as per-item validation_error results and are never stored.
+func (t *toolset) upsertChecked(ctx context.Context, idx *index.Index, items []cache.SummaryInput, strict bool) ([]cache.UpsertResult, error) {
+	results := make([]cache.UpsertResult, len(items))
+	accepted := make([]cache.SummaryInput, 0, len(items))
+	acceptedAt := make([]int, 0, len(items))
+	warnings := make([][]string, len(items))
+	inferred := make([][]string, len(items))
+	for i, item := range items {
+		itemWarnings, itemInferred, err := validateItemEffects(idx, item, strict)
+		inferred[i] = itemInferred
+		if err != nil {
+			results[i] = cache.UpsertResult{
+				SymbolID: item.SymbolID, Status: "validation_error",
+				Error: err.Error(), InferredEffects: itemInferred,
+			}
+			continue
+		}
+		warnings[i] = itemWarnings
+		accepted = append(accepted, item)
+		acceptedAt = append(acceptedAt, i)
+	}
+	if len(accepted) == 0 {
+		return results, nil
+	}
+	written, err := t.summaries.UpsertSummaries(ctx, accepted)
+	if err != nil {
+		return nil, err
+	}
+	for i, result := range written {
+		if i >= len(acceptedAt) {
+			break
+		}
+		pos := acceptedAt[i]
+		result.Warnings = warnings[pos]
+		result.InferredEffects = inferred[pos]
+		results[pos] = result
+	}
+	return results, nil
 }
 
 func (t *toolset) getSummaryCoverage() mcp.Tool {

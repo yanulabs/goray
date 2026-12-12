@@ -267,6 +267,7 @@ func (b *builder) indexFuncBody(
 	if d.Body == nil {
 		return
 	}
+	b.collectFuncEffects(p, d, callerID)
 
 	ast.Inspect(d.Body, func(node ast.Node) bool {
 		switch x := node.(type) {

@@ -496,6 +496,13 @@ each project switch starts with an empty working database.
 * **Eligibility:** generated files and `*_test.go` symbols remain indexed for
   navigation and impact analysis, but are excluded from summary eligibility and
   production risk hotspots.
+* **Deterministic effects:** indexing records direct side effects (`go`, panic,
+  package-variable and receiver writes, and a conservative stdlib table for
+  filesystem, network, exec, database, and environment calls) and propagates
+  them over the call graph, including interface dispatch and function values.
+  `get_effects` exposes the evidence and first call path; summary context and
+  `upsert_summaries` use the same v2 `side_effects` enum without a prompt
+  version bump.
 * **Module grouping:** uses `modules/<name>` when present; otherwise
   `cmd/<name>`, `internal/<name>`, `pkg/<name>`, or the first path segment
   (`root` for top-level packages).
@@ -534,6 +541,7 @@ When the live index is partial, `project_info` and `get_diagnostics` report `ind
 | `get_references` | Paginated type-checked references with enclosing caller and `file:line`; `offset`, `include_tests`, `module`, and `package` filters plus `next_offset` |
 | `get_call_graph` | BFS callers/callees with typed `direct` and in-module `interface_dispatch` edges |
 | `find_call_path` | Deterministic shortest call chains between two functions/methods with per-hop `file:line`, `edge_kind` (`direct`/`interface_dispatch`/`func_value`), and reverse-path hints |
+| `get_effects` | Direct and transitive side effects over direct/interface-dispatch/function-value call edges, with `file:line` evidence, first call path per effect, concurrency signals, and v2-enum `suggested_side_effects`; `depth` defaults to 8, `limit` to 50 |
 | `find_implementations` | `go/types.Implements` interface-to-type matrix, including test mocks |
 | `get_impact_analysis` | Kind-aware blast radius: implementations, test mocks, direct refs, composite literals, transitive callers, test packages, and concrete `tests_to_run` names for `go test -run` |
 | `get_tests_for` | Static test reachability in both directions: production symbol to runnable test entries with deterministic shortest `path` and `file:line`, or test entry to the production symbols it reaches; `direction`, `depth`, `limit`/`offset` |
@@ -549,8 +557,8 @@ Test reachability is retained at build time as a per-test symbol set behind `tes
 | Tool | Purpose |
 | --- | --- |
 | `list_stale_summaries` | Eligible symbols missing or stale, ordered bottom-up |
-| `get_summary_context` | Schema, hashes, staleness, source, and dependency context (batched up to 25) |
-| `upsert_summaries` | Validate and store structured JSON summaries with hash conflict checks |
+| `get_summary_context` | Schema, hashes, staleness, source, dependency context (batched up to 25), plus `suggested_side_effects`/`inferred_effects` and `suggested_concurrency` for functions and methods |
+| `upsert_summaries` | Validate and store structured JSON summaries with hash conflict checks; inferred-effect omissions warn by default, and `strict: true` turns contradictions into validation errors |
 | `get_summary_coverage` | Coverage breakdown by kind and module |
 
 ### Verification and control

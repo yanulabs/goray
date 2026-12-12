@@ -549,8 +549,11 @@ func (idx *Index) TrackedView() *Index {
 		return idx
 	}
 	moduleCycleCacheInit.Lock()
+	effectReportCacheInit.Lock()
 	out := *idx
 	out.cycleCache = nil
+	out.effectsCache = nil
+	effectReportCacheInit.Unlock()
 	moduleCycleCacheInit.Unlock()
 	out.Symbols, out.SymbolsByName, out.CanonicalSymbols = trackedSymbols(idx)
 	out.LargeFiles = trackedLargeFiles(idx.LargeFiles)
