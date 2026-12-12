@@ -213,6 +213,12 @@ func TestServeProjectsSurfacesSyncFailureWithoutBlockingAnalysis(t *testing.T) {
 	if session == nil || session.summaries == nil {
 		t.Fatal("expected an open summary cache")
 	}
+	// Finish the initial background build before swapping the hook, otherwise
+	// it can start after the forced rebuild and leave the store rebuilding.
+	session.store.WaitForBuild()
+	if _, err := session.store.Wait(context.Background()); err != nil {
+		t.Fatalf("initial index: %v", err)
+	}
 	// Force the post-build sync hook to fail, as a read-only cache directory
 	// would after the SQLite handle was opened.
 	session.store.SetBuildHook(func(*index.Index) error {
