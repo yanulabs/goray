@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/yanulabs/goray/internal/cache"
@@ -13,31 +14,33 @@ import (
 	"github.com/yanulabs/goray/internal/render"
 )
 
-var dbValueFlags = map[string]bool{"db": true, "tags": true, "ttl": true, "capacity": true}
+var dbValueFlags = map[string]bool{"db": true, "tags": true, "ttl": true, "capacity": true, "o": true, "out": true}
 
 type dbOptions struct {
-	command   string
-	path      string
-	dbPath    string
-	tags      []string
-	workspace bool
-	summaries bool
-	all       bool
-	dryRun    bool
-	force     bool
-	ttl       string
-	capacity  string
+	command    string
+	path       string
+	dbPath     string
+	out        string
+	importFile string
+	tags       []string
+	workspace  bool
+	summaries  bool
+	all        bool
+	dryRun     bool
+	force      bool
+	ttl        string
+	capacity   string
 }
 
 func parseDBArgs(args []string) (dbOptions, error) {
 	if len(args) == 0 {
-		return dbOptions{}, usagef("db requires a subcommand: info, path, rm, prune, or gc")
+		return dbOptions{}, usagef("db requires a subcommand: info, path, rm, prune, gc, export-summaries, or import-summaries")
 	}
 	opts := dbOptions{command: args[0]}
 	switch opts.command {
-	case "info", "path", "rm", "prune", "gc":
+	case "info", "path", "rm", "prune", "gc", "export-summaries", "import-summaries":
 	default:
-		return dbOptions{}, usagef("unknown db subcommand %q (use info, path, rm, prune, or gc)", opts.command)
+		return dbOptions{}, usagef("unknown db subcommand %q (use info, path, rm, prune, gc, export-summaries, or import-summaries)", opts.command)
 	}
 
 	fs := flag.NewFlagSet("db "+opts.command, flag.ContinueOnError)
@@ -47,25 +50,38 @@ func parseDBArgs(args []string) (dbOptions, error) {
 	fs.StringVar(&tags, "tags", "", "Go build tags (comma- or space-separated)")
 	fs.BoolVar(&opts.workspace, "workspace", false, "resolve paths in the active go.work")
 	fs.BoolVar(&opts.summaries, "summaries", false, "target the shared summary database")
-	fs.BoolVar(&opts.all, "all", false, "target both the working and summary databases")
+	fs.BoolVar(&opts.all, "all", false, "target both databases (rm) or import stale hashes (import-summaries)")
 	fs.BoolVar(&opts.dryRun, "dry-run", false, "print targets without deleting them")
 	fs.BoolVar(&opts.force, "force", false, "remove even if another process holds a lock")
 	fs.StringVar(&opts.ttl, "ttl", "", "summary TTL for gc (duration or never; env GORAY_SUMMARY_TTL)")
 	fs.StringVar(&opts.capacity, "capacity", "", "unreferenced summary limit for gc (0 disables; env GORAY_SUMMARY_CAPACITY)")
+	if opts.command == "export-summaries" {
+		fs.StringVar(&opts.out, "o", "", "write JSONL to a file instead of stdout")
+		fs.StringVar(&opts.out, "out", "", "write JSONL to a file instead of stdout")
+	}
 	positionals, err := parseFlagSet(fs, args[1:])
 	if err != nil {
 		return dbOptions{}, err
 	}
 	opts.tags = buildTags(tags)
-	if opts.command == "prune" {
+	switch opts.command {
+	case "prune":
 		if len(positionals) != 0 {
 			return dbOptions{}, usagef("db prune accepts no path")
 		}
 		opts.path = "."
 		return opts, nil
+	case "import-summaries":
+		if len(positionals) != 1 {
+			return dbOptions{}, usagef("db import-summaries requires exactly one file")
+		}
+		opts.importFile = positionals[0]
+		opts.path = "."
+		return opts, nil
+	default:
+		opts.path, err = singlePath(positionals, "db "+opts.command)
+		return opts, err
 	}
-	opts.path, err = singlePath(positionals, "db "+opts.command)
-	return opts, err
 }
 
 func runDB(args []string, stdout, stderr io.Writer) error {
@@ -78,6 +94,12 @@ func runDB(args []string, stdout, stderr io.Writer) error {
 	}
 	if opts.command == "gc" {
 		return runDBGC(opts, stdout)
+	}
+	if opts.command == "export-summaries" {
+		return runDBExportSummaries(opts, stdout)
+	}
+	if opts.command == "import-summaries" {
+		return runDBImportSummaries(opts, stdout, stderr)
 	}
 	if opts.command == "rm" {
 		if dbPath, ok := explicitDBPath(opts.dbPath); ok {
@@ -266,5 +288,118 @@ func runDBGC(opts dbOptions, stdout io.Writer) error {
 		SummaryDBPath: summaryPath,
 	}
 	_, _ = fmt.Fprintln(stdout, render.JSON(payload))
+	return nil
+}
+
+func openDBTransferStore(opts dbOptions) (*cache.Cache, error) {
+	var workingPath, summaryPath string
+	if dbPath, ok := explicitDBPath(opts.dbPath); ok {
+		if dbPath == ":memory:" {
+			return nil, usagef("refusing to use the :memory: database for db %s", opts.command)
+		}
+		workingPath, summaryPath = dbPath, dbPath
+	} else {
+		root, err := index.ResolveProjectRoot(opts.path, opts.workspace)
+		if err != nil {
+			return nil, err
+		}
+		workingPath, summaryPath, err = cache.ResolvePathsWithOptions(root, "", cache.PathOptions{
+			Tags: opts.tags, Workspace: opts.workspace,
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	store, err := cache.OpenSplit(workingPath, summaryPath)
+	if err != nil {
+		return nil, fmt.Errorf("open summary cache: %w", err)
+	}
+	return store, nil
+}
+
+func runDBExportSummaries(opts dbOptions, stdout io.Writer) error {
+	store, err := openDBTransferStore(opts)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	var exportErr error
+	if opts.out == "" {
+		_, exportErr = store.ExportSummaries(ctx, stdout)
+	} else {
+		exportErr = writeSummaryExport(opts.out, func(w io.Writer) error {
+			_, err := store.ExportSummaries(ctx, w)
+			return err
+		})
+	}
+	closeErr := store.Close()
+	if exportErr != nil {
+		return exportErr
+	}
+	return closeErr
+}
+
+func writeSummaryExport(path string, write func(io.Writer) error) (err error) {
+	dir := filepath.Dir(path)
+	//nolint:gosec // exported summaries are user-facing artifacts and must remain readable.
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".goray-summaries-*.jsonl")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if err = tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err = write(tmp); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err = tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+func runDBImportSummaries(opts dbOptions, stdout, stderr io.Writer) error {
+	file, err := os.Open(opts.importFile)
+	if err != nil {
+		return fmt.Errorf("open summary import: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	store, err := openDBTransferStore(opts)
+	if err != nil {
+		return err
+	}
+	summary, importErr := store.ImportSummaries(context.Background(), file, cache.ImportOptions{All: opts.all})
+	closeErr := store.Close()
+	if importErr != nil {
+		return importErr
+	}
+	payload := struct {
+		cache.ImportSummary
+		File string `json:"file"`
+		All  bool   `json:"all"`
+	}{ImportSummary: summary, File: opts.importFile, All: opts.all}
+	_, _ = fmt.Fprintln(stdout, render.JSON(payload))
+	if closeErr != nil {
+		return closeErr
+	}
+	if summary.Total == 0 {
+		return fmt.Errorf("no summary records found in %s", opts.importFile)
+	}
+	if summary.Inserted == 0 && summary.Unchanged == 0 && summary.Skipped > 0 {
+		_, _ = fmt.Fprintf(stderr, "goray: no summaries imported (%d skipped); index the working tree first or use --all\n", summary.Skipped)
+	}
+	if summary.Failed == summary.Total {
+		return fmt.Errorf("all %d summary records failed validation", summary.Total)
+	}
 	return nil
 }

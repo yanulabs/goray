@@ -373,6 +373,306 @@ func countSummaryRows(t *testing.T, path string) int {
 	return count
 }
 
+const cliTransferModule = "example.com/clitransfer"
+
+func writeCLITransferModule(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module "+cliTransferModule+"\n\ngo 1.23\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	source := `package a
+
+func Work() int {
+	if true { if true { if true { if true { if true { if true { if true { if true { if true { if true { return 1 } } } } } } } } } }
+	return 0
+}
+`
+	if err := os.WriteFile(filepath.Join(root, "a", "a.go"), []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func seedCLITransferSummary(t *testing.T, root string) {
+	t.Helper()
+	working, summary, err := cache.ResolvePaths(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := cache.OpenSplit(working, summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	idx, err := index.Build(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "sym:" + cliTransferModule + "/a.Work"
+	ctx := context.Background()
+	sc, err := store.SummaryContext(ctx, id, idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]any{
+		"intent": "cli transfer", "side_effects": []string{"none"}, "invariants": []string{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	results, err := store.UpsertSummaries(ctx, []cache.SummaryInput{{
+		SymbolID: id, Summary: raw,
+		ExpectedSelfHash: sc.SelfHash, ExpectedDepHash: sc.DepHash,
+		ModelID: "cli-test",
+	}})
+	if err != nil || len(results) != 1 || results[0].Status != "updated" {
+		t.Fatalf("seed summary = %+v (%v)", results, err)
+	}
+}
+
+func decodeImportSummary(t *testing.T, out string) (cache.ImportSummary, bool) {
+	t.Helper()
+	var payload struct {
+		cache.ImportSummary
+		File string `json:"file"`
+		All  bool   `json:"all"`
+	}
+	if err := json.Unmarshal([]byte(out), &payload); err != nil {
+		t.Fatalf("decode import output: %v\n%s", err, out)
+	}
+	return payload.ImportSummary, payload.All
+}
+
+func TestDBExportImportSummariesCLI(t *testing.T) {
+	isolateCLIEnv(t)
+	root := writeCLITransferModule(t)
+	if code, _, errOut := runDBCli(t, "index", root); code != 0 {
+		t.Fatalf("index exit %d: %s", code, errOut)
+	}
+	seedCLITransferSummary(t, root)
+
+	exportPath := filepath.Join(t.TempDir(), "summaries.jsonl")
+	code, out, errOut := runDBCli(t, "db", "export-summaries", root, "-o", exportPath)
+	if code != 0 {
+		t.Fatalf("export exit %d: %s", code, errOut)
+	}
+	if strings.TrimSpace(out) != "" {
+		t.Fatalf("export -o wrote to stdout: %q", out)
+	}
+	data, err := os.ReadFile(exportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"symbol_id":"sym:`+cliTransferModule+`/a.Work"`) {
+		t.Fatalf("export missing canonical ID:\n%s", data)
+	}
+	for _, key := range []string{`"content_hash"`, `"self_hash"`, `"dep_hash"`, `"kind"`, `"prompt_version"`, `"model_id"`, `"summary"`} {
+		if !strings.Contains(string(data), key) {
+			t.Fatalf("export missing %s:\n%s", key, data)
+		}
+	}
+	if strings.Contains(string(data), "created_at") || strings.Contains(string(data), "last_accessed_at") {
+		t.Fatalf("export contains timestamps:\n%s", data)
+	}
+	code, stdout, errOut := runDBCli(t, "db", "export-summaries", root)
+	if code != 0 {
+		t.Fatalf("stdout export exit %d: %s", code, errOut)
+	}
+	if !bytes.Equal([]byte(stdout), data) {
+		t.Fatalf("stdout export differs from -o export:\n-- stdout --\n%s\n-- file --\n%s", stdout, data)
+	}
+
+	// Move to a clean cache root, rebuild the working tree, then import.
+	isolateCLIEnv(t)
+	if code, _, errOut := runDBCli(t, "index", root); code != 0 {
+		t.Fatalf("reindex exit %d: %s", code, errOut)
+	}
+	t.Chdir(root)
+	code, out, errOut = runDBCli(t, "db", "import-summaries", exportPath)
+	if code != 0 {
+		t.Fatalf("import exit %d: %s\n%s", code, errOut, out)
+	}
+	summary, _ := decodeImportSummary(t, out)
+	if summary.Total != 1 || summary.Inserted != 1 || summary.Failed != 0 || summary.Skipped != 0 {
+		t.Fatalf("import summary = %+v", summary)
+	}
+
+	code, out, errOut = runDBCli(t, "db", "info", root)
+	if code != 0 {
+		t.Fatalf("info exit %d: %s", code, errOut)
+	}
+	var stats cache.Stats
+	if err := json.Unmarshal([]byte(out), &stats); err != nil {
+		t.Fatalf("decode info: %v\n%s", err, out)
+	}
+	if stats.CachedSummaries != 1 || stats.SummaryStates["synced"] != 1 {
+		t.Fatalf("info after import = cached %d states %+v", stats.CachedSummaries, stats.SummaryStates)
+	}
+
+	working, summaryPath, err := cache.ResolvePaths(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := cache.OpenSplit(working, summaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cached, err := store.Lookup(context.Background(), "sym:"+cliTransferModule+"/a.Work")
+	_ = store.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cached.State != cache.StateSynced || cached.ModelID != "cli-test" || !strings.Contains(string(cached.Summary), "cli transfer") {
+		t.Fatalf("imported lookup = %+v", cached)
+	}
+
+	code, out, errOut = runDBCli(t, "db", "import-summaries", exportPath)
+	if code != 0 {
+		t.Fatalf("repeat import exit %d: %s", code, errOut)
+	}
+	again, _ := decodeImportSummary(t, out)
+	if again.Inserted != 0 || again.Unchanged != 1 {
+		t.Fatalf("repeat import summary = %+v", again)
+	}
+}
+
+func TestDBImportSummariesReportsInvalidLinesCLI(t *testing.T) {
+	isolateCLIEnv(t)
+	root := writeCLITransferModule(t)
+	if code, _, errOut := runDBCli(t, "index", root); code != 0 {
+		t.Fatalf("index exit %d: %s", code, errOut)
+	}
+	seedCLITransferSummary(t, root)
+	exportPath := filepath.Join(t.TempDir(), "summaries.jsonl")
+	if code, _, errOut := runDBCli(t, "db", "export-summaries", root, "-o", exportPath); code != 0 {
+		t.Fatalf("export exit %d: %s", code, errOut)
+	}
+	data, err := os.ReadFile(exportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := strings.TrimSpace(string(data))
+
+	isolateCLIEnv(t)
+	if code, _, errOut := runDBCli(t, "index", root); code != 0 {
+		t.Fatalf("reindex exit %d: %s", code, errOut)
+	}
+	t.Chdir(root)
+	mixedPath := filepath.Join(t.TempDir(), "mixed.jsonl")
+	if err := os.WriteFile(mixedPath, []byte(valid+"\nnot-json\n{\"symbol_id\":\"missing\"}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runDBCli(t, "db", "import-summaries", mixedPath)
+	if code != 0 {
+		t.Fatalf("mixed import exit %d: %s", code, errOut)
+	}
+	summary, _ := decodeImportSummary(t, out)
+	if summary.Total != 3 || summary.Inserted != 1 || summary.Failed != 2 || summary.Skipped != 0 {
+		t.Fatalf("mixed import summary = %+v", summary)
+	}
+
+	badPath := filepath.Join(t.TempDir(), "bad.jsonl")
+	if err := os.WriteFile(badPath, []byte("not-json\n{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = runDBCli(t, "db", "import-summaries", badPath)
+	if code != 1 || !strings.Contains(errOut, "all 2 summary records failed validation") {
+		t.Fatalf("all-invalid import exit %d, out %q, err %q", code, out, errOut)
+	}
+
+	emptyPath := filepath.Join(t.TempDir(), "empty.jsonl")
+	if err := os.WriteFile(emptyPath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut = runDBCli(t, "db", "import-summaries", emptyPath)
+	if code != 1 || !strings.Contains(errOut, "no summary records found") {
+		t.Fatalf("empty import exit %d, err %q", code, errOut)
+	}
+
+	code, _, errOut = runDBCli(t, "db", "import-summaries", filepath.Join(t.TempDir(), "missing.jsonl"))
+	if code != 1 || !strings.Contains(errOut, "open summary import") {
+		t.Fatalf("missing file import exit %d, err %q", code, errOut)
+	}
+}
+
+func TestDBSummaryTransferExplicitDB(t *testing.T) {
+	isolateCLIEnv(t)
+	root := writeCLITransferModule(t)
+	dbPath := filepath.Join(t.TempDir(), "explicit.db")
+	if code, _, errOut := runDBCli(t, "index", root, "--db", dbPath); code != 0 {
+		t.Fatalf("index exit %d: %s", code, errOut)
+	}
+	store, err := cache.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx, err := index.Build(root)
+	if err != nil {
+		_ = store.Close()
+		t.Fatal(err)
+	}
+	id := "sym:" + cliTransferModule + "/a.Work"
+	ctx := context.Background()
+	sc, err := store.SummaryContext(ctx, id, idx)
+	if err != nil {
+		_ = store.Close()
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]any{
+		"intent": "explicit db", "side_effects": []string{"none"}, "invariants": []string{},
+	})
+	if err != nil {
+		_ = store.Close()
+		t.Fatal(err)
+	}
+	results, err := store.UpsertSummaries(ctx, []cache.SummaryInput{{
+		SymbolID: id, Summary: raw,
+		ExpectedSelfHash: sc.SelfHash, ExpectedDepHash: sc.DepHash,
+	}})
+	if err != nil || results[0].Status != "updated" {
+		_ = store.Close()
+		t.Fatalf("explicit upsert = %+v (%v)", results, err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	exportPath := filepath.Join(t.TempDir(), "explicit.jsonl")
+	code, _, errOut := runDBCli(t, "db", "export-summaries", "--db", dbPath, "-o", exportPath)
+	if code != 0 {
+		t.Fatalf("explicit export exit %d: %s", code, errOut)
+	}
+	data, err := os.ReadFile(exportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"model_id":""`) || !strings.Contains(string(data), "explicit db") {
+		t.Fatalf("explicit export = %s", data)
+	}
+
+	freshPath := filepath.Join(t.TempDir(), "fresh.db")
+	if code, _, errOut := runDBCli(t, "index", root, "--db", freshPath); code != 0 {
+		t.Fatalf("fresh index exit %d: %s", code, errOut)
+	}
+	code, out, errOut := runDBCli(t, "db", "import-summaries", exportPath, "--db", freshPath)
+	if code != 0 {
+		t.Fatalf("explicit import exit %d: %s\n%s", code, errOut, out)
+	}
+	summary, _ := decodeImportSummary(t, out)
+	if summary.Inserted != 1 || summary.Failed != 0 {
+		t.Fatalf("explicit import summary = %+v", summary)
+	}
+
+	code, _, errOut = runDBCli(t, "db", "export-summaries", "--db", ":memory:", "-o", exportPath)
+	if code != 2 || !strings.Contains(errOut, ":memory:") {
+		t.Fatalf(":memory: export exit %d, err %q", code, errOut)
+	}
+}
+
 func TestDBGCCLI(t *testing.T) {
 	t.Setenv("GORAY_SUMMARY_TTL", "")
 	t.Setenv("GORAY_SUMMARY_CAPACITY", "")

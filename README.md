@@ -172,7 +172,7 @@ goray <command> [flags] [path]
 | --- | --- |
 | `goray serve [path]` | Run the MCP stdio server |
 | `goray export <html|md|dot> [path]` | Export an HTML report, Markdown map, or Graphviz DOT graph |
-| `goray db <info|path|rm|prune|gc> [path]` | Inspect, locate, remove, prune, or garbage-collect SQLite caches |
+| `goray db <info|path|rm|prune|gc|export-summaries|import-summaries> [path]` | Inspect, locate, remove, prune, garbage-collect, or transfer SQLite caches |
 | `goray index [path]` | Build and sync the semantic index once |
 | `goray diff [base-ref|base..head] [path]` | Deterministic architectural delta vs a git ref or between two refs, with CI gates |
 | `goray impact [base-ref] [path]` | Changed symbols, callers, exported API, and tests for a git ref or working tree |
@@ -264,6 +264,8 @@ goray db info [path] [--db <path>]
 goray db rm [path] [--summaries] [--all] [--dry-run] [--force] [--db <path>]
 goray db prune [--dry-run] [--force]
 goray db gc [path] [--dry-run] [--ttl <duration|never>] [--capacity <n>] [--db <path>]
+goray db export-summaries [path] [-o <file>] [--db <path>]
+goray db import-summaries <file> [--all] [--db <path>]
 ```
 
 `db path` prints only the resolved working database path to `stdout` without
@@ -337,6 +339,55 @@ been idle past the TTL is therefore preserved as long as its worktree database
 still references that summary. An unreadable or locked worktree database aborts
 deletion rather than risking a blind eviction, and non-zero removals are logged
 at info level with the row count and oldest age.
+
+`db export-summaries` writes the summary cache as deterministic JSONL, one
+record per line, sorted by canonical `symbol_id` then `content_hash`:
+
+```json
+{"symbol_id":"sym:example.com/app/pkg.Work","content_hash":"…","self_hash":"…","dep_hash":"…","kind":"func","prompt_version":"v2","model_id":"model-id","summary":{"intent":"…","side_effects":["none"],"invariants":[]}}
+```
+
+Records contain no timestamps, so exports are safe to commit, review, diff, and
+share. `-o`/`--out` writes atomically through a temporary file; without it the
+JSONL stream goes to stdout. Export works in split mode, single-database mode,
+and with an explicit `--db path`.
+
+`db import-summaries` streams an export, validates every record with the same
+schema rules as `upsert_summaries`, and inserts it into the summary database. Run
+`goray index` first: by default, records are inserted only when their
+`self_hash`, `dep_hash`, `content_hash`, and `kind` match the current working
+tree, so stale backups cannot pollute synced lookups. Pass `--all` to restore
+records that no longer match (they remain visible as `hard_stale`/`soft_stale`
+baselines). Existing rows are never overwritten: identical records report
+`unchanged`, and records that share a content hash but carry a different summary
+report `conflict`. The JSON report lists every input line with its status and
+error. Invalid or mismatched lines never abort the rest of the import; the
+command exits `1` only when the file cannot be read, is empty, or every record
+fails validation.
+
+A CI workflow can restore summaries, reindex, import, and upload the refreshed
+export as an artifact:
+
+```yaml
+- uses: actions/cache@v4
+  with:
+    path: .goray-summaries.jsonl
+    key: goray-summaries-${{ hashFiles('go.sum') }}-${{ github.sha }}
+    restore-keys: goray-summaries-${{ hashFiles('go.sum') }}-
+- run: goray index .
+- run: test ! -f .goray-summaries.jsonl || goray db import-summaries .goray-summaries.jsonl
+- run: goray db export-summaries -o .goray-summaries.jsonl
+- uses: actions/upload-artifact@v4
+  with:
+    name: goray-summaries
+    path: .goray-summaries.jsonl
+```
+
+Additive summary schema changes do not require a prompt version bump: optional
+JSON fields are tolerated and preserved, and new `side_effects` values are
+accepted by extending the shared enum in `internal/cache/summary_validate.go`.
+Only changes to hashing or previously valid semantics bump `PromptVersion` and
+invalidate old cache keys.
 
 ### `index`
 
@@ -513,6 +564,10 @@ each project switch starts with an empty working database.
   configurable through `GORAY_SUMMARY_TTL`, `GORAY_SUMMARY_CAPACITY`,
   `--summary-ttl`, and `--summary-capacity`; `goray db gc --dry-run` previews
   eviction.
+* **Portability:** `goray db export-summaries` emits deterministic, timestamp-free
+  JSONL keyed by canonical symbol ID, and `goray db import-summaries` revalidates
+  hashes against the current index before inserting. The export is a safe cache
+  backup and CI artifact; importing never overwrites a conflicting summary.
 
 ## MCP tools
 

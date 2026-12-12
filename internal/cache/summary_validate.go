@@ -28,12 +28,17 @@ type archSummary struct {
 	Boundaries    *[]string `json:"boundaries"`
 }
 
+// sideEffectValues is the single source of truth for the side-effect enum used
+// by both validation and SummarySchema. Adding a value is additive and does not
+// require a PromptVersion bump because existing summaries stay valid.
+var sideEffectValues = index.EffectValues()
+
 var sideEffectEnum = func() map[string]bool {
-	out := make(map[string]bool, len(index.EffectValues()))
-	for _, effect := range index.EffectValues() {
-		out[effect] = true
+	values := make(map[string]bool, len(sideEffectValues))
+	for _, effect := range sideEffectValues {
+		values[effect] = true
 	}
-	return out
+	return values
 }()
 
 // ValidateSummaryEffects compares a func/method summary's side_effects with the
@@ -127,9 +132,11 @@ func validateSummary(kind string, raw json.RawMessage) error {
 	return validateStrings(*payload.Boundaries, "boundaries")
 }
 
+// strictDecode validates the shape and required fields of a summary. Unknown
+// properties are intentionally accepted: optional fields are additive schema
+// evolution and do not invalidate summaries written for an older schema.
 func strictDecode(raw json.RawMessage, dst any) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil {
 		return fmt.Errorf("invalid summary JSON: %w", err)
 	}

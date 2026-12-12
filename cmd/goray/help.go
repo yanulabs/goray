@@ -14,7 +14,8 @@ Usage:
 Commands:
   serve [path]                 Run the MCP stdio server + local report UI (default: .)
   export <html|md|dot> [path]  Export an architecture report or dependency graph
-  db <info|path|rm|prune|gc>  Inspect, locate, remove, prune, or collect SQLite databases
+  db <info|path|rm|prune|gc|export-summaries|import-summaries> [path]
+                               Inspect, locate, remove, maintain, or transfer SQLite caches
   index [path]                 Build and sync the semantic index once
   diff [base-ref|base..head] [path]
                                Compare architecture against a git ref (CI gate)
@@ -54,6 +55,8 @@ Examples:
   goray db rm --dry-run
   goray db prune
   goray db gc --dry-run
+  goray db export-summaries -o summaries.jsonl
+  goray db import-summaries summaries.jsonl
 `)
 }
 
@@ -127,27 +130,33 @@ Examples:
 
 func printDBHelp(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
-  goray db <info|path|rm|prune|gc> [flags] [path]
+  goray db <info|path|rm|prune|gc|export-summaries|import-summaries> [flags] [path]
 
-Inspect, locate, remove, prune, or collect the SQLite databases. The path
+Inspect, locate, remove, maintain, or transfer the SQLite databases. The path
 defaults to ".". By default two databases are used: a per-checkout working
 database under <user-cache>/goray/worktrees/ and a shared summary database under
 <user-cache>/goray/summaries/. Worktrees and clones of the same module share
 summaries while keeping working state isolated.
 
 Subcommands:
-  info    Print cache statistics, the last GC result, and recent summaries as JSON
-  path    Print only the resolved working database path
-  rm      Remove the working DB (default), summary DB, or both
-  prune   Remove worktree DBs whose checkout directory no longer exists
-  gc      Evict unreferenced summaries by age and capacity
+  info              Print cache statistics, the last GC result, and recent summaries as JSON
+  path              Print only the resolved working database path
+  rm                Remove the working DB (default), summary DB, or both
+  prune             Remove worktree DBs whose checkout directory no longer exists
+  gc                Evict unreferenced summaries by age and capacity
+  export-summaries  Write summaries as deterministic JSONL for backup or CI artifacts
+  import-summaries  Validate and insert a JSONL summary export into the cache
 
 Flags:
-  --db <path>   Single-database override for info/path/rm/gc (env GORAY_DB)
+  --db <path>   Single-database override for info/path/rm/gc/export-summaries/import-summaries
+                (env GORAY_DB)
   --tags <list> Build tags for working DB selection (env GORAY_BUILD_TAGS)
   --workspace   Resolve paths in the active go.work
   --summaries   With "path" or "rm", target only the shared summary database
-  --all         With "rm", remove both working and summary databases
+  --all         With "rm", remove both working and summary databases;
+                with "import-summaries", import records whose hashes do not
+                match the current working tree
+  -o, --out <file>  With "export-summaries", write atomically to a file
   --dry-run     Print exact files and sizes without deleting (rm/prune);
                 with "gc", report what would be removed without changing the DB
   --force       Remove even if another process holds the DB lock (rm/prune)
@@ -158,6 +167,15 @@ Flags:
 "gc" never evicts summaries referenced by working_symbols in any known worktree
 database under <user-cache>/goray/worktrees/. The last GC result is persisted
 and shown by "db info" and the project_info MCP tool.
+
+"export-summaries" emits one JSON object per line with symbol_id, content_hash,
+self_hash, dep_hash, kind, prompt_version, model_id, and summary. Lines are
+sorted by symbol_id and content_hash, and timestamps are omitted so exports are
+reviewable in git. "import-summaries" validates each line with the same rules as
+upsert_summaries, runs after "goray index" so hashes can be checked, and never
+overwrites an existing different summary. Stale hashes are skipped unless
+--all is passed. Per-line failures do not abort the import; the command exits 1
+only when the file cannot be read, is empty, or every record fails validation.
 
 Examples:
   goray db path
@@ -172,6 +190,9 @@ Examples:
   goray db gc --dry-run
   goray db gc --ttl 2160h --capacity 100000
   goray db gc --ttl never
+  goray db export-summaries -o goray-summaries.jsonl
+  goray db import-summaries goray-summaries.jsonl
+  goray db import-summaries goray-summaries.jsonl --all --db /tmp/goray.db
   sqlite3 "$(goray db path)"
 `)
 }
