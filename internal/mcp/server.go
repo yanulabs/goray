@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,7 +14,13 @@ import (
 	"sync"
 )
 
-const maxConcurrentReads = 8
+const (
+	maxConcurrentReads = 8
+
+	// maxMessageSize bounds one JSON-RPC line. Oversized lines are drained and
+	// rejected without buffering more than this amount.
+	maxMessageSize = 4 << 20
+)
 
 // Server is a JSON-RPC MCP server over a newline-delimited stdio stream.
 type Server struct {
@@ -74,24 +81,34 @@ func (s *Server) SetLogger(logger *slog.Logger) {
 // Serve reads JSON-RPC messages until stdin closes, shutdown is received, or
 // ctx is done.
 func (s *Server) Serve(ctx context.Context) (err error) {
-	lines := make(chan []byte)
+	lines := make(chan inboundMessage)
 	errCh := make(chan error, 1)
 	go func() {
 		defer close(lines)
-		scanner := bufio.NewScanner(s.in)
-		scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
-		for scanner.Scan() {
-			line := bytes.TrimSpace(scanner.Bytes())
-			if len(line) == 0 {
-				continue
+		reader := bufio.NewReader(s.in)
+		for {
+			line, tooLarge, readErr := readMessage(reader)
+			if tooLarge {
+				select {
+				case lines <- inboundMessage{tooLarge: true}:
+				case <-ctx.Done():
+					return
+				}
+			} else {
+				trimmed := bytes.TrimSpace(line)
+				if len(trimmed) > 0 {
+					select {
+					case lines <- inboundMessage{line: bytes.Clone(trimmed)}:
+					case <-ctx.Done():
+						return
+					}
+				}
 			}
-			select {
-			case lines <- bytes.Clone(line):
-			case <-ctx.Done():
+			if readErr != nil {
+				errCh <- readErr
 				return
 			}
 		}
-		errCh <- scanner.Err()
 	}()
 
 	var wg sync.WaitGroup
@@ -108,15 +125,35 @@ func (s *Server) Serve(ctx context.Context) (err error) {
 			return nil
 		case err := <-s.writeErrC:
 			return err
-		case line, ok := <-lines:
+		case msg, ok := <-lines:
 			if !ok {
 				if err := s.pendingWriteError(); err != nil {
 					return err
 				}
-				return <-errCh
+				if readErr := <-errCh; readErr != nil && !errors.Is(readErr, io.EOF) {
+					return readErr
+				}
+				return nil
+			}
+			if msg.tooLarge {
+				s.send(Response{ID: json.RawMessage("null"), Error: &Error{
+					Code: -32600,
+					Message: fmt.Sprintf(
+						"message exceeds maximum size of %d bytes (%d MiB); split large requests into smaller tools/call messages",
+						maxMessageSize, maxMessageSize/(1<<20),
+					),
+				}})
+				continue
+			}
+			if msg.line[0] == '[' {
+				s.send(Response{ID: json.RawMessage("null"), Error: &Error{
+					Code:    -32600,
+					Message: "batch requests are not supported; send one JSON-RPC object per line",
+				}})
+				continue
 			}
 			var req Request
-			if err := json.Unmarshal(line, &req); err != nil {
+			if err := json.Unmarshal(msg.line, &req); err != nil {
 				s.send(Response{ID: json.RawMessage("null"), Error: &Error{Code: -32700, Message: "invalid JSON"}})
 				continue
 			}
@@ -127,17 +164,55 @@ func (s *Server) Serve(ctx context.Context) (err error) {
 	}
 }
 
+// inboundMessage is one transport event: a trimmed request line or a marker for
+// a line that exceeded maxMessageSize.
+type inboundMessage struct {
+	line     []byte
+	tooLarge bool
+}
+
+// readMessage reads one newline-delimited message. A message larger than maxMessageSize
+// is discarded while the rest of the line is drained, keeping memory bounded
+// and leaving the reader positioned at the next message. A final line without a
+// newline is returned together with io.EOF.
+func readMessage(reader *bufio.Reader) (line []byte, tooLarge bool, err error) {
+	for {
+		chunk, readErr := reader.ReadSlice('\n')
+		if len(chunk) > 0 {
+			if tooLarge || len(line)+len(chunk) > maxMessageSize {
+				tooLarge = true
+				line = nil
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		if readErr == nil {
+			return line, tooLarge, nil
+		}
+		if errors.Is(readErr, bufio.ErrBufferFull) {
+			continue
+		}
+		return line, tooLarge, readErr
+	}
+}
+
 func (s *Server) handle(ctx context.Context, req Request, wg *sync.WaitGroup) (shutdown bool) {
 	notification := isNotification(req)
 
 	switch req.Method {
 	case "initialize":
-		protocol := "2024-11-05"
-		var params struct {
-			ProtocolVersion string `json:"protocolVersion"`
-		}
-		if json.Unmarshal(req.Params, &params) == nil && params.ProtocolVersion != "" {
-			protocol = params.ProtocolVersion
+		protocol := latestProtocolVersion
+		if params := bytes.TrimSpace(req.Params); len(params) > 0 && !bytes.Equal(params, []byte("null")) {
+			var initParams struct {
+				ProtocolVersion string `json:"protocolVersion"`
+			}
+			if err := json.Unmarshal(params, &initParams); err != nil {
+				if !notification {
+					s.send(Response{ID: req.ID, Error: &Error{Code: -32602, Message: "invalid initialize params: " + err.Error()}})
+				}
+				break
+			}
+			protocol = negotiateProtocolVersion(initParams.ProtocolVersion)
 		}
 		s.reply(notification, req.ID, map[string]any{
 			"protocolVersion": protocol,
@@ -176,6 +251,9 @@ func (s *Server) callTool(ctx context.Context, req Request, notification bool, w
 	var call struct {
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments"`
+		Meta      struct {
+			ProgressToken json.RawMessage `json:"progressToken"`
+		} `json:"_meta"`
 	}
 	if err := json.Unmarshal(req.Params, &call); err != nil {
 		if !notification {
@@ -186,6 +264,7 @@ func (s *Server) callTool(ctx context.Context, req Request, notification bool, w
 	if call.Arguments == nil {
 		call.Arguments = map[string]any{}
 	}
+	progressToken := normalizeProgressToken(call.Meta.ProgressToken)
 
 	tool, ok := s.byName[call.Name]
 	if !ok {
@@ -236,11 +315,23 @@ func (s *Server) callTool(ctx context.Context, req Request, notification bool, w
 			}
 		}
 
+		if progressToken != nil {
+			s.sendProgress(progressToken, 0, 1, "tool "+call.Name+" started")
+		}
 		text, failed := s.runTool(reqCtx, tool, call.Arguments)
-		if notification || !s.finishCall(tracked, key, reqCtx) {
+		if !s.finishCall(tracked, key, reqCtx) {
 			return
 		}
-		s.reply(false, req.ID, toolResult(text, failed))
+		if progressToken != nil {
+			status := "completed"
+			if failed {
+				status = "failed"
+			}
+			s.sendProgress(progressToken, 1, 1, "tool "+call.Name+" "+status)
+		}
+		if !notification {
+			s.reply(false, req.ID, toolResult(text, failed))
+		}
 	}()
 }
 
@@ -355,6 +446,19 @@ func (s *Server) send(resp Response) {
 			}
 		}
 	}
+	s.writeLine(data)
+}
+
+func (s *Server) notify(method string, params any) {
+	data, err := json.Marshal(Notification{JSONRPC: "2.0", Method: method, Params: params})
+	if err != nil {
+		s.log.Error("failed to encode notification", "method", method, "error", err)
+		return
+	}
+	s.writeLine(data)
+}
+
+func (s *Server) writeLine(data []byte) {
 	s.outMu.Lock()
 	defer s.outMu.Unlock()
 	if s.writeErr != nil {
@@ -367,6 +471,34 @@ func (s *Server) send(resp Response) {
 		default:
 		}
 	}
+}
+
+// progressParams is the MCP notifications/progress payload. Progress values are
+// deterministic integers so clients and tests can compare them directly.
+type progressParams struct {
+	ProgressToken json.RawMessage `json:"progressToken"`
+	Progress      int             `json:"progress"`
+	Total         int             `json:"total"`
+	Message       string          `json:"message,omitempty"`
+}
+
+func (s *Server) sendProgress(token json.RawMessage, progress, total int, message string) {
+	s.notify("notifications/progress", progressParams{
+		ProgressToken: token,
+		Progress:      progress,
+		Total:         total,
+		Message:       message,
+	})
+}
+
+// normalizeProgressToken drops absent and null tokens. Any other JSON value is
+// passed through because MCP allows string or integer progress tokens.
+func normalizeProgressToken(token json.RawMessage) json.RawMessage {
+	trimmed := bytes.TrimSpace(token)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	return trimmed
 }
 
 func toolResult(text string, failed bool) map[string]any {
