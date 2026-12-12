@@ -103,6 +103,7 @@ func finishChangeImpact(ctx context.Context, opts Options, impactOpts ChangeImpa
 		report.Head = strings.TrimSpace(headCommit)
 	}
 	report.Files = append([]string(nil), impactOpts.Files...)
+	report.Partial, report.ExcludedPackages = partialIndexState(base, head)
 	return report, nil
 }
 

@@ -17,6 +17,7 @@ type State string
 const (
 	StateInitializing State = "initializing"
 	StateReady        State = "ready"
+	StatePartial      State = "partial"
 	StateDirty        State = "dirty"
 	StateRebuilding   State = "rebuilding"
 	StateError        State = "error"
@@ -49,6 +50,8 @@ type Status struct {
 	Indexing             bool     `json:"indexing"`
 	Ready                bool     `json:"ready"`
 	IndexState           State    `json:"index_state"`
+	Partial              bool     `json:"partial,omitempty"`
+	ExcludedPackages     []string `json:"excluded_packages,omitempty"`
 	LastError            string   `json:"last_err,omitempty"`
 	ModulePath           string   `json:"module_path,omitempty"`
 	Packages             int      `json:"packages,omitempty"`
@@ -384,21 +387,27 @@ func (s *Store) rebuild(ctx context.Context, incremental bool) error {
 		s.diagnostics = nil
 		s.lastMode = mode
 		s.lastAffected = affected
-		if s.changeSeq != startSeq {
+		switch {
+		case s.changeSeq != startSeq:
 			s.setStateLocked(StateDirty)
-		} else {
+		case idx.Partial:
+			s.setStateLocked(StatePartial)
+		default:
 			s.setStateLocked(StateReady)
 		}
 	}
 	s.mu.Unlock()
 
-	if err != nil {
-		if ctx.Err() != nil {
-			s.log.Info("indexing canceled", "duration", duration)
-		} else {
-			s.log.Error("indexing failed", "err", err, "duration", duration)
-		}
-	} else {
+	switch {
+	case err != nil && ctx.Err() != nil:
+		s.log.Info("indexing canceled", "duration", duration)
+	case err != nil:
+		s.log.Error("indexing failed", "err", err, "duration", duration)
+	case idx.Partial:
+		s.log.Warn("indexing ready with partial results",
+			"mode", mode, "affected_packages", affected, "packages", len(idx.Packages),
+			"symbols", len(idx.Symbols), "excluded_packages", idx.ExcludedPackages, "duration", duration)
+	default:
 		s.log.Info("indexing ready", "mode", mode, "affected_packages", affected, "packages", len(idx.Packages), "symbols", len(idx.Symbols), "duration", duration)
 	}
 	s.readyOnce.Do(func() { close(s.ready) })
@@ -512,8 +521,11 @@ func (s *Store) Status() Status {
 		status.LoadErrorDetails = append([]string{}, s.loadErrors...)
 	} else if s.idx != nil {
 		status.LoadErrors = len(s.idx.LoadErrors)
+		status.LoadErrorDetails = append([]string{}, s.idx.LoadErrors...)
 	}
 	if s.idx != nil {
+		status.Partial = s.idx.Partial
+		status.ExcludedPackages = append([]string{}, s.idx.ExcludedPackages...)
 		status.TestLoadErrors = len(s.idx.TestLoadErrors)
 		status.TestLoadErrorDetails = append([]string{}, s.idx.TestLoadErrors...)
 		status.ModulePath = s.idx.ModulePath

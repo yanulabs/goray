@@ -185,7 +185,7 @@ goray <command> [flags] [path]
 goray serve [path] [--db <path>] [--log-level off|error|info] \
   [--port <n>] [--port-range <n>] [--strict-port] [--host <addr>] \
   [--port-file <path>] [--tags <list>] [--workspace] [--retain-packages] \
-  [--summary-ttl <duration|never>] [--summary-capacity <n>] \
+  [--partial] [--summary-ttl <duration|never>] [--summary-capacity <n>] \
   [--open] [--report-switch] [--no-watch]
 
 ```
@@ -202,6 +202,7 @@ goray serve [path] [--db <path>] [--log-level off|error|info] \
 * `--summary-ttl <value>` — summary retention TTL as a Go duration or `never` (default: `720h`; env `GORAY_SUMMARY_TTL`). `0` also disables age-based eviction.
 * `--summary-capacity <n>` — maximum unreferenced summaries retained; `0` disables capacity eviction (default: `50000`; env `GORAY_SUMMARY_CAPACITY`).
 * `--retain-packages` — keep type-checked ASTs for faster incremental rebuilds at the cost of substantially higher long-running memory use. By default, Goray releases these artifacts after each build and watched changes use a full rebuild.
+* `--partial` — publish an index built from the production packages that type-check when other packages fail (default: `true`; use `--partial=false` for strict all-or-nothing startup). Failed packages and their reverse importers are excluded, `index_state` becomes `partial`, and `project_info`/`get_diagnostics` list the exclusions. A later healthy rebuild replaces the partial snapshot and clears the warnings.
 * `--open` — open the local report URL in the default browser.
 * `--report-switch` — enable project switching from the report UI (default: enabled on loopback binds, disabled on non-loopback binds; env `GORAY_REPORT_SWITCH`). The endpoint requires a same-origin JSON `POST`.
 * `--no-watch` — disable `fsnotify` watching and background reindexing.
@@ -224,7 +225,7 @@ range; non-`EADDRINUSE` bind failures propagate unchanged.
 
 The MCP stdio transport accepts one JSON-RPC object per line and negotiates the `2024-11-05`, `2025-03-26`, and `2025-06-18` protocol revisions. `initialize` echoes a supported client version and falls back to `2025-06-18` for unknown or missing versions. Each message is limited to 4 MiB: oversized lines are drained and answered with a `-32600` error (including size and `tools/call` guidance) without stopping the server. Batch arrays are rejected with a specific `-32600` error. When a `tools/call` supplies `params._meta.progressToken`, the server emits `notifications/progress` at tool start and completion; tool results are unchanged.
 
-The report reflects the current index snapshot and summary cache. The live page reads `GET /api/report` every five seconds and updates in place, preserving the active view, filters, selection, and graph zoom. Polls send `If-None-Match`; unchanged snapshots return `304 Not Modified` with a stable `generated_at`, so idle pages do not re-encode or re-render the report. The initial index builds in the background. File edits trigger debounced rebuilds; incoming queries wait briefly for an in-flight rebuild or serve the last healthy snapshot while reporting `index_state`. Parse or type errors in production code never overwrite the last good snapshot; test-only compile errors are surfaced as warnings.
+The report reflects the current index snapshot and summary cache. The live page reads `GET /api/report` every five seconds and updates in place, preserving the active view, filters, selection, and graph zoom. Polls send `If-None-Match`; unchanged snapshots return `304 Not Modified` with a stable `generated_at`, so idle pages do not re-encode or re-render the report. The initial index builds in the background. File edits trigger debounced rebuilds; incoming queries wait briefly for an in-flight rebuild or serve the last healthy snapshot while reporting `index_state`. With `--partial=true` (the `serve` default), production parse/type errors publish a partial snapshot for the packages that did load instead of leaving startup with no index; failed packages and their reverse importers are listed as excluded. With `--partial=false`, production errors keep the last good snapshot and surface `error`. Test-only compile errors are surfaced as warnings either way.
 
 The MCP `switch_project` tool repoints a running server at another module directory or `go.work` root without restarting it. The switch is serialized against other tool calls, starts indexing the new root in the background, and moves the report UI with it. The previous watcher and summary cache are closed after in-flight report requests finish. With `--db`/`GORAY_DB`, the pinned database keeps one working snapshot per canonical root and shares summary tables, so switching preserves both roots' working state. The `:memory:` override creates a fresh database per session.
 
@@ -340,7 +341,7 @@ at info level with the row count and oldest age.
 ### `index`
 
 ```sh
-goray index [path] [--db <path>] [--tags <list>] [--timeout <duration>] [--workspace] [--json]
+goray index [path] [--db <path>] [--tags <list>] [--timeout <duration>] [--workspace] [--partial] [--json]
 ```
 
 Builds the semantic index exactly once and syncs `working_symbols` and
@@ -355,9 +356,9 @@ goray index --db :memory: .
 ```
 
 `--json` emits a single object with `root`, `module_path`, `module_paths`,
-`build_tags`, `workspace`, `build_mode`, `db_path`, `summary_db_path`,
-`packages`, `files`, `symbols`, `edges`, `eligible`, `synced`,
-`coverage_percent`, `warnings`, and `duration_ms`.
+`build_tags`, `workspace`, `partial`, `excluded_packages`, `build_mode`,
+`db_path`, `summary_db_path`, `packages`, `files`, `symbols`, `edges`,
+`eligible`, `synced`, `coverage_percent`, `warnings`, and `duration_ms`.
 
 Build tags accept comma- or space-separated values and `GORAY_BUILD_TAGS`.
 Normalized tag sets get a distinct working DB (order-independent), so
@@ -371,13 +372,16 @@ workspace detection; a path inside one module still resolves to that module
 unless `--workspace` is explicit.
 
 Production parse/type errors exit `1` without overwriting an existing healthy
-working snapshot. Errors confined to `*_test.go` files sync production state,
-print warnings to stderr, and exit `0`.
+working snapshot by default. `--partial` instead builds from the packages that
+type-check, exits `0`, reports `partial: true` with `excluded_packages`, and
+prints a warning to stderr; the excluded set includes the failed packages and
+their reverse importers. Errors confined to `*_test.go` files sync production
+state, print warnings to stderr, and exit `0` in both modes.
 
 ### `diff`
 
 ```sh
-goray diff [base-ref|base..head] [path] [--head <ref>] [--format md|json] [--fail-on <gates>] [-o <file>] [--timeout <duration>] [--tags <list>] [--workspace]
+goray diff [base-ref|base..head] [path] [--head <ref>] [--format md|json] [--fail-on <gates>] [-o <file>] [--timeout <duration>] [--tags <list>] [--workspace] [--partial]
 ```
 
 Indexes the working tree against a temporary detached git worktree of
@@ -401,7 +405,9 @@ shows both refs and commits.
 `0`. A missing git repository or unresolvable ref exits `2`. Temporary
 worktrees are always removed, including on error. `-o, --out <file>` writes the
 report through a temp file and atomic rename, and `--timeout <duration>` bounds
-the run (default `2m`; `0` disables it).
+the run (default `2m`; `0` disables it). Diff gates stay strict unless
+`--partial` is passed; partial comparisons add `partial: true` and
+`excluded_packages` to JSON reports.
 
 ```sh
 goray diff main --fail-on cycles,breaking_api
@@ -416,7 +422,7 @@ goray diff main --timeout 5m
 ```sh
 goray impact [base-ref] [path] [--format md|json] [--files <paths>] \
   [--depth <n>] [--caller-limit <n>] [--limit <n>] [--offset <n>] \
-  [--tags <list>] [--workspace]
+  [--tags <list>] [--workspace] [--partial]
 ```
 
 Indexes the working tree and a temporary detached worktree of `base-ref`
@@ -504,6 +510,8 @@ each project switch starts with an empty working database.
 ## MCP tools
 
 Every tool advertises MCP `annotations`: read-only queries set `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, and `openWorldHint: false` so clients can auto-approve them. `upsert_summaries`, `reindex`, and `switch_project` are idempotent writers; `run_tests` and `run_lint` execute local commands.
+
+When the live index is partial, `project_info` and `get_diagnostics` report `index_state: partial`, `partial: true`, and `excluded_packages`. Tools whose answers depend on the complete package graph — `get_dead_code`, `get_impact_analysis`, `get_hotspots`, and `get_codebase_map` — add the same `partial` and `excluded_packages` fields so callers can avoid treating missing-package results as definitive.
 
 ### Architecture and dependencies
 

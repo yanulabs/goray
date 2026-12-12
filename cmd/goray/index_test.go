@@ -180,7 +180,7 @@ func TestIndexJSON(t *testing.T) {
 	}
 	for _, field := range []string{
 		"root", "module_path", "db_path", "summary_db_path", "packages", "files", "symbols",
-		"edges", "eligible", "synced", "coverage_percent", "warnings", "duration_ms",
+		"edges", "eligible", "synced", "coverage_percent", "warnings", "partial", "duration_ms",
 	} {
 		if _, ok := raw[field]; !ok {
 			t.Fatalf("JSON missing %q: %s", field, stdout)
@@ -248,6 +248,48 @@ func TestIndexProductionErrorPreservesSnapshot(t *testing.T) {
 	if after.Tables["working_symbols"] != before.Tables["working_symbols"] ||
 		after.Tables["working_edges"] != before.Tables["working_edges"] {
 		t.Fatalf("healthy snapshot changed:\nbefore=%+v\nafter=%+v", before.Tables, after.Tables)
+	}
+}
+
+func TestIndexPartialFlagServesRestAndStrictStillFails(t *testing.T) {
+	isolateCLIEnv(t)
+	root := filepath.Join(t.TempDir(), "repo")
+	writeTestModule(t, root, "example.com/partialcli")
+	writeTestFile(t, filepath.Join(root, "good", "good.go"), "package good\n\nfunc Good() int { return 1 }\n")
+	writeTestFile(t, filepath.Join(root, "broken", "broken.go"), "package broken\n\nfunc Broken() int { return \"not an int\" }\n")
+	writeTestFile(t, filepath.Join(root, "use", "use.go"), `package use
+
+import "example.com/partialcli/broken"
+
+func Use() int { return broken.Broken() }
+`)
+
+	code, stdout, stderr := runDirect(t, "index", root, "--db", ":memory:")
+	if code != 1 {
+		t.Fatalf("strict index: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "package load errors") {
+		t.Fatalf("strict stderr = %q", stderr)
+	}
+
+	code, stdout, stderr = runDirect(t, "index", root, "--db", ":memory:", "--partial", "--json")
+	if code != 0 {
+		t.Fatalf("partial index: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "partial index") {
+		t.Fatalf("partial stderr missing warning: %q", stderr)
+	}
+	var result indexResult
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+		t.Fatalf("partial index JSON: %v\n%s", err, stdout)
+	}
+	if !result.Partial {
+		t.Fatal("partial index JSON is not marked partial")
+	}
+	for _, want := range []string{"example.com/partialcli/broken", "example.com/partialcli/use"} {
+		if !strings.Contains(strings.Join(result.ExcludedPackages, ","), want) {
+			t.Fatalf("excluded packages = %v, want %s", result.ExcludedPackages, want)
+		}
 	}
 }
 

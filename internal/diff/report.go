@@ -17,6 +17,10 @@ type Report struct {
 	Hotspots   Hotspots `json:"hotspots"`
 	Dead       DeadCode `json:"dead_code"`
 	Failed     []string `json:"failed_gates,omitempty"`
+	// Partial marks a comparison where either index omitted packages that
+	// failed to load. ExcludedPackages lists the omitted production packages.
+	Partial          bool     `json:"partial,omitempty"`
+	ExcludedPackages []string `json:"excluded_packages,omitempty"`
 }
 
 // Counters reports package, file, LOC, symbol, module-edge, and hotspot totals.

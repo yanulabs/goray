@@ -15,7 +15,7 @@ func (t *toolset) codebaseMap() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_codebase_map",
 		Annotations: readOnlyAnnotations(),
-		Description: "High-level architecture map: module scorecard (explicit modules or standard layout groups), cross-module dependency edges, symbol coupling, and bloated files. Compact by default; set detail=\"full\" for the legacy full projection.",
+		Description: "High-level architecture map: module scorecard (explicit modules or standard layout groups), cross-module dependency edges, symbol coupling, and bloated files. Compact by default; set detail=\"full\" for the legacy full projection. Partial indexes add partial and excluded_packages.",
 		InputSchema: object(map[string]any{
 			"format":       propEnum("Output format (default: markdown)", t.formats.CodebaseMapFormats()...),
 			"detail":       propEnum("Output detail (default: compact)", "compact", "full"),

@@ -177,37 +177,173 @@ func (e *LoadError) Error() string {
 	return "package load errors:\n" + strings.Join(e.Errors, "\n")
 }
 
+// packageFailure captures one production package that cannot be indexed.
+type packageFailure struct {
+	path        string
+	messages    []string
+	diagnostics []Diagnostic
+}
+
+func packagePath(p *packages.Package) string {
+	if p.PkgPath != "" {
+		return p.PkgPath
+	}
+	return p.ID
+}
+
+// packageFailureFor reports why one package is unavailable. It is shared by
+// strict load-error reporting and partial builds so both paths agree on which
+// packages failed and what diagnostics explain the failure.
+func packageFailureFor(root string, p *packages.Package) *packageFailure {
+	path := packagePath(p)
+	var messages []string
+	var diagnostics []Diagnostic
+	for _, loadErr := range p.Errors {
+		messages = append(messages, path+": "+loadErr.Error())
+		diagnostics = append(diagnostics, newDiagnostic(root, path, false, loadErr))
+	}
+	if len(p.GoFiles) == 0 {
+		if len(messages) == 0 {
+			return nil
+		}
+		return &packageFailure{path: path, messages: messages, diagnostics: uniqueDiagnostics(diagnostics)}
+	}
+	switch {
+	case p.Types == nil || p.TypesInfo == nil || p.Fset == nil || len(p.Syntax) == 0:
+		message := "incomplete syntax or type information"
+		messages = append(messages, path+": "+message)
+		diagnostics = append(diagnostics, Diagnostic{
+			Package: path, Kind: DiagnosticKindType, Message: message,
+		})
+	case p.IllTyped || !p.Types.Complete():
+		message := "type checking incomplete"
+		messages = append(messages, path+": "+message)
+		diagnostics = append(diagnostics, Diagnostic{
+			Package: path, Kind: DiagnosticKindType, Message: message,
+		})
+	}
+	if len(messages) == 0 {
+		return nil
+	}
+	return &packageFailure{path: path, messages: messages, diagnostics: uniqueDiagnostics(diagnostics)}
+}
+
 func packageLoadErrors(root string, pkgs []*packages.Package) error {
 	var messages []string
 	var diagnostics []Diagnostic
 	for _, p := range pkgs {
-		for _, loadErr := range p.Errors {
-			messages = append(messages, p.PkgPath+": "+loadErr.Error())
-			diagnostics = append(diagnostics, newDiagnostic(root, p.PkgPath, false, loadErr))
-		}
-		if len(p.GoFiles) == 0 {
+		failure := packageFailureFor(root, p)
+		if failure == nil {
 			continue
 		}
-		if p.Types == nil || p.TypesInfo == nil || p.Fset == nil || len(p.Syntax) == 0 {
-			message := "incomplete syntax or type information"
-			messages = append(messages, p.PkgPath+": "+message)
-			diagnostics = append(diagnostics, Diagnostic{
-				Package: p.PkgPath, Kind: DiagnosticKindType, Message: message,
-			})
-			continue
-		}
-		if p.IllTyped || !p.Types.Complete() {
-			message := "type checking incomplete"
-			messages = append(messages, p.PkgPath+": "+message)
-			diagnostics = append(diagnostics, Diagnostic{
-				Package: p.PkgPath, Kind: DiagnosticKindType, Message: message,
-			})
-		}
+		messages = append(messages, failure.messages...)
+		diagnostics = append(diagnostics, failure.diagnostics...)
 	}
 	if len(messages) == 0 {
 		return nil
 	}
 	return &LoadError{Errors: messages, Diagnostics: uniqueDiagnostics(diagnostics)}
+}
+
+// partialFilterResult is the subset of packages that can be indexed plus the
+// production failures and reverse-importer exclusions that explain the partial
+// snapshot.
+type partialFilterResult struct {
+	packages    []*packages.Package
+	tests       []*packages.Package
+	excluded    []string
+	diagnostics []Diagnostic
+	loadErrors  []string
+}
+
+// filterPartialPackages removes failed production packages and their transitive
+// reverse importers from the load set. Importers are excluded even when they
+// happen to type-check with partial information: analyses that follow their
+// references into the unavailable package would otherwise silently undercount
+// callers, impact, and liveness.
+func filterPartialPackages(root string, pkgs, testPkgs []*packages.Package) *partialFilterResult {
+	failures := map[string]*packageFailure{}
+	for _, p := range pkgs {
+		if failure := packageFailureFor(root, p); failure != nil {
+			failures[failure.path] = failure
+		}
+	}
+	if len(failures) == 0 {
+		return &partialFilterResult{packages: pkgs, tests: testPkgs}
+	}
+
+	importers := map[string][]string{}
+	for _, p := range pkgs {
+		from := packagePath(p)
+		if from == "" {
+			continue
+		}
+		for imported := range p.Imports {
+			if imported == "" {
+				continue
+			}
+			importers[imported] = append(importers[imported], from)
+		}
+	}
+	for path := range importers {
+		sort.Strings(importers[path])
+	}
+
+	excluded := map[string]bool{}
+	cause := map[string]string{}
+	queue := make([]string, 0, len(failures))
+	for path := range failures {
+		excluded[path] = true
+		cause[path] = path
+		queue = append(queue, path)
+	}
+	sort.Strings(queue)
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		for _, importer := range importers[current] {
+			if excluded[importer] {
+				continue
+			}
+			excluded[importer] = true
+			cause[importer] = current
+			queue = append(queue, importer)
+		}
+	}
+
+	result := &partialFilterResult{
+		excluded: make([]string, 0, len(excluded)),
+	}
+	for path := range excluded {
+		result.excluded = append(result.excluded, path)
+	}
+	sort.Strings(result.excluded)
+	for _, path := range result.excluded {
+		if failure := failures[path]; failure != nil {
+			result.diagnostics = append(result.diagnostics, failure.diagnostics...)
+			result.loadErrors = append(result.loadErrors, failure.messages...)
+			continue
+		}
+		message := "excluded from partial index: imports unavailable package " + cause[path]
+		result.diagnostics = append(result.diagnostics, Diagnostic{
+			Package: path, Kind: DiagnosticKindList, Message: message,
+		})
+		result.loadErrors = append(result.loadErrors, path+": "+message)
+	}
+	sortDiagnostics(result.diagnostics)
+
+	for _, p := range pkgs {
+		if !excluded[packagePath(p)] {
+			result.packages = append(result.packages, p)
+		}
+	}
+	for _, p := range testPkgs {
+		if excluded[p.ForTest] || excluded[p.PkgPath] || excluded[strings.TrimSuffix(p.PkgPath, "_test")] {
+			continue
+		}
+		result.tests = append(result.tests, p)
+	}
+	return result
 }
 
 func hasTestFiles(packagesByPath map[string]*PkgInfo) bool {

@@ -78,6 +78,7 @@ Flags:
   --summary-capacity <n>  Unreferenced summary limit; 0 disables (default: 50000; env GORAY_SUMMARY_CAPACITY)
   --workspace          Index all modules in the active go.work
   --retain-packages    Keep AST/type data for faster incremental rebuilds (more memory)
+  --partial            Serve packages that load when others fail (default: true; --partial=false is strict)
   --open               Open the local report in the default browser
   --report-switch      Enable project switching in the report UI (default: loopback only; env GORAY_REPORT_SWITCH)
   --no-watch           Disable fsnotify watching and background reindexing
@@ -93,6 +94,7 @@ Examples:
   goray serve --host 0.0.0.0 --report-switch
   goray serve --tags integration --workspace
   goray serve --db :memory: --log-level error
+  goray serve --partial=false --no-watch
 `)
 }
 
@@ -193,6 +195,7 @@ Flags:
   --tags <list>  Go build tags (comma- or space-separated; env GORAY_BUILD_TAGS)
   --timeout <dur> Indexing timeout (default: none; 0 disables)
   --workspace    Index all modules in the active go.work
+  --partial      Index packages that load when others fail (default: false)
   --json         Emit one machine-readable JSON object to stdout
   -h, --help     Show this help
 
@@ -203,6 +206,7 @@ Examples:
   goray index --tags integration .
   goray index --workspace /path/to/workspace
   goray index --timeout 10m .
+  goray index --partial .
   goray index . --db :memory:
   goray index --db /tmp/goray.db /path/to/repo
 `)
@@ -230,6 +234,7 @@ Flags:
   --timeout <dur>     Indexing timeout (default: 2m; 0 disables)
   --tags <list>       Go build tags (comma- or space-separated)
   --workspace         Index all modules in the active go.work
+  --partial           Compare partial indexes instead of failing on broken packages (default: false)
   -h, --help          Show this help
 
 Examples:
@@ -262,6 +267,7 @@ Flags:
   --offset <n>          Changed-symbol offset for pagination (default: 0)
   --tags <list>         Go build tags (comma- or space-separated)
   --workspace           Index all modules in the active go.work
+  --partial             Map changes using partial indexes instead of failing (default: false)
   -h, --help            Show this help
 
 Examples:

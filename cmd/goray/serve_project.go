@@ -41,6 +41,7 @@ type serveProjects struct {
 	dbPath         string
 	noWatch        bool
 	retainPackages bool
+	partial        bool
 	retention      cache.Retention
 
 	mu       sync.RWMutex
@@ -94,6 +95,7 @@ func newServeProjects(ctx context.Context, opts serveOptions, tags []string, log
 	projects := &serveProjects{
 		ctx: ctx, logger: logger, tags: tags, dbPath: opts.dbPath,
 		noWatch: opts.noWatch, retainPackages: opts.retainPackages,
+		partial:       opts.partial,
 		retention:     opts.retention,
 		sessions:      make(map[sessionKey]*projectSession),
 		maxSessions:   defaultMaxProjectSessions,
@@ -156,6 +158,7 @@ func (p *serveProjects) openSession(ctx context.Context, root string, workspace 
 		Tags:             p.tags,
 		Workspace:        workspace,
 		ReleaseArtifacts: !p.retainPackages,
+		Partial:          p.partial,
 	})
 	if summaries != nil {
 		store.SetBuildHook(func(idx *index.Index) error {
@@ -297,15 +300,17 @@ func (p *serveProjects) ReportProjectState() reportProjectState {
 	}
 	status := session.store.Status()
 	state := reportProjectState{
-		RootDir:    session.root,
-		Workspace:  session.workspace,
-		IndexState: status.IndexState,
-		Indexing:   status.Indexing,
-		Ready:      status.Ready,
-		ModulePath: status.ModulePath,
-		LastError:  status.LastError,
-		CacheError: status.CacheError,
-		Recent:     recent,
+		RootDir:          session.root,
+		Workspace:        session.workspace,
+		IndexState:       status.IndexState,
+		Partial:          status.Partial,
+		ExcludedPackages: status.ExcludedPackages,
+		Indexing:         status.Indexing,
+		Ready:            status.Ready,
+		ModulePath:       status.ModulePath,
+		LastError:        status.LastError,
+		CacheError:       status.CacheError,
+		Recent:           recent,
 	}
 	if session.summaries != nil {
 		state.CacheQuarantined = session.summaries.Quarantined()

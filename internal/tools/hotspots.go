@@ -12,7 +12,7 @@ func (t *toolset) hotspots() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_hotspots",
 		Annotations: readOnlyAnnotations(),
-		Description: "Rank functions, files, or types by risk, complexity, LOC, or fan-in with module/generated/untracked filters and static test reachability.",
+		Description: "Rank functions, files, or types by risk, complexity, LOC, or fan-in with module/generated/untracked filters and static test reachability. Partial indexes add partial and excluded_packages because test reachability can be undercounted.",
 		InputSchema: object(map[string]any{
 			"target":            propEnum("Ranking target: func, file, or type (default: func)", "func", "file", "type"),
 			"sort_by":           propEnum("Sort key: risk, complexity, loc, or fan_in (default: risk)", "risk", "complexity", "loc", "fan_in"),
@@ -69,6 +69,7 @@ func (t *toolset) hotspots() mcp.Tool {
 				UntestedOnly:     untestedOnly,
 			}
 			items, total := idx.Hotspots(opts)
+			partial, excluded := t.partialIndexInfo(idx)
 			return render.JSON(map[string]any{
 				"target": target, "sort_by": sortBy, "limit": limit,
 				"module": opts.Module, "exclude_modules": nonNil(opts.ExcludeModules),
@@ -77,6 +78,7 @@ func (t *toolset) hotspots() mcp.Tool {
 				"untested_only": opts.UntestedOnly,
 				"total":         total, "items": nonNil(items),
 				"index_state": t.src.Status().IndexState,
+				"partial":     partial, "excluded_packages": excluded,
 			}), false
 		}),
 	}

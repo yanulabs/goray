@@ -12,7 +12,7 @@ func (t *toolset) impactAnalysis() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_impact_analysis",
 		Annotations: readOnlyAnnotations(),
-		Description: "Blast-radius analysis for a symbol or package: impacted callers, files, modules, and test packages. Prefers symbol_id; set package for package-scoped impact.",
+		Description: "Blast-radius analysis for a symbol or package: impacted callers, files, modules, and test packages. Prefers symbol_id; set package for package-scoped impact. Partial indexes add partial and excluded_packages because excluded callers can truncate the radius.",
 		InputSchema: object(map[string]any{
 			"symbol_id": propString("Target symbol ID, full Go identifier, or repository-relative shorthand"),
 			"package":   propString("Target relative package path (used if symbol_id is empty)"),
@@ -29,20 +29,28 @@ func (t *toolset) impactAnalysis() mcp.Tool {
 				if err != nil {
 					return symbolErrorPayload(err), true
 				}
+				partial, excluded := t.partialIndexInfo(idx)
 				out := struct {
 					index.Impact
-					IndexState index.State `json:"index_state"`
-				}{Impact: idx.ImpactBySymbol(sym, depth), IndexState: t.src.Status().IndexState}
+					IndexState       index.State `json:"index_state"`
+					Partial          bool        `json:"partial"`
+					ExcludedPackages []string    `json:"excluded_packages"`
+				}{Impact: idx.ImpactBySymbol(sym, depth), IndexState: t.src.Status().IndexState,
+					Partial: partial, ExcludedPackages: excluded}
 				return render.JSON(out), false
 			case pkgArg != "":
 				pkg, err := resolvePackageFilter(idx, pkgArg)
 				if err != nil {
 					return err.Error(), true
 				}
+				partial, excluded := t.partialIndexInfo(idx)
 				out := struct {
 					index.Impact
-					IndexState index.State `json:"index_state"`
-				}{Impact: idx.ImpactByPackage(pkg, depth), IndexState: t.src.Status().IndexState}
+					IndexState       index.State `json:"index_state"`
+					Partial          bool        `json:"partial"`
+					ExcludedPackages []string    `json:"excluded_packages"`
+				}{Impact: idx.ImpactByPackage(pkg, depth), IndexState: t.src.Status().IndexState,
+					Partial: partial, ExcludedPackages: excluded}
 				return render.JSON(out), false
 			default:
 				return "specify 'symbol_id' or 'package'", true
