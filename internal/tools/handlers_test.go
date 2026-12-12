@@ -116,6 +116,7 @@ func TestEveryRegisteredToolRuns(t *testing.T) {
 		{"get_summary_coverage", nil},
 		{"get_diagnostics", nil},
 		{"get_architecture_diff", nil},
+		{"get_change_impact", nil},
 		{"run_tests", map[string]any{"packages": "./..."}},
 		{"run_lint", map[string]any{"packages": "./..."}},
 		{"reindex", nil},

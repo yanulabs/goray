@@ -17,6 +17,7 @@ Commands:
   db <info|path|rm|prune>      Inspect, locate, remove, or prune SQLite databases
   index [path]                 Build and sync the semantic index once
   diff [base-ref] [path]       Compare architecture against a git ref (CI gate)
+  impact [base-ref] [path]     Changed symbols, callers, and tests for a git ref
   version                      Print version and exit
   help [command]               Show help for goray or a command
 
@@ -42,6 +43,8 @@ Examples:
   goray export dot | dot -Tsvg > deps.svg
   goray index --json .
   goray diff main --fail-on cycles,breaking_api
+  goray impact main
+  goray impact --format json
   sqlite3 "$(goray db path)"
   goray db info
   goray db rm --dry-run
@@ -211,6 +214,37 @@ Examples:
 `)
 }
 
+func printImpactHelp(w io.Writer) {
+	_, _ = fmt.Fprint(w, `Usage:
+  goray impact [base-ref] [path] [flags]
+
+Map git changes to symbols and answer what to review and test. The working tree
+is compared with base-ref (default HEAD), including staged and unstaged changes.
+Each changed symbol reports direct references, bounded transitive callers,
+affected implementations, exported/breaking API status, and the concrete test
+entry points that statically reach it. Removed and renamed symbols are resolved
+from the base-ref index.
+
+Flags:
+  --format <md|json>    Output format (default: md)
+  --files <paths>       Comma-separated repository- or module-relative paths
+  --depth <n>           Max transitive caller depth (default: 3)
+  --caller-limit <n>    Max transitive callers per symbol (default: 100)
+  --limit <n>           Max changed symbols to return (default: 100)
+  --offset <n>          Changed-symbol offset for pagination (default: 0)
+  --tags <list>         Go build tags (comma- or space-separated)
+  --workspace           Index all modules in the active go.work
+  -h, --help            Show this help
+
+Examples:
+  goray impact
+  goray impact main
+  goray impact origin/main . --format json
+  goray impact --files internal/index/impact.go
+  goray impact HEAD --depth 5 --caller-limit 200
+`)
+}
+
 func printVersionHelp(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
   goray version [--short|--json]
@@ -251,6 +285,8 @@ func runHelp(args []string, stdout io.Writer) error {
 		printIndexHelp(stdout)
 	case "diff":
 		printDiffHelp(stdout)
+	case "impact":
+		printImpactHelp(stdout)
 	case "version":
 		printVersionHelp(stdout)
 	case "help":

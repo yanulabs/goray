@@ -74,6 +74,7 @@ The report UI exposes the active root, workspace flag, and index state in its he
 | `find_call_path` | `from` (required source function/method), `to` (required target function/method), `max_depth` (default `8`, max `20`), `max_paths` (default `3`, max `10`), `include_interface_dispatch` (default `true`). Returns deterministic shortest `paths` with per-hop `from`/`to`, `edge_kind` (`direct`, `interface_dispatch`, `func_value`), `via_interface`, and `file:line` nodes; unreachable pairs return `found: false` plus `reverse_path_exists`/`reverse_path_hint`. A self-target is `found: true` with one zero-hop path. |
 | `find_implementations` | `symbol_id` (required interface or concrete type). Compiler-exact `go/types.Implements`, including test mocks. |
 | `get_impact_analysis` | `symbol_id` or `package`, `depth` (default `3`). Kind-aware blast radius: `implementations`, `test_mocks`, `direct_references`, `transitive_callers`, `affected_packages`, `test_packages_to_run`, `composite_literals`, `unkeyed_literals`. |
+| `get_change_impact` | `base_ref` (default `HEAD`; working tree included), `files` (string or array of repository-/module-relative paths), `depth` (default `3`), `caller_limit` (default `100`), `limit`/`offset`. Maps a git diff to added/modified/removed/renamed symbols, then reports direct references, bounded transitive callers, affected implementations, `exported_api`/`breaking_api` flags, concrete `tests` that statically reach each symbol, covering `test_packages`, and `untested_changes`. Removed and renamed symbols use the base index; output matches `goray impact --format json`. |
 | `get_dead_code` | `package_prefix`, `include_exported` (default `false`), `include_generated` (default `false`), `ignore_test_refs` (default `false`; set `true` to report production functions referenced only by `*_test.go`), `module`, `exclude_modules`, `group_by` (`none` default, `module`, `package`), `limit` (default `100`). Test symbols are never reported. |
 | `get_hotspots` | `target` (`func` default, `file`, `type`), `sort_by` (`risk` default, `complexity`, `loc`, `fan_in`), `untested_only`, `module`, `exclude_modules`, `min_complexity`, `min_loc`, `tracked_only`, `include_generated`, `limit` (max `100`). |
 | `get_function_body` | `symbol_id` (single) or `symbol_ids` (batch array, max 10), `include_doc` (default `false`), `max_chars` (batch budget, default `40000`). Exact source with line numbers, LOC, and cyclomatic complexity for functions, methods, and type/struct/interface declarations. Batch output returns `bodies` and `truncated_ids`; single `symbol_id` output stays plain text. |
@@ -97,6 +98,7 @@ The report UI exposes the active root, workspace flag, and index state in its he
 - Trace an entrypoint to a deep operation: `find_call_path` (`from` -> `to`, bounded by `max_depth`) instead of expanding `get_call_graph` layer by layer.
 - Interfaces: `find_implementations`; call graphs include in-module interface dispatch by default.
 - Change risk: `get_impact_analysis` (blast radius and affected test packages).
+- Change review: `get_change_impact` (changed symbols from a git ref or working tree, their callers, exported/breaking API flags, and the concrete tests to run).
 - Change audit: `get_diagnostics` (structured compile errors, test-only flagged), `get_architecture_diff` (new cycles, breaking API, dead code, and hotspot regressions against a git ref).
 - Complexity & test gaps: `get_hotspots`.
 - Unused code: `get_dead_code`.
@@ -184,8 +186,9 @@ Generated files and `_test.go` symbols are never summary-eligible.
 - Prefer batched `get_summary_context` over repeated single calls.
 - Prefer automatic incremental reindexing. Call `reindex` after a branch switch or when an explicit synchronous full rebuild is required.
 - Verify with `run_tests` / `run_lint` instead of shell commands when available.
-- Build tags and workspaces: `goray serve|index|export|db|diff` accept `--tags` / `GORAY_BUILD_TAGS` and `--workspace` for the active `go.work`.
+- Build tags and workspaces: `goray serve|index|export|db|diff|impact` accept `--tags` / `GORAY_BUILD_TAGS` and `--workspace` for the active `go.work`.
 - CI architecture gate: `goray diff [base-ref] [path] --fail-on cycles,dead_code,breaking_api,untested_hotspots`. `get_architecture_diff` runs the same comparison over MCP against the live snapshot, with identical JSON field names.
+- Before running a review or choosing tests for a branch, use `goray impact [base-ref] [path]` (or `get_change_impact`) instead of guessing which tests cover the diff.
 - Self-audit before concluding a task: call `get_diagnostics` (production and test compile errors) and `get_architecture_diff` with the relevant `fail_on` gates; treat `failed_gates` as actionable regressions rather than a failed tool call.
 - Manage the split SQLite cache outside MCP (working-tree DBs live under `worktrees/`, content-addressed summaries are shared across `git worktree` checkouts under `summaries/`):
   ```sh

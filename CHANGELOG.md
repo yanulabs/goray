@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `goray impact [base-ref] [path]` and the `get_change_impact` MCP tool map a git ref or working-tree diff to added, modified, removed, and renamed symbols. Each change reports direct references, bounded transitive callers, implementations, exported/breaking API flags, and the concrete tests that statically reach it, plus covering test packages and changed symbols with no test reachability. Removed and renamed symbols resolve from the base-ref index, and JSON matches between the CLI and MCP.
+
 ### Security
 
 - Require Go 1.26.12 and use Go 1.27.5 for CI and release builds so published binaries include the latest standard-library security fixes. `govulncheck` passes with no known vulnerabilities.
