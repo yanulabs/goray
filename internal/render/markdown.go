@@ -57,12 +57,25 @@ func (m markdown) RenderCodebaseMap(idx *index.Index) string {
 	}
 
 	b.WriteString("\n## Cross-Module Cycles\n\n")
-	cycles := idx.ModuleCycles()
-	if len(cycles) == 0 {
+	cycleReport := idx.ModuleCycleReport()
+	if cycleReport.TotalSCCSize > 0 {
+		fmt.Fprintf(&b, "- Modules in strongly connected components: %d\n", cycleReport.TotalSCCSize)
+	}
+	if cycleReport.Truncated {
+		fmt.Fprintf(&b, "- Cycle list truncated; showing %d shortest elementary cycles\n", len(cycleReport.Cycles))
+	}
+	if len(cycleReport.Cycles) == 0 {
 		b.WriteString("- None\n")
 	} else {
-		for _, cycle := range cycles {
+		for _, cycle := range cycleReport.Cycles {
 			fmt.Fprintf(&b, "- `%s`\n", strings.Join(cycle, " -> "))
+		}
+	}
+	if len(cycleReport.Components) > 0 {
+		b.WriteString("\n### Strongly Connected Components\n\n")
+		for _, component := range cycleReport.Components {
+			fmt.Fprintf(&b, "- `%s`: remove `%s`\n",
+				strings.Join(component.Members, ", "), component.FeedbackEdgeString())
 		}
 	}
 

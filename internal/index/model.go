@@ -203,6 +203,11 @@ type Index struct {
 	// can reload only affected packages.
 	pkgs     []*packages.Package
 	testPkgs []*packages.Package
+
+	// cycleCache memoizes ModuleCycleReport. It is a pointer so copying an
+	// Index value copies only the reference, never a lock; derived snapshots
+	// that replace Modules must clear it (see TrackedView).
+	cycleCache *moduleCycleCache
 }
 
 // TotalXRefs returns the number of recorded references.

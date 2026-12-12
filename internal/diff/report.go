@@ -2,6 +2,8 @@
 // architectural deltas for the CLI and MCP server.
 package diff
 
+import "github.com/yanulabs/goray/internal/index"
+
 // Report is the JSON/markdown diff payload. Field names and tags are part of
 // the public CLI contract and must stay stable.
 type Report struct {
@@ -32,10 +34,16 @@ type Counters struct {
 	UntestedHotspots int `json:"untested_hotspots"`
 }
 
-// Cycles reports added and resolved cross-module cycles.
+// Cycles reports added and resolved cross-module cycles. NewSCCEdges records
+// edges that entered a nontrivial component; it is the bounded, exact gate
+// signal when either cycle list is truncated. Components describe head SCCs.
 type Cycles struct {
-	New      []string `json:"new"`
-	Resolved []string `json:"resolved"`
+	New          []string                     `json:"new"`
+	Resolved     []string                     `json:"resolved"`
+	NewSCCEdges  []string                     `json:"new_scc_edges,omitempty"`
+	Components   []index.ModuleCycleComponent `json:"components,omitempty"`
+	Truncated    bool                         `json:"truncated"`
+	TotalSCCSize int                          `json:"total_scc_size"`
 }
 
 // API reports exported API additions, modifications, and removals.

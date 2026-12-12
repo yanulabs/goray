@@ -109,9 +109,75 @@ func TestCompareCyclesReportsNewAndResolved(t *testing.T) {
 		"c": {Name: "c", OutModules: map[string][]string{"d": nil}},
 		"d": {Name: "d", OutModules: map[string][]string{"c": nil}},
 	}}
-	want := Cycles{New: []string{"c -> d -> c"}, Resolved: []string{"a -> b -> a"}}
+	want := Cycles{
+		New:          []string{"c -> d -> c"},
+		Resolved:     []string{"a -> b -> a"},
+		NewSCCEdges:  []string{"c -> d", "d -> c"},
+		Components:   []index.ModuleCycleComponent{{Members: []string{"c", "d"}, FeedbackEdges: []index.ModuleCycleEdge{{From: "d", To: "c"}}}},
+		TotalSCCSize: 2,
+	}
 	if got := compareCycles(base, head); !reflect.DeepEqual(got, want) {
 		t.Fatalf("compareCycles = %+v, want %+v", got, want)
+	}
+}
+
+func fullyConnectedDiffModules(n int) map[string]*index.ModSummary {
+	modules := make(map[string]*index.ModSummary, n)
+	names := make([]string, n)
+	for i := range names {
+		names[i] = fmt.Sprintf("m%02d", i)
+	}
+	for i, name := range names {
+		out := make(map[string][]string, n-1)
+		for j, dst := range names {
+			if i != j {
+				out[dst] = nil
+			}
+		}
+		modules[name] = &index.ModSummary{Name: name, OutModules: out}
+	}
+	return modules
+}
+
+func TestCompareCyclesBoundsTruncatedClusterAndStaysDeterministic(t *testing.T) {
+	base := &index.Index{Modules: map[string]*index.ModSummary{}}
+	head := &index.Index{Modules: fullyConnectedDiffModules(14)}
+	first := compareCycles(base, head)
+	if !first.Truncated || first.TotalSCCSize != 14 {
+		t.Fatalf("truncation metadata = %+v", first)
+	}
+	if len(first.New) == 0 || len(first.New) > index.MaxModuleCycles {
+		t.Fatalf("new cycles = %d", len(first.New))
+	}
+	if wantEdges := 14 * 13; len(first.NewSCCEdges) != wantEdges {
+		t.Fatalf("new SCC edge count = %d, want %d", len(first.NewSCCEdges), wantEdges)
+	}
+	if len(first.Components) != 1 || len(first.Components[0].Members) != 14 {
+		t.Fatalf("components = %+v", first.Components)
+	}
+	if !GateTriggered(Report{Cycles: first}, GateCycles) {
+		t.Fatal("new SCC edges did not trigger the cycles gate")
+	}
+	for i := 0; i < 5; i++ {
+		again := compareCycles(base, &index.Index{Modules: fullyConnectedDiffModules(14)})
+		if !reflect.DeepEqual(first, again) {
+			t.Fatalf("cycle diff changed between runs:\nfirst: %+v\nagain: %+v", first, again)
+		}
+	}
+}
+
+func TestCompareCyclesTruncatedBaseDoesNotReportPhantomNewCycles(t *testing.T) {
+	base := &index.Index{Modules: fullyConnectedDiffModules(14)}
+	head := &index.Index{Modules: fullyConnectedDiffModules(14)}
+	report := compareCycles(base, head)
+	if !report.Truncated {
+		t.Fatal("expected truncated comparison")
+	}
+	if len(report.New) != 0 || len(report.NewSCCEdges) != 0 || len(report.Resolved) != 0 {
+		t.Fatalf("identical graphs produced a cycle delta: %+v", report)
+	}
+	if GateTriggered(Report{Cycles: report}, GateCycles) {
+		t.Fatal("identical truncated graphs triggered the cycles gate")
 	}
 }
 
@@ -123,6 +189,7 @@ func TestGateTriggered(t *testing.T) {
 		want   bool
 	}{
 		{name: "new cycle", gate: GateCycles, report: Report{Cycles: Cycles{New: []string{"a -> a"}}}, want: true},
+		{name: "new SCC edge", gate: GateCycles, report: Report{Cycles: Cycles{NewSCCEdges: []string{"a -> b"}}}, want: true},
 		{name: "resolved cycle", gate: GateCycles, report: Report{Cycles: Cycles{Resolved: []string{"a -> a"}}}},
 		{name: "new dead code", gate: GateDeadCode, report: Report{Dead: DeadCode{New: []DeadItem{{ID: "dead"}}}}, want: true},
 		{name: "removed API", gate: GateBreakingAPI, report: Report{API: API{Removed: []APIChange{{ID: "old"}}}}, want: true},
@@ -191,7 +258,7 @@ func TestReportJSONFieldNamesStayStable(t *testing.T) {
 	data, err := json.Marshal(Report{
 		BaseRef: "HEAD",
 		Summary: Counters{Packages: 2},
-		Cycles:  Cycles{New: []string{"a -> b -> a"}},
+		Cycles:  Cycles{New: []string{"a -> b -> a"}, NewSCCEdges: []string{"a -> b"}, TotalSCCSize: 2},
 		API:     API{Modified: []APIChange{{ID: "sym:x", Name: "X"}}},
 		Hotspots: Hotspots{
 			TopDelta: []Hotspot{{ID: "sym:y", DeltaCC: 1}},
@@ -207,6 +274,7 @@ func TestReportJSONFieldNamesStayStable(t *testing.T) {
 		`"base_ref"`, `"base_commit"`, `"head_ref"`, `"head"`, `"summary"`,
 		`"breaking_api"`, `"hotspots"`, `"top_delta"`, `"after_complexity"`,
 		`"dead_code"`, `"failed_gates"`, `"packages_base"`, `"untested_hotspots"`,
+		`"new_scc_edges"`, `"truncated"`, `"total_scc_size"`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("report JSON missing %s: %s", want, text)

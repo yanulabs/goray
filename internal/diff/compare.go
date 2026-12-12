@@ -74,17 +74,44 @@ func Compare(base, head *index.Index) Report {
 }
 
 func compareCycles(base, head *index.Index) Cycles {
-	var out Cycles
-	baseCycles := cycleSet(base)
-	headCycles := cycleSet(head)
-	for cycle := range headCycles {
-		if !baseCycles[cycle] {
-			out.New = append(out.New, cycle)
+	baseReport := base.ModuleCycleReport()
+	headReport := head.ModuleCycleReport()
+	out := Cycles{
+		Components:   headReport.Components,
+		Truncated:    baseReport.Truncated || headReport.Truncated,
+		TotalSCCSize: headReport.TotalSCCSize,
+	}
+
+	baseEdges := cycleSCCEdgeSet(base, baseReport.Components)
+	headEdges := cycleSCCEdgeSet(head, headReport.Components)
+	newEdgeSet := map[string]bool{}
+	for edge := range headEdges {
+		if !baseEdges[edge] {
+			newEdgeSet[edge] = true
+			out.NewSCCEdges = append(out.NewSCCEdges, edge)
 		}
 	}
-	for cycle := range baseCycles {
-		if !headCycles[cycle] {
-			out.Resolved = append(out.Resolved, cycle)
+	sort.Strings(out.NewSCCEdges)
+
+	baseCycles := cycleSet(baseReport.Cycles)
+	headCycles := cycleSet(headReport.Cycles)
+	for cycle := range headCycles {
+		if baseCycles[cycle] {
+			continue
+		}
+		// When the base list is capped, absence is not proof of a new cycle.
+		// Require the cycle to contain an edge that newly joined an SCC.
+		if baseReport.Truncated && !cycleContainsAny(cycle, newEdgeSet) {
+			continue
+		}
+		out.New = append(out.New, cycle)
+	}
+	// A capped head list cannot prove that a base cycle disappeared.
+	if !headReport.Truncated {
+		for cycle := range baseCycles {
+			if !headCycles[cycle] {
+				out.Resolved = append(out.Resolved, cycle)
+			}
 		}
 	}
 	sort.Strings(out.New)
@@ -193,12 +220,44 @@ func compareDeadCode(base, head *index.Index) DeadCode {
 	return out
 }
 
-func cycleSet(idx *index.Index) map[string]bool {
+func cycleSet(cycles [][]string) map[string]bool {
 	out := map[string]bool{}
-	for _, cycle := range idx.ModuleCycles() {
+	for _, cycle := range cycles {
 		out[strings.Join(cycle, " -> ")] = true
 	}
 	return out
+}
+
+func cycleSCCEdgeSet(idx *index.Index, components []index.ModuleCycleComponent) map[string]bool {
+	out := map[string]bool{}
+	for _, component := range components {
+		members := make(map[string]bool, len(component.Members))
+		for _, name := range component.Members {
+			members[name] = true
+		}
+		for _, from := range component.Members {
+			mod := idx.Modules[from]
+			if mod == nil {
+				continue
+			}
+			for to := range mod.OutModules {
+				if members[to] {
+					out[from+" -> "+to] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+func cycleContainsAny(cycle string, edges map[string]bool) bool {
+	nodes := strings.Split(cycle, " -> ")
+	for i := 0; i+1 < len(nodes); i++ {
+		if edges[nodes[i]+" -> "+nodes[i+1]] {
+			return true
+		}
+	}
+	return false
 }
 
 func exportedAPI(idx *index.Index) map[string]APIChange {
@@ -310,7 +369,7 @@ func sortDeadItems(items []DeadItem) {
 func GateTriggered(report Report, gate string) bool {
 	switch gate {
 	case GateCycles:
-		return len(report.Cycles.New) > 0
+		return len(report.Cycles.New) > 0 || len(report.Cycles.NewSCCEdges) > 0
 	case GateDeadCode:
 		return len(report.Dead.New) > 0
 	case GateBreakingAPI:

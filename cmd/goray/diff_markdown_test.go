@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/yanulabs/goray/internal/diff"
+	"github.com/yanulabs/goray/internal/index"
 )
 
 type failingDiffWriter struct{}
@@ -17,8 +18,17 @@ func TestPrintDiffMarkdownSectionsAndWriteErrors(t *testing.T) {
 	report := diff.Report{
 		BaseRef: "main",
 		Summary: diff.Counters{PackagesBase: 1, Packages: 2},
-		Cycles:  diff.Cycles{New: []string{"a -> b -> a"}},
-		API:     diff.API{Modified: []diff.APIChange{{Name: "Changed", File: "api.go", Line: 3, Before: "int", After: "string"}}},
+		Cycles: diff.Cycles{
+			New:          []string{"a -> b -> a"},
+			NewSCCEdges:  []string{"a -> b"},
+			TotalSCCSize: 2,
+			Truncated:    true,
+			Components: []index.ModuleCycleComponent{{
+				Members:       []string{"a", "b"},
+				FeedbackEdges: []index.ModuleCycleEdge{{From: "b", To: "a"}},
+			}},
+		},
+		API: diff.API{Modified: []diff.APIChange{{Name: "Changed", File: "api.go", Line: 3, Before: "int", After: "string"}}},
 		Hotspots: diff.Hotspots{
 			New:      []diff.Hotspot{{Name: "Complex", AfterCC: 12, AfterLOC: 20, File: "complex.go", Line: 4}},
 			TopDelta: []diff.Hotspot{{Name: "Changed", BeforeCC: 10, AfterCC: 11, BeforeLOC: 10, AfterLOC: 12, DeltaCC: 1, DeltaLOC: 2}},
@@ -30,7 +40,8 @@ func TestPrintDiffMarkdownSectionsAndWriteErrors(t *testing.T) {
 	if err := printDiffMarkdown(&out, report); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"# goray diff: `main`", "## Cycles", "## Breaking API", "## Hotspots", "## Dead Code", "**Failed gates:** cycles", "ΔCC"} {
+	for _, want := range []string{"# goray diff: `main`", "## Cycles", "## Breaking API", "## Hotspots", "## Dead Code", "**Failed gates:** cycles", "ΔCC",
+		"SCC modules: 2", "Truncated: true", "new SCC edge `a -> b`", "### Strongly Connected Components"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("markdown missing %q:\n%s", want, out.String())
 		}
