@@ -172,7 +172,7 @@ goray <command> [flags] [path]
 | --- | --- |
 | `goray serve [path]` | Run the MCP stdio server |
 | `goray export <html|md|dot> [path]` | Export an HTML report, Markdown map, or Graphviz DOT graph |
-| `goray db <info|path|rm|prune> [path]` | Inspect, locate, remove, or prune SQLite databases |
+| `goray db <info|path|rm|prune|gc> [path]` | Inspect, locate, remove, prune, or garbage-collect SQLite caches |
 | `goray index [path]` | Build and sync the semantic index once |
 | `goray diff [base-ref] [path]` | Deterministic architectural delta vs a git ref, with CI gates |
 | `goray impact [base-ref] [path]` | Changed symbols, callers, exported API, and tests for a git ref or working tree |
