@@ -9,10 +9,30 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/yanulabs/goray/internal/index"
 )
+
+// syncBuffer serializes writes from the serve banner, slog handlers, and
+// background index builds so race-enabled tests can share one writer.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 func TestServeContextRecoversCorruptDatabase(t *testing.T) {
 	isolateCLIEnv(t)
@@ -21,7 +41,7 @@ func TestServeContextRecoversCorruptDatabase(t *testing.T) {
 	if err := os.WriteFile(dbPath, []byte("garbage instead of sqlite"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr syncBuffer
 	err := serveContext(context.Background(), serveOptions{
 		path: root, dbPath: dbPath, logLevel: "info", port: 0, noWatch: true,
 	}, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"shutdown"}`+"\n"), &stdout, &stderr, nil)
