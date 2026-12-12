@@ -145,6 +145,7 @@ func newIndex(absRoot, modPath string, modulePaths []string, untracked map[strin
 		Modules:           map[string]*ModSummary{},
 		TypeDetails:       map[string]TypeDetail{},
 		TestCovered:       map[string]bool{},
+		TestReachByTest:   map[string]TestSymbolReach{},
 		UntrackedFiles:    untracked,
 		cycleCache:        &moduleCycleCache{},
 	}

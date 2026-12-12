@@ -535,11 +535,14 @@ When the live index is partial, `project_info` and `get_diagnostics` report `ind
 | `get_call_graph` | BFS callers/callees with typed `direct` and in-module `interface_dispatch` edges |
 | `find_call_path` | Deterministic shortest call chains between two functions/methods with per-hop `file:line`, `edge_kind` (`direct`/`interface_dispatch`/`func_value`), and reverse-path hints |
 | `find_implementations` | `go/types.Implements` interface-to-type matrix, including test mocks |
-| `get_impact_analysis` | Kind-aware blast radius: implementations, test mocks, direct refs, composite literals, transitive callers, and test packages |
+| `get_impact_analysis` | Kind-aware blast radius: implementations, test mocks, direct refs, composite literals, transitive callers, test packages, and concrete `tests_to_run` names for `go test -run` |
+| `get_tests_for` | Static test reachability in both directions: production symbol to runnable test entries with deterministic shortest `path` and `file:line`, or test entry to the production symbols it reaches; `direction`, `depth`, `limit`/`offset` |
 | `get_change_impact` | Changed symbols for `base_ref` or the working tree, with bounded callers, implementations, exported/breaking API flags, concrete reaching tests, covering test packages, and untested changes; reuses the live snapshot and matches `goray impact --format json` |
 | `get_dead_code` | Unreferenced functions/methods with closed-world, interface, generated, module, and grouped filters |
 | `get_hotspots` | Rank funcs/files/types by risk, complexity, LOC, or fan-in; static test reachability and module/generated/untracked filters |
 | `get_function_body` | Source body, LOC, and cyclomatic complexity for funcs, methods, and type declarations; batched `symbol_ids` (max 10) and optional doc comments |
+
+Test reachability is retained at build time as a per-test symbol set behind `test_covered`. Each walk is capped at 5,000 nodes and each test records at most 2,000 production symbols; impact results cap concrete tests at 200. On this repository that mapping currently holds about 725 tests and 175k links (roughly 2.8 MiB of string headers plus map buckets). Test-to-symbol queries are map lookups; symbol-to-test queries are one bounded reverse walk. `get_tests_for` and `get_impact_analysis` paginate or truncate with explicit `truncated`/`tests_to_run_truncated` flags.
 
 ### Summary cache
 

@@ -12,7 +12,7 @@ func (t *toolset) impactAnalysis() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_impact_analysis",
 		Annotations: readOnlyAnnotations(),
-		Description: "Blast-radius analysis for a symbol or package: impacted callers, files, modules, and test packages. Prefers symbol_id; set package for package-scoped impact. Partial indexes add partial and excluded_packages because excluded callers can truncate the radius.",
+		Description: "Blast-radius analysis for a symbol or package: impacted callers, files, modules, test packages, and concrete tests_to_run that can be passed to go test -run. Prefers symbol_id; set package for package-scoped impact. Partial indexes add partial and excluded_packages because excluded callers can truncate the radius.",
 		InputSchema: object(map[string]any{
 			"symbol_id": propString("Target symbol ID, full Go identifier, or repository-relative shorthand"),
 			"package":   propString("Target relative package path (used if symbol_id is empty)"),

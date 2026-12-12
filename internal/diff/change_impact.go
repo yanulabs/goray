@@ -662,10 +662,9 @@ func enrichChangeImpact(change *ChangedSymbol, base, head *index.Index, opts Cha
 	}
 	impact, impactTruncated := boundedImpact(side, sym, opts)
 	change.Impact = impact
-	tests, reachTruncated := side.ReachingTests(sym.ID, index.DefaultTestReachDepth)
-	change.Tests = nonNilTests(tests)
-	change.Truncated = impactTruncated || reachTruncated
-	change.Untested = len(tests) == 0
+	change.Tests = nonNilTests(impact.TestsToRun)
+	change.Truncated = impactTruncated || impact.TestsToRunTruncated
+	change.Untested = len(change.Tests) == 0
 }
 
 func boundedImpact(side *index.Index, sym *index.Symbol, opts ChangeImpactOptions) (index.Impact, bool) {
