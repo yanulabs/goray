@@ -82,10 +82,11 @@ Keep commits focused. Explain why in the body when the behavior is subtle.
 Releases use Semantic Versioning and are published from annotated tags.
 
 1. Update `CHANGELOG.md`.
-2. Run `make verify`.
-3. Validate the release configuration with `make release-check`.
-4. Commit the release preparation.
-5. Create and push an annotated tag:
+2. Update the supported-versions table in `SECURITY.md` when the release starts a new minor line.
+3. Run `make verify`.
+4. Validate the release configuration with `make release-check`.
+5. Commit the release preparation.
+6. Create and push an annotated tag:
 
    ```sh
    git tag -a v0.1.0 -m "goray v0.1.0"
@@ -95,7 +96,7 @@ Releases use Semantic Versioning and are published from annotated tags.
 
 Pushing a `v*` tag runs `.github/workflows/release.yml`, which verifies the tree and publishes GoReleaser archives and `checksums.txt` for Linux, macOS, and Windows on amd64/arm64. It then generates `Formula/goray.rb` with `scripts/homebrew-formula`, publishes it to [`yanulabs/homebrew-tap`](https://github.com/yanulabs/homebrew-tap), and audits the published formula on macOS.
 
-The Homebrew step requires the `HOMEBREW_TAP_GITHUB_TOKEN` repository secret: a fine-grained personal access token with `Contents: Read and write` access to the tap repository only. The default `GITHUB_TOKEN` is scoped to this repository and cannot push to another one. Configure the secret before pushing a release tag; without it, the release fails while publishing the formula.
+The Homebrew step requires the `HOMEBREW_TAP_GITHUB_TOKEN` repository secret: a fine-grained personal access token with `Contents: Read and write` access to the tap repository only. The default `GITHUB_TOKEN` is scoped to this repository and cannot push to another one. If the secret is missing, the release still succeeds with a warning but skips the tap publish and the macOS formula audit; publish `Formula/goray.rb` manually or add the secret and rerun the failed job.
 
 ## Reporting security issues
 

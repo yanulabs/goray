@@ -16,6 +16,8 @@ jobs:
   release:
     name: Publish release artifacts
     runs-on: ubuntu-latest
+    outputs:
+      homebrew_published: ${{ steps.homebrew.outputs.published }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,9 +41,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish Homebrew formula
+        id: homebrew
         env:
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
+          if [ -z "${HOMEBREW_TAP_GITHUB_TOKEN:-}" ]; then
+            echo "::warning title=Homebrew tap not updated::HOMEBREW_TAP_GITHUB_TOKEN is not configured. Add the secret or publish Formula/goray.rb manually."
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           formula="$(mktemp)"
           go run ./scripts/homebrew-formula \
             -checksums dist/checksums.txt \
@@ -56,16 +65,19 @@ jobs:
           git -C "$tap" add Formula/goray.rb
           if git -C "$tap" diff --cached --quiet; then
             echo "Homebrew formula is already up to date"
+            echo "published=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git -C "$tap" commit -m "goray ${GITHUB_REF_NAME}"
           git -C "$tap" push \
             "https://x-access-token:${HOMEBREW_TAP_GITHUB_TOKEN}@github.com/yanulabs/homebrew-tap.git" \
             HEAD:main
+          echo "published=true" >> "$GITHUB_OUTPUT"
 
   brew-audit:
     name: Audit Homebrew formula
     needs: release
+    if: needs.release.outputs.homebrew_published == 'true'
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
