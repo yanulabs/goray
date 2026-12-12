@@ -569,9 +569,9 @@ func Leaf() int {
 }
 
 func TestResolvePath(t *testing.T) {
+	isolateCacheHome(t)
 	project := t.TempDir()
 	writeCacheModule(t, project, map[string]string{})
-	t.Setenv("GORAY_DB", "")
 	path, err := ResolvePath(project, "")
 	if err != nil {
 		t.Fatal(err)
@@ -584,8 +584,9 @@ func TestResolvePath(t *testing.T) {
 	if path, err := ResolvePath(project, ""); err != nil || path != ":memory:" {
 		t.Fatalf("env path = %q (%v)", path, err)
 	}
-	if path, err := ResolvePath(project, "/tmp/custom.db"); err != nil || path != "/tmp/custom.db" {
-		t.Fatalf("flag path = %q (%v)", path, err)
+	flagPath := filepath.Join(t.TempDir(), "custom.db")
+	if path, err := ResolvePath(project, flagPath); err != nil || path != flagPath {
+		t.Fatalf("flag path = %q (%v), want %q", path, err, flagPath)
 	}
 }
 
@@ -940,9 +941,7 @@ func TestDefaultPathResolvesSymlinks(t *testing.T) {
 }
 
 func TestDefaultPathReadableName(t *testing.T) {
-	cacheRoot := t.TempDir()
-	t.Setenv("XDG_CACHE_HOME", cacheRoot)
-	t.Setenv("HOME", cacheRoot)
+	isolateCacheHome(t)
 
 	root := filepath.Join(t.TempDir(), "My Repo_v1.2!!!")
 	if err := os.MkdirAll(root, 0o755); err != nil {

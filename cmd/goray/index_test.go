@@ -363,7 +363,19 @@ func TestIndexWorkspaceHonorsCustomGOWORK(t *testing.T) {
 
 	workDir := t.TempDir()
 	custom := filepath.Join(workDir, "custom.work")
-	body := "go 1.23\n\nuse (\n\t" + filepath.ToSlash(alpha) + "\n\t" + filepath.ToSlash(beta) + "\n)\n"
+	// Relative go.work use paths are resolved against the workspace file's
+	// directory. Absolute paths with forward slashes are not normalized by the
+	// Go command on Windows, which would make the modules unreachable for go
+	// list even though they are listed in the workspace.
+	relAlpha, err := filepath.Rel(workDir, alpha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relBeta, err := filepath.Rel(workDir, beta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := "go 1.23\n\nuse (\n\t" + filepath.ToSlash(relAlpha) + "\n\t" + filepath.ToSlash(relBeta) + "\n)\n"
 	writeTestFile(t, custom, body)
 	t.Setenv("GOWORK", custom)
 

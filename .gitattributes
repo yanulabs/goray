@@ -1,2 +1,6 @@
 # The single-file report is a generated Vite build committed for Node-free Go builds.
 internal/render/dist/** linguist-generated=true -diff
+
+# Formula golden files are compared byte-for-byte after LF normalization.
+scripts/homebrew-formula/testdata/*.rb text eol=lf
+scripts/homebrew-formula/testdata/*.txt text eol=lf

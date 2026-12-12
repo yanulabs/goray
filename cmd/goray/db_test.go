@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -30,7 +31,13 @@ func TestMain(m *testing.M) {
 
 func holdCmdLock(path string) {
 	ctx := context.Background()
-	dsn := (&url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=rw"}).String()
+	// A Windows drive path needs a leading slash in a file URL:
+	// C:/cache.db becomes file:///C:/cache.db.
+	slash := filepath.ToSlash(path)
+	if !strings.HasPrefix(slash, "/") {
+		slash = "/" + slash
+	}
+	dsn := (&url.URL{Scheme: "file", Path: slash, RawQuery: "mode=rw"}).String()
 	connector, err := modernsqlite.NewConnector(dsn)
 	if err != nil {
 		os.Exit(3)
@@ -85,9 +92,7 @@ func startCmdLockHolder(t *testing.T, path string) {
 
 func setupDBModule(t *testing.T, module string) (string, string, string) {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("GORAY_DB", "")
+	isolateCLIEnv(t)
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module "+module+"\n\ngo 1.23\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -229,9 +234,7 @@ func TestDBRmTargets(t *testing.T) {
 }
 
 func TestDBRmExplicitWithoutModule(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("GORAY_DB", "")
+	isolateCLIEnv(t)
 	noModule := t.TempDir()
 
 	dbPath := filepath.Join(t.TempDir(), "explicit.db")
@@ -260,17 +263,27 @@ func TestDBRmLockProtection(t *testing.T) {
 	}
 	mustExist(t, working)
 
-	code, _, errOut = runDBCli(t, "db", "rm", "--force", root)
-	if code != 0 {
-		t.Fatalf("forced exit %d: %s", code, errOut)
-	}
-	mustNotExist(t, working)
+	t.Run("forced removal", func(t *testing.T) {
+		code, _, errOut := runDBCli(t, "db", "rm", "--force", root)
+		if runtime.GOOS == "windows" {
+			// Windows refuses to unlink a file another process has open, even
+			// with --force. The removal must still report a clear in-use
+			// error instead of a raw sharing violation.
+			if code != 1 || !strings.Contains(errOut, "in use by another process") {
+				t.Fatalf("forced exit %d, err %q", code, errOut)
+			}
+			mustExist(t, working)
+			t.Skip("Windows cannot unlink an open SQLite database")
+		}
+		if code != 0 {
+			t.Fatalf("forced exit %d: %s", code, errOut)
+		}
+		mustNotExist(t, working)
+	})
 }
 
 func TestDBPruneCLI(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("GORAY_DB", "")
+	isolateCLIEnv(t)
 
 	makeModule := func(module string) (root, working string) {
 		root = t.TempDir()

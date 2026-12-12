@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -198,19 +199,36 @@ func TestRemoveDBLockProtection(t *testing.T) {
 		t.Fatalf("locked DB was removed: %v", err)
 	}
 
-	result, err := RemoveDB(working, RemoveOptions{Force: true})
-	if err != nil || !result.Removed {
-		t.Fatalf("forced remove = %+v (%v)", result, err)
-	}
-	if _, err := os.Stat(working); !os.IsNotExist(err) {
-		t.Fatalf("forced remove left the DB: %v", err)
-	}
+	t.Run("forced removal", func(t *testing.T) {
+		result, err := RemoveDB(working, RemoveOptions{Force: true})
+		if runtime.GOOS == "windows" {
+			// Windows refuses to unlink a file another process has open, even
+			// with Force. It must still report a clear in-use error rather
+			// than a raw sharing violation.
+			if err == nil || !strings.Contains(err.Error(), "in use by another process") {
+				t.Fatalf("forced remove = %+v (%v)", result, err)
+			}
+			if _, err := os.Stat(working); err != nil {
+				t.Fatalf("forced remove left no DB? %v", err)
+			}
+			t.Skip("Windows cannot unlink an open SQLite database")
+		}
+		if err != nil || !result.Removed {
+			t.Fatalf("forced remove = %+v (%v)", result, err)
+		}
+		if _, err := os.Stat(working); !os.IsNotExist(err) {
+			t.Fatalf("forced remove left the DB: %v", err)
+		}
+	})
 }
 
 func TestPruneOrphanWorktreesOnly(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "localappdata"))
+	t.Setenv("APPDATA", filepath.Join(home, "appdata"))
 	cacheBase, err := os.UserCacheDir()
 	if err != nil {
 		t.Fatal(err)
