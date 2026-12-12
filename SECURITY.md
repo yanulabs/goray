@@ -6,7 +6,7 @@ Security fixes are provided for the latest released minor line.
 
 | Version | Supported |
 | --- | --- |
-| 0.1.x | Yes |
+| 0.4.x | Yes |
 | Older | No |
 
 ## Reporting a vulnerability
