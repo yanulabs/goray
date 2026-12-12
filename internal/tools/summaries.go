@@ -58,7 +58,7 @@ func (t *toolset) listStaleSummaries() mcp.Tool {
 			"module":       propString("Optional module name"),
 			"package":      propString("Optional exact package path"),
 			"state":        propEnum("Optional sync state", "missing", "hard_stale", "soft_stale"),
-			"limit":        propInt("Max results (default 50, max 200)"),
+			"limit":        propIntRange("Max results (default 50, max 200)", 200),
 			"include_dead": propBool("Include dead functions/methods (default false)"),
 		}),
 		Run: func(ctx context.Context, args map[string]any) (string, bool) {
@@ -68,9 +68,20 @@ func (t *toolset) listStaleSummaries() mcp.Tool {
 			}
 			pkgPath := packageArg(args)
 			module := strings.TrimPrefix(moduleArg(args), "mod:")
-			if pkgPath != "" {
+			if pkgPath != "" || module != "" {
 				if idx, err := t.src.Wait(ctx); err == nil {
-					if resolved, ok := idx.ResolvePackage(pkgPath); ok {
+					if raw := moduleArg(args); raw != "" {
+						resolved, err := resolveModuleFilter(idx, raw)
+						if err != nil {
+							return err.Error(), true
+						}
+						module = resolved
+					}
+					if pkgPath != "" {
+						resolved, err := resolvePackageFilter(idx, pkgPath)
+						if err != nil {
+							return err.Error(), true
+						}
 						pkgPath = resolved
 					}
 				}
@@ -104,7 +115,7 @@ func (t *toolset) getSummaryContext() mcp.Tool {
 		InputSchema: object(map[string]any{
 			"symbol_id":  propString("Canonical symbol ID (including mod:/pkg:/file: summary targets), full Go identifier, or repository-relative shorthand (single-symbol mode)"),
 			"symbol_ids": map[string]any{"type": "array", "maxItems": 25, "items": map[string]any{"type": "string"}, "description": "Batch symbol or canonical mod:/pkg:/file: IDs in any accepted identifier form (max 25)"},
-			"max_chars":  propInt("Batch output budget in characters (default 40000)"),
+			"max_chars":  propIntMin("Batch output budget in characters (default 40000)", 1),
 		}),
 		Run: t.indexedCtx(func(t *toolset, ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
 			if t.summaries == nil {
@@ -369,7 +380,17 @@ func (t *toolset) getSummaryCoverage() mcp.Tool {
 			if t.summaries == nil {
 				return "summary cache is unavailable", true
 			}
-			coverage, err := t.summaries.Coverage(ctx, strings.TrimPrefix(moduleArg(args), "mod:"))
+			module := strings.TrimPrefix(moduleArg(args), "mod:")
+			if raw := moduleArg(args); raw != "" {
+				if idx, err := t.src.Wait(ctx); err == nil {
+					resolved, err := resolveModuleFilter(idx, raw)
+					if err != nil {
+						return err.Error(), true
+					}
+					module = resolved
+				}
+			}
+			coverage, err := t.summaries.Coverage(ctx, module)
 			if err != nil {
 				return err.Error(), true
 			}

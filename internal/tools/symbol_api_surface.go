@@ -166,8 +166,8 @@ func (t *toolset) apiSurface() mcp.Tool {
 		InputSchema: object(map[string]any{
 			"package":           propString("Relative package path (e.g. modules/payments) or full import path"),
 			"include_generated": propBool("Include symbols from generated files (default: false)"),
-			"limit":             propInt("Max symbols per page (default: 100; 0 = unlimited)"),
-			"offset":            propInt("Pagination offset (default: 0)"),
+			"limit":             propIntMin("Max symbols per page (default: 100; 0 = unlimited)", 0),
+			"offset":            propIntMin("Pagination offset (default: 0)", 0),
 			"kind":              propEnum("Optional symbol kind filter", "interface", "type", "func", "const", "var"),
 		}, "package"),
 		Run: t.indexedCtx(func(t *toolset, ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
@@ -175,9 +175,9 @@ func (t *toolset) apiSurface() mcp.Tool {
 			if arg == "" {
 				return packageRequiredErrorPayload(idx), true
 			}
-			pkg, ok := idx.ResolvePackage(arg)
-			if !ok {
-				return "package not found: " + arg, true
+			pkg, err := resolvePackageFilter(idx, arg)
+			if err != nil {
+				return err.Error(), true
 			}
 			info := idx.Packages[pkg]
 			includeGenerated := boolArg(args, "include_generated", false)

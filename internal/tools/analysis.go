@@ -16,7 +16,7 @@ func (t *toolset) impactAnalysis() mcp.Tool {
 		InputSchema: object(map[string]any{
 			"symbol_id": propString("Target symbol ID, full Go identifier, or repository-relative shorthand"),
 			"package":   propString("Target relative package path (used if symbol_id is empty)"),
-			"depth":     propInt("Max traversal depth (default: 3)"),
+			"depth":     propIntMin("Max traversal depth (default: 3)", 1),
 		}),
 		Run: t.indexed(func(t *toolset, idx *index.Index, args map[string]any) (string, bool) {
 			depth := intArg(args, "depth", 3)
@@ -35,9 +35,9 @@ func (t *toolset) impactAnalysis() mcp.Tool {
 				}{Impact: idx.ImpactBySymbol(sym, depth), IndexState: t.src.Status().IndexState}
 				return render.JSON(out), false
 			case pkgArg != "":
-				pkg, ok := idx.ResolvePackage(pkgArg)
-				if !ok {
-					return "package or module not found: " + pkgArg, true
+				pkg, err := resolvePackageFilter(idx, pkgArg)
+				if err != nil {
+					return err.Error(), true
 				}
 				out := struct {
 					index.Impact

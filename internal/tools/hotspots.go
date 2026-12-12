@@ -1,7 +1,7 @@
 package tools
 
 import (
-	"strings"
+	"fmt"
 
 	"github.com/yanulabs/goray/internal/index"
 	"github.com/yanulabs/goray/internal/mcp"
@@ -16,11 +16,11 @@ func (t *toolset) hotspots() mcp.Tool {
 		InputSchema: object(map[string]any{
 			"target":            propEnum("Ranking target: func, file, or type (default: func)", "func", "file", "type"),
 			"sort_by":           propEnum("Sort key: risk, complexity, loc, or fan_in (default: risk)", "risk", "complexity", "loc", "fan_in"),
-			"limit":             propInt("Max items (default: 20, max: 100)"),
+			"limit":             propIntRange("Max items (default: 20, max: 100)", 100),
 			"module":            propString("Restrict to one module group"),
 			"exclude_modules":   map[string]any{"type": "array", "items": propString("Module group to exclude"), "description": "Module groups to exclude"},
-			"min_complexity":    propInt("Minimum cyclomatic complexity"),
-			"min_loc":           propInt("Minimum lines of code"),
+			"min_complexity":    propIntMin("Minimum cyclomatic complexity", 0),
+			"min_loc":           propIntMin("Minimum lines of code", 0),
 			"include_generated": propBool("Include generated files/symbols (default: false)"),
 			"tracked_only":      propBool("Exclude git-untracked files/symbols (default: false)"),
 			"untested_only":     propBool("Only production functions unreachable from tests (target: func only)"),
@@ -46,10 +46,22 @@ func (t *toolset) hotspots() mcp.Tool {
 			if limit > 100 {
 				limit = 100
 			}
+			module, err := resolveModuleFilter(idx, moduleArg(args))
+			if err != nil {
+				return err.Error(), true
+			}
+			excludeModules := strListArg(args, "exclude_modules")
+			for i, excluded := range excludeModules {
+				resolved, err := resolveModuleFilter(idx, excluded)
+				if err != nil {
+					return fmt.Sprintf("exclude_modules[%d]: %v", i, err), true
+				}
+				excludeModules[i] = resolved
+			}
 			opts := index.HotspotOptions{
 				Target: target, SortBy: sortBy, Limit: limit,
-				Module:           strings.TrimPrefix(moduleArg(args), "mod:"),
-				ExcludeModules:   strListArg(args, "exclude_modules"),
+				Module:           module,
+				ExcludeModules:   excludeModules,
 				MinComplexity:    intArg(args, "min_complexity", 0),
 				MinLoc:           intArg(args, "min_loc", 0),
 				IncludeGenerated: boolArg(args, "include_generated", false),

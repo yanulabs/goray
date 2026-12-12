@@ -145,7 +145,8 @@ func toolMapWithSummaries(t *testing.T, idx *index.Index, summaries Summaries) m
 
 func TestSummaryCoverageAcceptsModPrefix(t *testing.T) {
 	summaries := &recordingSummaries{}
-	tools := toolMapWithSummaries(t, &index.Index{}, summaries)
+	idx := &index.Index{Modules: map[string]*index.ModSummary{"alpha": {Name: "alpha"}}}
+	tools := toolMapWithSummaries(t, idx, summaries)
 	for _, module := range []any{"mod:alpha", "alpha"} {
 		text, failed := tools["get_summary_coverage"].Run(context.Background(), map[string]any{"module": module})
 		if failed {

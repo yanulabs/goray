@@ -391,3 +391,54 @@ func TestSendFallsBackToInternalError(t *testing.T) {
 		t.Fatalf("fallback error code = %d, want -32603", code)
 	}
 }
+
+func TestToolCallValidatesArguments(t *testing.T) {
+	var ran atomic.Int64
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"validated","arguments":{"symbol_id":"x","limit":"abc"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"validated","arguments":{"symbol_id":"x","mode":"sideways"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"validated","arguments":{"symbol_id":"x","limt":2}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"validated","arguments":{"symbol_id":"x","limit":2,"mode":"fast"}}}`,
+	}, "\n")
+
+	var out bytes.Buffer
+	srv := NewServer(strings.NewReader(input), &out, []Tool{{
+		Name: "validated",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"symbol_id": map[string]any{"type": "string"},
+				"limit":     map[string]any{"type": "integer"},
+				"mode":      map[string]any{"type": "string", "enum": []string{"fast", "slow"}},
+			},
+			"required": []string{"symbol_id"},
+		},
+		Run: func(context.Context, map[string]any) (string, bool) {
+			ran.Add(1)
+			return "ran", false
+		},
+	}})
+	if err := srv.Serve(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	responses := decodeResponses(t, out.String())
+	for id, parameter := range map[string]string{"1": `"limit"`, "2": `"mode"`, "3": `"limt"`} {
+		result := resultOf(t, responses[id])
+		if result["isError"] != true {
+			t.Fatalf("response %s isError = %v", id, result["isError"])
+		}
+		content := result["content"].([]any)
+		text := content[0].(map[string]any)["text"].(string)
+		if !strings.Contains(text, "invalid arguments for validated") || !strings.Contains(text, parameter) {
+			t.Fatalf("response %s text = %q, want parameter %s", id, text, parameter)
+		}
+	}
+	valid := resultOf(t, responses["4"])
+	if valid["isError"] != false {
+		t.Fatalf("valid call isError = %v", valid["isError"])
+	}
+	if ran.Load() != 1 {
+		t.Fatalf("handler ran %d times, want 1", ran.Load())
+	}
+}

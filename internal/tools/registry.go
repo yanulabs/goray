@@ -311,6 +311,18 @@ func propInt(desc string) map[string]any {
 	return map[string]any{"type": "integer", "description": desc}
 }
 
+func propIntMin(desc string, minimum int) map[string]any {
+	prop := propInt(desc)
+	prop["minimum"] = minimum
+	return prop
+}
+
+func propIntRange(desc string, maximum int) map[string]any {
+	prop := propIntMin(desc, 1)
+	prop["maximum"] = maximum
+	return prop
+}
+
 func propBool(desc string) map[string]any {
 	return map[string]any{"type": "boolean", "description": desc}
 }

@@ -18,10 +18,14 @@ func (t *toolset) lookupSymbol() mcp.Tool {
 		InputSchema: object(map[string]any{
 			"symbol_id": propString("Symbol ID, full Go identifier, repository-relative shorthand, name, or substring"),
 			"kind":      propEnum("Optional symbol kind", "func", "method", "interface", "struct", "type", "var", "const", "field"),
-			"limit":     propInt("Max results (default: 25)"),
+			"limit":     propIntMin("Max results (default: 25)", 1),
 		}, "symbol_id"),
 		Run: t.indexedCtx(func(t *toolset, ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
-			symbols := idx.Resolve(symbolArg(args), strArg(args, "kind", ""), intArg(args, "limit", 25))
+			query := symbolArg(args)
+			if query == "" {
+				return "provide a non-empty 'symbol_id' (aliases: symbol, query, id)", true
+			}
+			symbols := idx.Resolve(query, strArg(args, "kind", ""), intArg(args, "limit", 25))
 			type hit struct {
 				*index.Symbol
 				XRefCount        int             `json:"xref_count"`
