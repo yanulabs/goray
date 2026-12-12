@@ -2,7 +2,6 @@ package tools
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/yanulabs/goray/internal/index"
@@ -17,8 +16,8 @@ func (t *toolset) references() mcp.Tool {
 		Description: "All type-checked references to a symbol, including caller function and file:line. Supports pagination plus test, module, and package filters. Accepts canonical IDs, full Go identifiers, and repository-relative shorthands.",
 		InputSchema: object(map[string]any{
 			"symbol_id":     propString("Symbol ID, full Go identifier, or repository-relative shorthand"),
-			"limit":         propInt("Max references per page (default: 100)"),
-			"offset":        propInt("Pagination offset (default: 0)"),
+			"limit":         propIntMin("Max references per page (default: 100)", 1),
+			"offset":        propIntMin("Pagination offset (default: 0)", 0),
 			"include_tests": propBool("Include *_test.go references (default: true)"),
 			"module":        propString("Optional module filter for the referencing package"),
 			"package":       propString("Optional package filter for the referencing package"),
@@ -28,19 +27,15 @@ func (t *toolset) references() mcp.Tool {
 			if err != nil {
 				return symbolErrorPayload(err), true
 			}
-			moduleFilter := ""
-			if raw := moduleArg(args); raw != "" {
-				resolved, ok := idx.ResolveModule(raw)
-				if !ok {
-					return fmt.Sprintf("module %q not found; available: %s", raw, strings.Join(idx.SortedModuleNames(), ", ")), true
-				}
-				moduleFilter = resolved
+			moduleFilter, err := resolveModuleFilter(idx, moduleArg(args))
+			if err != nil {
+				return err.Error(), true
 			}
 			packageFilter := ""
 			if raw := packageArg(args); raw != "" {
-				resolved, ok := idx.ResolvePackage(raw)
-				if !ok {
-					return "package not found: " + raw, true
+				resolved, err := resolvePackageFilter(idx, raw)
+				if err != nil {
+					return err.Error(), true
 				}
 				packageFilter = resolved
 			}
@@ -104,8 +99,8 @@ func (t *toolset) callGraph() mcp.Tool {
 		InputSchema: object(map[string]any{
 			"symbol_id":                  propString("Function/method ID, full Go identifier, or repository-relative shorthand"),
 			"direction":                  propEnum("Default: both", "callers", "callees", "both"),
-			"depth":                      propInt("Max depth (default: 2)"),
-			"limit":                      propInt("Max nodes (default: 80)"),
+			"depth":                      propIntMin("Max depth (default: 2)", 1),
+			"limit":                      propIntMin("Max nodes (default: 80)", 1),
 			"include_interface_dispatch": propBool("Include in-module interface dispatch edges (default: true)"),
 		}, "symbol_id"),
 		Run: t.indexed(func(t *toolset, idx *index.Index, args map[string]any) (string, bool) {

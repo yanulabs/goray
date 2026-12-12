@@ -1,6 +1,9 @@
 package tools
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/yanulabs/goray/internal/index"
 	"github.com/yanulabs/goray/internal/mcp"
 	"github.com/yanulabs/goray/internal/render"
@@ -15,7 +18,7 @@ func (t *toolset) explainDependency() mcp.Tool {
 			"from":          propString("Source module name or package path"),
 			"to":            propString("Target module name or package path"),
 			"include_tests": propBool("Include *_test.go imports and usages (default: false)"),
-			"limit":         propInt("Max symbol usage sites (default: unlimited)"),
+			"limit":         propIntMin("Max symbol usage sites (default: unlimited)", 0),
 		}, "from", "to"),
 		Run: t.indexed(func(t *toolset, idx *index.Index, args map[string]any) (string, bool) {
 			from := strArg(args, "from", "")
@@ -30,7 +33,12 @@ func (t *toolset) explainDependency() mcp.Tool {
 				intArg(args, "limit", 0),
 			)
 			if err != nil {
-				return err.Error(), true
+				message := err.Error()
+				if strings.Contains(message, "not found") {
+					message = fmt.Sprintf("%s; available packages: %s; available modules: %s",
+						message, strings.Join(availablePackageNames(idx), ", "), strings.Join(availableModuleNames(idx), ", "))
+				}
+				return message, true
 			}
 			out := struct {
 				index.DependencyExplanation

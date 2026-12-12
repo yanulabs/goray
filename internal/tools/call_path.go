@@ -14,8 +14,8 @@ func (t *toolset) findCallPath() mcp.Tool {
 		InputSchema: object(map[string]any{
 			"from":                       propString("Source function/method ID, full Go identifier, or repository-relative shorthand"),
 			"to":                         propString("Target function/method ID, full Go identifier, or repository-relative shorthand"),
-			"max_depth":                  propInt("Max hops (default: 8, max: 20)"),
-			"max_paths":                  propInt("Max shortest paths to return (default: 3, max: 10)"),
+			"max_depth":                  propIntRange("Max hops (default: 8, max: 20)", 20),
+			"max_paths":                  propIntRange("Max shortest paths to return (default: 3, max: 10)", 10),
 			"include_interface_dispatch": propBool("Include in-module interface dispatch edges (default: true)"),
 		}, "from", "to"),
 		Run: t.indexed(func(t *toolset, idx *index.Index, args map[string]any) (string, bool) {

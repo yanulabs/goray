@@ -295,12 +295,12 @@ func TestSymbolToolInvalidArgumentPayloads(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{args: map[string]any{"package": "missing"}, want: "package not found: missing"},
+		{args: map[string]any{"package": "missing"}, want: "package not found: missing; available:"},
 		{args: map[string]any{"package": "modules/alpha", "kind": "struct"}, want: "invalid kind: struct"},
 	} {
 		text, failed := api.Run(context.Background(), test.args)
-		if !failed || text != test.want {
-			t.Fatalf("api error = %q failed=%v, want %q", text, failed, test.want)
+		if !failed || !strings.HasPrefix(text, test.want) {
+			t.Fatalf("api error = %q failed=%v, want prefix %q", text, failed, test.want)
 		}
 	}
 }

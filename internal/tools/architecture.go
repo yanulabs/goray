@@ -20,7 +20,7 @@ func (t *toolset) codebaseMap() mcp.Tool {
 			"format":       propEnum("Output format (default: markdown)", t.formats.CodebaseMapFormats()...),
 			"detail":       propEnum("Output detail (default: compact)", "compact", "full"),
 			"summary_only": propBool("Return only the module scorecard and payload metadata (default: false)"),
-			"top_modules":  propInt("Max modules in compact output, sorted by sort_by (default: 15; 0 = all)"),
+			"top_modules":  propIntMin("Max modules in compact output, sorted by sort_by (default: 15; 0 = all)", 0),
 			"sort_by":      propEnum("Compact module ordering", "prod_loc", "fan_in", "fan_out"),
 			"tracked_only": propBool("Exclude git-untracked files and modules (default: false)"),
 		}),
@@ -106,11 +106,17 @@ func (t *toolset) moduleOverview() mcp.Tool {
 			if boolArg(args, "tracked_only", false) {
 				idx = idx.TrackedView()
 			}
-			name, ok := idx.ResolveModule(moduleArg(args))
-			if !ok {
-				return fmt.Sprintf("module %q not found; available: %s", moduleArg(args), strings.Join(idx.SortedModuleNames(), ", ")), true
+			name, err := resolveModuleFilter(idx, moduleArg(args))
+			if err != nil {
+				return err.Error(), true
+			}
+			if name == "" {
+				return fmt.Sprintf("module %q not found; available: %s", moduleArg(args), strings.Join(availableModuleNames(idx), ", ")), true
 			}
 			summary := idx.Modules[name]
+			if summary == nil {
+				return fmt.Sprintf("module %q not found; available: %s", moduleArg(args), strings.Join(availableModuleNames(idx), ", ")), true
+			}
 			detail := strArg(args, "detail", "compact")
 			switch detail {
 			case "compact":
@@ -176,7 +182,7 @@ func (t *toolset) dependencyGraph() mcp.Tool {
 		InputSchema: object(map[string]any{
 			"package":   propString("Optional package path or module name"),
 			"direction": propEnum("Traversal direction (default: out)", "out", "in", "both"),
-			"depth":     propInt("BFS max depth (default: 2)"),
+			"depth":     propIntMin("BFS max depth (default: 2)", 1),
 			"format":    propEnum("Output format (default: json)", t.formats.GraphFormats()...),
 		}),
 		Run: t.indexed(func(t *toolset, idx *index.Index, args map[string]any) (string, bool) {
@@ -193,9 +199,10 @@ func (t *toolset) dependencyGraph() mcp.Tool {
 				return out, false
 			}
 
-			pkg, ok := idx.ResolvePackage(root)
-			if !ok {
-				return "package or module not found: " + root, true
+			pkg, err := resolvePackageFilter(idx, root)
+			if err != nil {
+				return fmt.Sprintf("package or module not found: %s; available packages: %s; available modules: %s",
+					root, strings.Join(availablePackageNames(idx), ", "), strings.Join(availableModuleNames(idx), ", ")), true
 			}
 			graph := idx.DependencyGraph(pkg, strArg(args, "direction", "out"), intArg(args, "depth", 2))
 			out, ok := t.formats.RenderGraph(format, graph)

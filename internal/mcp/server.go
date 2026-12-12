@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -189,6 +190,10 @@ func (s *Server) callTool(ctx context.Context, req Request, notification bool, w
 	tool, ok := s.byName[call.Name]
 	if !ok {
 		s.reply(notification, req.ID, toolResult("unknown tool: "+call.Name, true))
+		return
+	}
+	if err := ValidateArguments(tool.InputSchema, call.Arguments); err != nil {
+		s.reply(notification, req.ID, toolResult(fmt.Sprintf("invalid arguments for %s: %v", call.Name, err), true))
 		return
 	}
 

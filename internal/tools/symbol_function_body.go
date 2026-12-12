@@ -23,7 +23,7 @@ func (t *toolset) functionBody() mcp.Tool {
 			"symbol_id":   propString("Function, method, or type declaration ID (single-symbol mode)"),
 			"symbol_ids":  map[string]any{"type": "array", "maxItems": 10, "items": map[string]any{"type": "string"}, "description": "Batch symbol IDs (max 10, character-budgeted)"},
 			"include_doc": propBool("Include the leading doc comment (default: false)"),
-			"max_chars":   propInt("Batch output budget in characters (default 40000)"),
+			"max_chars":   propIntMin("Batch output budget in characters (default 40000)", 1),
 		}),
 		Run: t.indexedCtx(func(t *toolset, ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
 			id := symbolArg(args)
