@@ -169,16 +169,19 @@ type reportRecentProject struct {
 // lets the header show the new root and its initializing/rebuilding progress
 // while the previous graph remains on screen.
 type reportProjectState struct {
-	RootDir         string                `json:"root_dir"`
-	Workspace       bool                  `json:"workspace"`
-	IndexState      index.State           `json:"index_state"`
-	Indexing        bool                  `json:"indexing"`
-	Ready           bool                  `json:"ready"`
-	ModulePath      string                `json:"module_path,omitempty"`
-	LastError       string                `json:"last_error,omitempty"`
-	SwitchEnabled   bool                  `json:"switch_enabled"`
-	PreviousRootDir string                `json:"previous_root_dir,omitempty"`
-	Recent          []reportRecentProject `json:"recent"`
+	RootDir          string                  `json:"root_dir"`
+	Workspace        bool                    `json:"workspace"`
+	IndexState       index.State             `json:"index_state"`
+	Indexing         bool                    `json:"indexing"`
+	Ready            bool                    `json:"ready"`
+	ModulePath       string                  `json:"module_path,omitempty"`
+	LastError        string                  `json:"last_error,omitempty"`
+	CacheError       string                  `json:"cache_error,omitempty"`
+	CacheFailures    int                     `json:"cache_failures,omitempty"`
+	CacheQuarantined []cache.QuarantineEvent `json:"cache_quarantined,omitempty"`
+	SwitchEnabled    bool                    `json:"switch_enabled"`
+	PreviousRootDir  string                  `json:"previous_root_dir,omitempty"`
+	Recent           []reportRecentProject   `json:"recent"`
 }
 
 type reportHandlerOptions struct {
@@ -282,7 +285,11 @@ func (s staticReportProjectSource) ReportProject() (*index.Store, *cache.Cache, 
 }
 
 func (s staticReportProjectSource) ReportProjectState() reportProjectState {
-	return projectStateFromStore(s.store)
+	state := projectStateFromStore(s.store)
+	if s.summaries != nil {
+		state.CacheQuarantined = s.summaries.Quarantined()
+	}
+	return state
 }
 
 // projectStateFromStore is the read-only fallback for embedders and tests that
@@ -299,7 +306,9 @@ func projectStateFromStore(store *index.Store) reportProjectState {
 	return reportProjectState{
 		RootDir: status.RootDir, Workspace: status.Workspace,
 		IndexState: status.IndexState, Indexing: status.Indexing, Ready: status.Ready,
-		ModulePath: status.ModulePath, LastError: status.LastError, Recent: recent,
+		ModulePath: status.ModulePath, LastError: status.LastError,
+		CacheError: status.CacheError, CacheFailures: status.CacheFailures,
+		Recent: recent,
 	}
 }
 

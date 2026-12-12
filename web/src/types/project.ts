@@ -14,6 +14,13 @@ export interface RecentProject {
   workspace: boolean;
 }
 
+export interface CacheQuarantineEvent {
+  database: string;
+  path: string;
+  quarantined_path: string;
+  reason: string;
+}
+
 export interface ProjectInfo {
   root_dir: string;
   workspace: boolean;
@@ -22,6 +29,9 @@ export interface ProjectInfo {
   ready: boolean;
   module_path?: string;
   last_error?: string;
+  cache_error?: string;
+  cache_failures?: number;
+  cache_quarantined?: CacheQuarantineEvent[];
   switch_enabled: boolean;
   previous_root_dir?: string;
   recent: RecentProject[];

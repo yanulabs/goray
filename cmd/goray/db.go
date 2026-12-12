@@ -63,7 +63,7 @@ func parseDBArgs(args []string) (dbOptions, error) {
 	return opts, err
 }
 
-func runDB(args []string, stdout io.Writer) error {
+func runDB(args []string, stdout, stderr io.Writer) error {
 	opts, err := parseDBArgs(args)
 	if err != nil {
 		return err
@@ -116,6 +116,7 @@ func runDB(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("open summary cache: %w", err)
 	}
+	printCacheQuarantine(stderr, summaries)
 	stats, statsErr := summaries.Stats(context.Background())
 	closeErr := summaries.Close()
 	if statsErr != nil {

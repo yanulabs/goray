@@ -23,23 +23,25 @@ type indexOptions struct {
 }
 
 type indexResult struct {
-	Root            string   `json:"root"`
-	ModulePath      string   `json:"module_path"`
-	ModulePaths     []string `json:"module_paths,omitempty"`
-	BuildTags       []string `json:"build_tags,omitempty"`
-	Workspace       bool     `json:"workspace"`
-	BuildMode       string   `json:"build_mode"`
-	DBPath          string   `json:"db_path"`
-	SummaryDBPath   string   `json:"summary_db_path"`
-	Packages        int      `json:"packages"`
-	Files           int      `json:"files"`
-	Symbols         int      `json:"symbols"`
-	Edges           int      `json:"edges"`
-	Eligible        int      `json:"eligible"`
-	Synced          int      `json:"synced"`
-	CoveragePercent float64  `json:"coverage_percent"`
-	Warnings        int      `json:"warnings"`
-	DurationMS      int64    `json:"duration_ms"`
+	Root             string                  `json:"root"`
+	ModulePath       string                  `json:"module_path"`
+	ModulePaths      []string                `json:"module_paths,omitempty"`
+	BuildTags        []string                `json:"build_tags,omitempty"`
+	Workspace        bool                    `json:"workspace"`
+	BuildMode        string                  `json:"build_mode"`
+	DBPath           string                  `json:"db_path"`
+	SummaryDBPath    string                  `json:"summary_db_path"`
+	Packages         int                     `json:"packages"`
+	Files            int                     `json:"files"`
+	Symbols          int                     `json:"symbols"`
+	Edges            int                     `json:"edges"`
+	Eligible         int                     `json:"eligible"`
+	Synced           int                     `json:"synced"`
+	CoveragePercent  float64                 `json:"coverage_percent"`
+	Warnings         int                     `json:"warnings"`
+	DurationMS       int64                   `json:"duration_ms"`
+	CacheError       string                  `json:"cache_error,omitempty"`
+	CacheQuarantined []cache.QuarantineEvent `json:"cache_quarantined,omitempty"`
 }
 
 func parseIndexArgs(args []string) (indexOptions, error) {
@@ -92,26 +94,36 @@ func indexOnce(opts indexOptions, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	summaries, err := cache.OpenSplitForRoot(dbPath, summaryDBPath, root)
-	if err != nil {
-		return fmt.Errorf("open summary cache: %w", err)
-	}
-	ctx := context.Background()
-	if err := summaries.Sync(ctx, idx); err != nil {
-		_ = summaries.Close()
-		return fmt.Errorf("sync index: %w", err)
-	}
-	coverage, coverageErr := summaries.Coverage(ctx, "")
-	stats, statsErr := summaries.Stats(ctx)
-	closeErr := summaries.Close()
-	if coverageErr != nil {
-		return coverageErr
-	}
-	if statsErr != nil {
-		return statsErr
-	}
-	if closeErr != nil {
-		return closeErr
+	summaries, cacheErr := cache.OpenSplitForRoot(dbPath, summaryDBPath, root)
+	var quarantine []cache.QuarantineEvent
+	var coverage cache.Coverage
+	var stats cache.Stats
+	if cacheErr != nil {
+		printCacheFailure(stderr, cacheErr)
+		cacheErr = fmt.Errorf("open summary cache: %w", cacheErr)
+	} else {
+		quarantine = summaries.Quarantined()
+		printCacheQuarantine(stderr, summaries)
+		ctx := context.Background()
+		switch err := summaries.Sync(ctx, idx); {
+		case err != nil:
+			cacheErr = fmt.Errorf("sync index: %w", err)
+			printCacheFailure(stderr, cacheErr)
+		default:
+			if coverage, err = summaries.Coverage(ctx, ""); err != nil {
+				cacheErr = fmt.Errorf("read coverage: %w", err)
+				printCacheFailure(stderr, cacheErr)
+			} else if stats, err = summaries.Stats(ctx); err != nil {
+				cacheErr = fmt.Errorf("read stats: %w", err)
+				printCacheFailure(stderr, cacheErr)
+			}
+		}
+		if closeErr := summaries.Close(); closeErr != nil {
+			printCacheFailure(stderr, fmt.Errorf("close summary cache: %w", closeErr))
+			if cacheErr == nil {
+				cacheErr = fmt.Errorf("close summary cache: %w", closeErr)
+			}
+		}
 	}
 
 	files := 0
@@ -121,23 +133,27 @@ func indexOnce(opts indexOptions, stdout, stderr io.Writer) error {
 		}
 	}
 	result := indexResult{
-		Root:            root,
-		ModulePath:      idx.ModulePath,
-		ModulePaths:     idx.ModulePaths,
-		BuildTags:       idx.BuildTags,
-		Workspace:       idx.Workspace,
-		BuildMode:       "full",
-		DBPath:          dbPath,
-		SummaryDBPath:   summaryDBPath,
-		Packages:        len(idx.Packages),
-		Files:           files,
-		Symbols:         len(idx.Summary.Symbols),
-		Edges:           stats.WorkingEdges,
-		Eligible:        coverage.Totals.Eligible,
-		Synced:          coverage.Totals.Synced,
-		CoveragePercent: coverage.Totals.CoveragePct,
-		Warnings:        len(idx.TestLoadErrors),
-		DurationMS:      time.Since(start).Milliseconds(),
+		Root:             root,
+		ModulePath:       idx.ModulePath,
+		ModulePaths:      idx.ModulePaths,
+		BuildTags:        idx.BuildTags,
+		Workspace:        idx.Workspace,
+		BuildMode:        "full",
+		DBPath:           dbPath,
+		SummaryDBPath:    summaryDBPath,
+		Packages:         len(idx.Packages),
+		Files:            files,
+		Symbols:          len(idx.Summary.Symbols),
+		Edges:            stats.WorkingEdges,
+		Eligible:         coverage.Totals.Eligible,
+		Synced:           coverage.Totals.Synced,
+		CoveragePercent:  coverage.Totals.CoveragePct,
+		Warnings:         len(idx.TestLoadErrors),
+		DurationMS:       time.Since(start).Milliseconds(),
+		CacheQuarantined: quarantine,
+	}
+	if cacheErr != nil {
+		result.CacheError = cacheErr.Error()
 	}
 
 	if opts.json {

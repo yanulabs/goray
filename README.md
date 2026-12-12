@@ -289,6 +289,18 @@ persisted during `Sync`, and removes only databases whose checkout directory no
 longer exists. It never touches `summaries/`, and skips locked or unannotated
 databases while reporting them in the output.
 
+A corrupt or non-SQLite file at a cache path no longer blocks the CLI. On open,
+goray moves the file (and its `-wal`/`-shm` sidecars) to
+`<name>.corrupt-<timestamp>`, recreates an empty database, and prints a warning
+to **stderr**. Working state is safe to regenerate. A quarantined summary
+database keeps saved summaries in the moved copy; analysis continues with an
+empty cache until the summaries are restored or re-upserted. Runtime cache
+failures (for example an unwritable cache directory) never discard the live
+in-memory index: `serve` keeps answering analysis calls, summary tools report
+that the cache is unavailable, and `project_info` plus `GET /api/project`
+expose `cache_error` and `cache_failures` (and `cache_quarantined` after a
+recovery).
+
 ### `index`
 
 ```sh

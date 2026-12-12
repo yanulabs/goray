@@ -65,6 +65,8 @@ type Status struct {
 	ModulePaths          []string `json:"module_paths,omitempty"`
 	LastBuildMode        string   `json:"last_build_mode,omitempty"`
 	AffectedPackages     int      `json:"affected_packages,omitempty"`
+	CacheError           string   `json:"cache_error,omitempty"`
+	CacheFailures        int      `json:"cache_failures,omitempty"`
 }
 
 // Store owns the current immutable index snapshot.
@@ -95,6 +97,9 @@ type Store struct {
 	lastAffected   int
 	pendingChanges []string
 	forceFull      bool
+
+	cacheErr      error
+	cacheFailures int
 }
 
 // NewStore creates a store using the default build options.
@@ -121,6 +126,18 @@ func (s *Store) SetBuildHook(hook func(*Index) error) {
 	s.mu.Lock()
 	s.hook = hook
 	s.mu.Unlock()
+}
+
+// SetCacheError records a cache failure that does not invalidate the index,
+// such as a summary cache that could not be opened at startup. Analysis tools
+// continue to serve the in-memory index while project_info exposes the error.
+func (s *Store) SetCacheError(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cacheErr = err
+	if err != nil {
+		s.cacheFailures++
+	}
 }
 
 // Start builds the index in the background.
@@ -315,10 +332,24 @@ func (s *Store) rebuild(ctx context.Context, incremental bool) error {
 				affected = len(idx.Packages)
 			}
 		}
-		if err == nil && hook != nil {
-			err = hook(idx)
-		}
 	}()
+	if err == nil && hook != nil {
+		// The build hook usually persists working state to the summary cache.
+		// A cache failure must not discard a healthy freshly built index: keep
+		// serving it and expose the cache problem separately.
+		cacheErr := hook(idx)
+		if cacheErr != nil {
+			s.log.Warn("index cache sync failed; serving the in-memory index", "err", cacheErr)
+		}
+		s.mu.Lock()
+		if cacheErr != nil {
+			s.cacheErr = cacheErr
+			s.cacheFailures++
+		} else {
+			s.cacheErr = nil
+		}
+		s.mu.Unlock()
+	}
 	if s.opts.ReleaseArtifacts {
 		// Dropping the package references only makes them collectable. Return
 		// the unused build heap to the OS now so an idle server does not keep the
@@ -492,5 +523,9 @@ func (s *Store) Status() Status {
 	}
 	status.LastBuildMode = s.lastMode
 	status.AffectedPackages = s.lastAffected
+	if s.cacheErr != nil {
+		status.CacheError = s.cacheErr.Error()
+	}
+	status.CacheFailures = s.cacheFailures
 	return status
 }

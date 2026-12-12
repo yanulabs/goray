@@ -245,17 +245,23 @@ func (t *toolset) projectInfo() mcp.Tool {
 			t := t.forCall(ctx)
 			type info struct {
 				index.Status
-				Tools         int    `json:"tools"`
-				Summaries     bool   `json:"summaries_enabled"`
-				DBPath        string `json:"db_path"`
-				SummaryDBPath string `json:"summary_db_path"`
-				PromptVersion string `json:"summary_prompt_version,omitempty"`
+				Tools            int                     `json:"tools"`
+				Summaries        bool                    `json:"summaries_enabled"`
+				DBPath           string                  `json:"db_path"`
+				SummaryDBPath    string                  `json:"summary_db_path"`
+				PromptVersion    string                  `json:"summary_prompt_version,omitempty"`
+				CacheQuarantined []cache.QuarantineEvent `json:"cache_quarantined,omitempty"`
 			}
 			out := info{Status: t.src.Status(), Tools: t.count, Summaries: t.summaries != nil}
 			if t.summaries != nil {
 				out.DBPath = t.summaries.Path()
 				out.SummaryDBPath = t.summaries.SummaryPath()
 				out.PromptVersion = cache.PromptVersion
+				if reporter, ok := t.summaries.(interface {
+					Quarantined() []cache.QuarantineEvent
+				}); ok {
+					out.CacheQuarantined = reporter.Quarantined()
+				}
 			}
 			return render.JSON(out), false
 		},

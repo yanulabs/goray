@@ -173,7 +173,11 @@ func serveContext(ctx context.Context, opts serveOptions, stdin io.Reader, stdou
 		}
 	}
 
-	logger.Info("summary cache ready", "root", active.root, "worktree_db", active.summaries.Path(), "summary_db", active.summaries.SummaryPath())
+	if active.summaries != nil {
+		logger.Info("summary cache ready", "root", active.root, "worktree_db", active.summaries.Path(), "summary_db", active.summaries.SummaryPath())
+	} else {
+		logger.Warn("summary cache unavailable; analysis tools continue without summary state", "root", active.root)
+	}
 
 	reportServer := startReportServer(ctx, listener, projects, logger, reportHandlerOptions{switchEnabled: switchEnabled})
 	defer func() {
@@ -182,7 +186,11 @@ func serveContext(ctx context.Context, opts serveOptions, stdin io.Reader, stdou
 		_ = reportServer.Shutdown(shutdownCtx)
 	}()
 
-	server := mcp.NewServer(stdin, stdout, tools.NewWithSwitcher(active.store, formats, active.summaries, projects))
+	var summaries tools.Summaries
+	if active.summaries != nil {
+		summaries = active.summaries
+	}
+	server := mcp.NewServer(stdin, stdout, tools.NewWithSwitcher(active.store, formats, summaries, projects))
 	server.SetVersion(buildVersion())
 	server.SetLogger(logger)
 	err = server.Serve(ctx)
