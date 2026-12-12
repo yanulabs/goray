@@ -4,6 +4,7 @@ package cache
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -50,6 +51,8 @@ type Cache struct {
 
 	generation atomic.Uint64
 	sqlQueries atomic.Uint64
+
+	quarantined []QuarantineEvent
 }
 
 // Generation increments whenever stored summaries or working rows change.
@@ -101,36 +104,90 @@ func open(workingPath, summaryPath string, split bool, root string) (*Cache, err
 			}
 		}
 	}
-	db, err := openDB(workingPath, summaryPath, split)
-	if err != nil {
-		return nil, err
-	}
-	if err := migrate(db, worktreeMigrations, "migrations/worktree", worktreeScope, ""); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	schema := ""
-	if split {
-		schema = "summaries."
-	}
-	if err := migrate(db, summaryMigrations, "migrations/summary", summaryScope, schema); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
 
-	c := &Cache{
-		db:            db,
-		path:          workingPath,
-		summaryPath:   summaryPath,
-		summarySchema: schema,
-		split:         split,
-		root:          root,
-		touches:       map[touchKey]time.Time{},
-		stop:          make(chan struct{}),
-		done:          make(chan struct{}),
+	var quarantined []QuarantineEvent
+	for attempt := 0; attempt < 3; attempt++ {
+		db, err := openDB(workingPath, summaryPath, split)
+		if err != nil {
+			return nil, openFailure("working", workingPath, err)
+		}
+		if err := migrateDatabases(db, workingPath, summaryPath, split); err != nil {
+			_ = db.Close()
+			var scoped *databaseError
+			if isCorruptDBError(err) && errors.As(err, &scoped) && attempt < 2 {
+				event, quarantineErr := quarantineDatabase(scoped.Path, scoped.Database, err.Error())
+				if quarantineErr != nil {
+					return nil, fmt.Errorf("recover %s database: %w", scoped.Database, quarantineErr)
+				}
+				quarantined = append(quarantined, event)
+				continue
+			}
+			database, path := "working", workingPath
+			if errors.As(err, &scoped) {
+				database, path = scoped.Database, scoped.Path
+			}
+			return nil, openFailure(database, path, err)
+		}
+
+		c := &Cache{
+			db:            db,
+			path:          workingPath,
+			summaryPath:   summaryPath,
+			summarySchema: summarySchemaFor(split),
+			split:         split,
+			root:          root,
+			touches:       map[touchKey]time.Time{},
+			stop:          make(chan struct{}),
+			done:          make(chan struct{}),
+			quarantined:   quarantined,
+		}
+		go c.touchLoop()
+		return c, nil
 	}
-	go c.touchLoop()
-	return c, nil
+	return nil, openFailure("working", workingPath, errors.New("cache database could not be recovered"))
+}
+
+// migrateDatabases applies both schema scopes in order. Errors carry the
+// physical database so corrupt-file recovery can quarantine the right file.
+func migrateDatabases(db *sql.DB, workingPath, summaryPath string, split bool) error {
+	if err := migrate(db, worktreeMigrations, "migrations/worktree", worktreeScope, ""); err != nil {
+		return scopeDatabaseError(err, "working", workingPath)
+	}
+	summaryDatabase := "summary"
+	if !split {
+		// Single-database mode keeps working and summary tables in one file.
+		summaryDatabase = "working"
+	}
+	if err := migrate(db, summaryMigrations, "migrations/summary", summaryScope, summarySchemaFor(split)); err != nil {
+		return scopeDatabaseError(err, summaryDatabase, summaryPath)
+	}
+	return nil
+}
+
+// scopeDatabaseError preserves the database scope attached by the connection
+// pragmas; those run before a migration phase and identify the true culprit.
+func scopeDatabaseError(err error, database, path string) error {
+	var scoped *databaseError
+	if errors.As(err, &scoped) {
+		return err
+	}
+	return &databaseError{Database: database, Path: path, Err: err}
+}
+
+func summarySchemaFor(split bool) string {
+	if split {
+		return "summaries."
+	}
+	return ""
+}
+
+// Quarantined returns the corrupt database files moved aside while opening.
+// Callers surface these as warnings; the cache is fully usable after recovery.
+func (c *Cache) Quarantined() []QuarantineEvent {
+	if len(c.quarantined) == 0 {
+		return nil
+	}
+	return append([]QuarantineEvent{}, c.quarantined...)
 }
 
 // RepoSlug turns a module directory name into a filesystem-friendly label.

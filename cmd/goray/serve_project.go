@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -129,9 +128,18 @@ func (p *serveProjects) openSession(ctx context.Context, root string, workspace 
 	if err != nil {
 		return nil, err
 	}
-	summaries, err := cache.OpenSplitForRoot(dbPath, summaryDBPath, root)
-	if err != nil {
-		return nil, fmt.Errorf("open summary cache: %w", err)
+	summaries, cacheErr := cache.OpenSplitForRoot(dbPath, summaryDBPath, root)
+	if cacheErr != nil {
+		// Analysis never depends on the summary cache. Keep the session alive
+		// with summaries disabled and surface the failure through status.
+		p.logger.Warn("summary cache unavailable; continuing without summaries",
+			"root", root, "working_db", dbPath, "summary_db", summaryDBPath, "err", cacheErr)
+	} else {
+		for _, event := range summaries.Quarantined() {
+			p.logger.Warn("recovered corrupt cache database: "+event.Warning(),
+				"database", event.Database, "path", event.Path,
+				"quarantined_path", event.QuarantinedPath, "reason", event.Reason)
+		}
 	}
 
 	sessionCtx, cancel := context.WithCancel(ctx)
@@ -140,9 +148,13 @@ func (p *serveProjects) openSession(ctx context.Context, root string, workspace 
 		Workspace:        workspace,
 		ReleaseArtifacts: !p.retainPackages,
 	})
-	store.SetBuildHook(func(idx *index.Index) error {
-		return summaries.Sync(sessionCtx, idx)
-	})
+	if summaries != nil {
+		store.SetBuildHook(func(idx *index.Index) error {
+			return summaries.Sync(sessionCtx, idx)
+		})
+	} else {
+		store.SetCacheError(cacheErr)
+	}
 	session := &projectSession{
 		key: p.sessionKeyFor(root, workspace), root: root, workspace: workspace,
 		store: store, summaries: summaries, cancel: cancel, wg: &p.wg,
@@ -275,7 +287,7 @@ func (p *serveProjects) ReportProjectState() reportProjectState {
 		return reportProjectState{Recent: recent}
 	}
 	status := session.store.Status()
-	return reportProjectState{
+	state := reportProjectState{
 		RootDir:    session.root,
 		Workspace:  session.workspace,
 		IndexState: status.IndexState,
@@ -283,8 +295,13 @@ func (p *serveProjects) ReportProjectState() reportProjectState {
 		Ready:      status.Ready,
 		ModulePath: status.ModulePath,
 		LastError:  status.LastError,
+		CacheError: status.CacheError,
 		Recent:     recent,
 	}
+	if session.summaries != nil {
+		state.CacheQuarantined = session.summaries.Quarantined()
+	}
+	return state
 }
 
 // rememberLocked promotes a root to the front of the bounded recent list. The
@@ -424,7 +441,11 @@ func (p *serveProjects) evictOverflowLocked() {
 }
 
 func (s *projectSession) project() tools.Project {
-	return tools.Project{Indexer: s.store, Summaries: s.summaries}
+	project := tools.Project{Indexer: s.store}
+	if s.summaries != nil {
+		project.Summaries = s.summaries
+	}
+	return project
 }
 
 func (s *projectSession) touch() {
@@ -486,8 +507,10 @@ func (s *projectSession) close() {
 		}
 		s.store.WaitForBuild()
 		s.store.WaitForAuto()
-		if err := s.summaries.Close(); err != nil {
-			s.logger.Error("close summary cache", "err", err)
+		if s.summaries != nil {
+			if err := s.summaries.Close(); err != nil {
+				s.logger.Error("close summary cache", "err", err)
+			}
 		}
 		s.wg.Done()
 	})

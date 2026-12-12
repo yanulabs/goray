@@ -33,6 +33,16 @@ func stringSliceArg(args map[string]any, key string) ([]string, error) {
 	return out, nil
 }
 
+// summariesUnavailable explains why summary tools cannot run while keeping the
+// analysis-only tools unaffected. project_info carries the underlying error.
+func (t *toolset) summariesUnavailable() string {
+	message := "summary cache is unavailable"
+	if status := t.src.Status(); status.CacheError != "" {
+		message += ": " + status.CacheError
+	}
+	return message + "; analysis tools are unaffected. Run 'goray db rm --all' and restart to recreate the cache"
+}
+
 func (t *toolset) enrich(ctx context.Context, sym *index.Symbol) (json.RawMessage, cache.SyncState, bool) {
 	if t.summaries == nil || sym == nil {
 		return nil, "", false
@@ -64,7 +74,7 @@ func (t *toolset) listStaleSummaries() mcp.Tool {
 		Run: func(ctx context.Context, args map[string]any) (string, bool) {
 			t := t.forCall(ctx)
 			if t.summaries == nil {
-				return "summary cache is unavailable", true
+				return t.summariesUnavailable(), true
 			}
 			pkgPath := packageArg(args)
 			module := strings.TrimPrefix(moduleArg(args), "mod:")
@@ -119,7 +129,7 @@ func (t *toolset) getSummaryContext() mcp.Tool {
 		}),
 		Run: t.indexedCtx(func(t *toolset, ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
 			if t.summaries == nil {
-				return "summary cache is unavailable", true
+				return t.summariesUnavailable(), true
 			}
 			id := symbolArg(args)
 			ids, err := stringSliceAliasArg(args, "symbol_ids", "ids")
@@ -333,7 +343,7 @@ func (t *toolset) upsertSummaries() mcp.Tool {
 		Run: func(ctx context.Context, args map[string]any) (string, bool) {
 			t := t.forCall(ctx)
 			if t.summaries == nil {
-				return "summary cache is unavailable", true
+				return t.summariesUnavailable(), true
 			}
 			var payload struct {
 				Items   []cache.SummaryInput `json:"items"`
@@ -378,7 +388,7 @@ func (t *toolset) getSummaryCoverage() mcp.Tool {
 		Run: func(ctx context.Context, args map[string]any) (string, bool) {
 			t := t.forCall(ctx)
 			if t.summaries == nil {
-				return "summary cache is unavailable", true
+				return t.summariesUnavailable(), true
 			}
 			module := strings.TrimPrefix(moduleArg(args), "mod:")
 			if raw := moduleArg(args); raw != "" {

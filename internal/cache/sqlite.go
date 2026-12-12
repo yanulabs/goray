@@ -27,11 +27,25 @@ const (
 	summaryScope  = "summary"
 )
 
+// databaseError identifies the physical database behind an open or migration
+// failure. Split mode attaches the summary database before any migration runs,
+// so callers need this scope to quarantine the right file.
+type databaseError struct {
+	Database string
+	Path     string
+	Err      error
+}
+
+func (e *databaseError) Error() string { return e.Err.Error() }
+
+func (e *databaseError) Unwrap() error { return e.Err }
+
 // attachedConnector applies connection-scoped pragmas and the summaries
 // attachment on every physical SQLite connection the pool opens. ATTACH is not
 // inherited from one pooled connection to the next, so it must live here.
 type attachedConnector struct {
 	base        driver.Connector
+	workingPath string
 	summaryPath string
 	split       bool
 }
@@ -39,7 +53,7 @@ type attachedConnector struct {
 func (c *attachedConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	conn, err := c.base.Connect(ctx)
 	if err != nil {
-		return nil, err
+		return nil, &databaseError{Database: "working", Path: c.workingPath, Err: err}
 	}
 	for _, pragma := range []string{
 		"PRAGMA main.busy_timeout = 5000",
@@ -50,14 +64,20 @@ func (c *attachedConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	} {
 		if err := execConn(ctx, conn, pragma, nil); err != nil {
 			_ = conn.Close()
-			return nil, fmt.Errorf("%s: %w", pragma, err)
+			return nil, &databaseError{
+				Database: "working", Path: c.workingPath,
+				Err: fmt.Errorf("%s: %w", pragma, err),
+			}
 		}
 	}
 	if c.split {
 		if err := execConn(ctx, conn, "ATTACH DATABASE ? AS summaries",
 			[]driver.NamedValue{{Ordinal: 1, Value: c.summaryPath}}); err != nil {
 			_ = conn.Close()
-			return nil, fmt.Errorf("attach summary database: %w", err)
+			return nil, &databaseError{
+				Database: "summary", Path: c.summaryPath,
+				Err: fmt.Errorf("attach summary database: %w", err),
+			}
 		}
 		for _, pragma := range []string{
 			"PRAGMA summaries.busy_timeout = 5000",
@@ -68,7 +88,10 @@ func (c *attachedConnector) Connect(ctx context.Context) (driver.Conn, error) {
 		} {
 			if err := execConn(ctx, conn, pragma, nil); err != nil {
 				_ = conn.Close()
-				return nil, fmt.Errorf("%s: %w", pragma, err)
+				return nil, &databaseError{
+					Database: "summary", Path: c.summaryPath,
+					Err: fmt.Errorf("%s: %w", pragma, err),
+				}
 			}
 		}
 	}
@@ -102,6 +125,7 @@ func openDB(workingPath, summaryPath string, split bool) (*sql.DB, error) {
 	}
 	db := sql.OpenDB(&attachedConnector{
 		base:        base,
+		workingPath: workingPath,
 		summaryPath: summaryPath,
 		split:       split,
 	})

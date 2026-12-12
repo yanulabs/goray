@@ -80,7 +80,7 @@ func export(opts exportOptions, stdout, stderr io.Writer, opener func(string) er
 	if err != nil {
 		return err
 	}
-	content, err := renderExport(root, opts)
+	content, err := renderExport(root, opts, stderr)
 	if err != nil {
 		return err
 	}
@@ -106,7 +106,7 @@ func export(opts exportOptions, stdout, stderr io.Writer, opener func(string) er
 	return err
 }
 
-func renderExport(root string, opts exportOptions) (string, error) {
+func renderExport(root string, opts exportOptions, stderr io.Writer) (string, error) {
 	tags := buildTags(opts.tags)
 	idx, err := index.BuildWithOptions(root, index.BuildOptions{Tags: tags, Workspace: opts.workspace})
 	if err != nil {
@@ -120,13 +120,13 @@ func renderExport(root string, opts exportOptions) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return buildHTML(idx, workingPath, summaryPath)
+		return buildHTML(idx, workingPath, summaryPath, stderr)
 	case "md":
 		base, ok := formats.RenderCodebaseMap("markdown", idx)
 		if !ok {
 			return "", errors.New("markdown renderer is not registered")
 		}
-		summaries, err := markdownSummaries(root, idx, opts.dbPath, pathOpts)
+		summaries, err := markdownSummaries(root, idx, opts.dbPath, pathOpts, stderr)
 		if err != nil {
 			return "", err
 		}
@@ -141,45 +141,59 @@ func renderExport(root string, opts exportOptions) (string, error) {
 	return "", usagef("unknown export format %q (use html, md, or dot)", opts.format)
 }
 
-func markdownSummaries(root string, idx *index.Index, dbFlag string, pathOpts cache.PathOptions) (string, error) {
+func markdownSummaries(root string, idx *index.Index, dbFlag string, pathOpts cache.PathOptions, stderr io.Writer) (string, error) {
 	workingPath, summaryPath, err := cache.ResolvePathsWithOptions(root, dbFlag, pathOpts)
 	if err != nil {
 		return "", err
 	}
 	summaries, err := cache.OpenSplitForRoot(workingPath, summaryPath, idx.RootDir)
 	if err != nil {
-		return "", fmt.Errorf("open summary cache: %w", err)
+		printCacheFailure(stderr, err)
+		return report.MarkdownSummaries(context.Background(), idx, nil)
 	}
+	printCacheQuarantine(stderr, summaries)
 	section, sectionErr := report.MarkdownSummaries(context.Background(), idx, summaries)
-	closeErr := summaries.Close()
 	if sectionErr != nil {
-		return "", sectionErr
+		printCacheFailure(stderr, sectionErr)
+		_ = summaries.Close()
+		return report.MarkdownSummaries(context.Background(), idx, nil)
 	}
-	if closeErr != nil {
-		return "", closeErr
+	if closeErr := summaries.Close(); closeErr != nil {
+		printCacheFailure(stderr, fmt.Errorf("close summary cache: %w", closeErr))
 	}
 	return section, nil
 }
 
-func buildHTML(idx *index.Index, workingPath, summaryPath string) (string, error) {
+func buildHTML(idx *index.Index, workingPath, summaryPath string, stderr io.Writer) (string, error) {
 	summaries, err := cache.OpenSplitForRoot(workingPath, summaryPath, idx.RootDir)
 	if err != nil {
-		return "", fmt.Errorf("open summary cache: %w", err)
+		printCacheFailure(stderr, err)
+		return buildHTMLWithoutCache(idx)
 	}
+	printCacheQuarantine(stderr, summaries)
 	reportData, err := report.Build(context.Background(), idx, summaries)
 	if err != nil {
+		printCacheFailure(stderr, err)
 		_ = summaries.Close()
-		return "", err
+		return buildHTMLWithoutCache(idx)
 	}
 	html, err := render.RenderHTML(reportData)
 	closeErr := summaries.Close()
+	if closeErr != nil {
+		printCacheFailure(stderr, fmt.Errorf("close summary cache: %w", closeErr))
+	}
 	if err != nil {
 		return "", err
 	}
-	if closeErr != nil {
-		return "", closeErr
-	}
 	return html, nil
+}
+
+func buildHTMLWithoutCache(idx *index.Index) (string, error) {
+	reportData, err := report.Build(context.Background(), idx, nil)
+	if err != nil {
+		return "", err
+	}
+	return render.RenderHTML(reportData)
 }
 
 func writeReport(path string, data []byte, format string) error {

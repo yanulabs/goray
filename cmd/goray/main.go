@@ -73,7 +73,7 @@ func execute(args []string, stdout, stderr io.Writer, opener func(string) error)
 			printDBHelp(stdout)
 			return nil
 		}
-		return runDB(args[1:], stdout)
+		return runDB(args[1:], stdout, stderr)
 	case "index":
 		if len(args) > 1 && wantsHelp(args[1:], indexValueFlags) {
 			printIndexHelp(stdout)
