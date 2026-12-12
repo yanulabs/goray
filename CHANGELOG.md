@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Require Go 1.26.12 and use Go 1.27.5 for CI and release builds so published binaries include the latest standard-library security fixes. `govulncheck` passes with no known vulnerabilities.
+
 ## [0.4.0] - 2026-12-09
 
 ### Added
