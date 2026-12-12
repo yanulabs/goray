@@ -1,10 +1,13 @@
 package index
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -61,6 +64,45 @@ func TestStoreAutoRebuildCoalescing(t *testing.T) {
 	time.Sleep(700 * time.Millisecond)
 	if builds.Load() != 2 {
 		t.Fatalf("rebuilds not coalesced: %d", builds.Load())
+	}
+}
+
+func TestStoreRecoversFromBuildHookPanic(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/paniccase\n\ngo 1.23\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package paniccase\n\nfunc A() int { return 1 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var logs bytes.Buffer
+	store := NewStore(dir, slog.New(slog.NewTextHandler(&logs, nil)))
+	store.SetBuildHook(func(*Index) error {
+		panic("hook boom")
+	})
+	store.Start()
+	store.WaitForBuild()
+
+	if state := store.State(); state != StateError {
+		t.Fatalf("state after panic = %s, want %s", state, StateError)
+	}
+	if _, err := store.Wait(t.Context()); err == nil || !strings.Contains(err.Error(), "index build panicked") {
+		t.Fatalf("Wait error = %v, want panic error", err)
+	}
+	logged := logs.String()
+	for _, want := range []string{"index build panicked", "hook boom", "goroutine"} {
+		if !strings.Contains(logged, want) {
+			t.Fatalf("log missing %q:\n%s", want, logged)
+		}
+	}
+
+	store.SetBuildHook(nil)
+	if err := store.Rebuild(); err != nil {
+		t.Fatalf("rebuild after panic: %v", err)
+	}
+	if state := store.State(); state != StateReady {
+		t.Fatalf("state after recovery = %s, want %s", state, StateReady)
 	}
 }
 

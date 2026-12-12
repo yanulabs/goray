@@ -184,6 +184,7 @@ func serveContext(ctx context.Context, opts serveOptions, stdin io.Reader, stdou
 
 	server := mcp.NewServer(stdin, stdout, tools.NewWithSwitcher(active.store, formats, active.summaries, projects))
 	server.SetVersion(buildVersion())
+	server.SetLogger(logger)
 	err = server.Serve(ctx)
 	// Serve can return while ctx is still alive (stdin EOF or MCP shutdown).
 	// Cancel before the deferred waits run so AutoRebuild, in-flight builds, and

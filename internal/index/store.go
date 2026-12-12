@@ -133,6 +133,7 @@ func (s *Store) StartContext(ctx context.Context) {
 	s.buildWG.Add(1)
 	go func() {
 		defer s.buildWG.Done()
+		defer s.recoverBackgroundPanic("initial index build")
 		_ = s.RebuildContext(ctx)
 	}()
 }
@@ -198,8 +199,18 @@ func (s *Store) StartAutoRebuild(ctx context.Context) {
 	s.autoWG.Add(1)
 	go func() {
 		defer s.autoWG.Done()
+		defer s.recoverBackgroundPanic("auto rebuild")
 		s.AutoRebuild(ctx)
 	}()
+}
+
+// recoverBackgroundPanic keeps a panic in a tracked background task from
+// terminating the process. The stack goes to the store logger so operators and
+// tests can see the failure instead of a silent restart.
+func (s *Store) recoverBackgroundPanic(task string) {
+	if recovered := recover(); recovered != nil {
+		s.log.Error("background index task panicked", "task", task, "panic", recovered, "stack", string(debug.Stack()))
+	}
 }
 
 // WaitForAuto blocks until the auto-rebuild loop exits.
@@ -284,21 +295,30 @@ func (s *Store) rebuild(ctx context.Context, incremental bool) error {
 	var idx *Index
 	var err error
 	affected := 0
-	if incremental && !forceFull && prev != nil && len(changed) > 0 {
-		var usedIncremental bool
-		idx, usedIncremental, affected, err = BuildIncrementalContext(ctx, s.root, s.opts, prev, changed)
-		if usedIncremental {
-			mode = "incremental"
+	func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				s.log.Error("index build panicked", "root", s.root, "panic", recovered, "stack", string(debug.Stack()))
+				idx = nil
+				err = fmt.Errorf("index build panicked: %v", recovered)
+			}
+		}()
+		if incremental && !forceFull && prev != nil && len(changed) > 0 {
+			var usedIncremental bool
+			idx, usedIncremental, affected, err = BuildIncrementalContext(ctx, s.root, s.opts, prev, changed)
+			if usedIncremental {
+				mode = "incremental"
+			}
+		} else {
+			idx, err = BuildWithOptionsContext(ctx, s.root, s.opts)
+			if err == nil {
+				affected = len(idx.Packages)
+			}
 		}
-	} else {
-		idx, err = BuildWithOptionsContext(ctx, s.root, s.opts)
-		if err == nil {
-			affected = len(idx.Packages)
+		if err == nil && hook != nil {
+			err = hook(idx)
 		}
-	}
-	if err == nil && hook != nil {
-		err = hook(idx)
-	}
+	}()
 	if s.opts.ReleaseArtifacts {
 		// Dropping the package references only makes them collectable. Return
 		// the unused build heap to the OS now so an idle server does not keep the

@@ -6,6 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
+	"os"
+	"runtime/debug"
 	"sync"
 )
 
@@ -23,6 +26,7 @@ type Server struct {
 	outMu     sync.Mutex
 	writeErr  error
 	writeErrC chan error
+	log       *slog.Logger
 
 	// callsMu guards calls, which tracks the cancel function of every
 	// in-flight tool call so notifications/cancelled can stop it.
@@ -40,6 +44,7 @@ func NewServer(in io.Reader, out io.Writer, tools []Tool) *Server {
 		version:   "dev",
 		readSem:   make(chan struct{}, maxConcurrentReads),
 		writeErrC: make(chan error, 1),
+		log:       slog.New(slog.NewTextHandler(os.Stderr, nil)),
 		calls:     make(map[string]context.CancelFunc),
 	}
 	for _, tool := range tools {
@@ -53,6 +58,15 @@ func NewServer(in io.Reader, out io.Writer, tools []Tool) *Server {
 func (s *Server) SetVersion(version string) {
 	if version != "" {
 		s.version = version
+	}
+}
+
+// SetLogger configures where panic diagnostics are written. It must be called
+// before Serve starts. The default logger writes to stderr so diagnostics never
+// contaminate the JSON-RPC channel on stdout.
+func (s *Server) SetLogger(logger *slog.Logger) {
+	if logger != nil {
+		s.log = logger
 	}
 }
 
@@ -217,12 +231,31 @@ func (s *Server) callTool(ctx context.Context, req Request, notification bool, w
 			}
 		}
 
-		text, failed := tool.Run(reqCtx, call.Arguments)
+		text, failed := s.runTool(reqCtx, tool, call.Arguments)
 		if notification || !s.finishCall(tracked, key, reqCtx) {
 			return
 		}
 		s.reply(false, req.ID, toolResult(text, failed))
 	}()
+}
+
+// runTool invokes one handler and converts a panic into an error result. The
+// recover keeps a single faulty tool from terminating the whole server; normal
+// defer cleanup (cancellation tracking, concurrency slots) still runs after the
+// error result is produced.
+func (s *Server) runTool(ctx context.Context, tool Tool, args map[string]any) (text string, failed bool) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			s.log.Error("tool handler panicked",
+				"tool", tool.Name,
+				"panic", recovered,
+				"stack", string(debug.Stack()),
+			)
+			text = "internal error: " + tool.Name + " panicked"
+			failed = true
+		}
+	}()
+	return tool.Run(ctx, args)
 }
 
 // cancelCall cancels one in-flight request by its canonical JSON-RPC id. The
