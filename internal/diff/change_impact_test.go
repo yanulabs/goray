@@ -166,6 +166,12 @@ func Untouched() int { return 2 }
 	if names := testNames(change.Tests); !reflect.DeepEqual(names, []string{"TestStable"}) {
 		t.Fatalf("tests = %v", names)
 	}
+	if len(change.Impact.TestsToRun) != 1 || change.Impact.TestsToRun[0].Name != "TestStable" {
+		t.Fatalf("impact tests_to_run = %+v", change.Impact.TestsToRun)
+	}
+	if change.Impact.TestsToRunTruncated {
+		t.Fatal("unexpected impact tests_to_run truncation")
+	}
 	if !reflect.DeepEqual(report.TestPackages, []string{"./api"}) && !reflect.DeepEqual(report.TestPackages, []string{".", "./api"}) {
 		t.Fatalf("test packages = %v", report.TestPackages)
 	}

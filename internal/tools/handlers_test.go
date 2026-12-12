@@ -102,6 +102,7 @@ func TestEveryRegisteredToolRuns(t *testing.T) {
 		{"find_call_path", map[string]any{"from": "example.com/proj/modules/beta.Use", "to": normal}},
 		{"find_implementations", map[string]any{"symbol_id": api}},
 		{"get_impact_analysis", map[string]any{"symbol_id": normal}},
+		{"get_tests_for", map[string]any{"symbol_id": normal}},
 		{"get_dead_code", nil},
 		{"get_hotspots", nil},
 		{"get_function_body", map[string]any{"symbol_id": normal}},

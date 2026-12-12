@@ -17,15 +17,23 @@ type Impact struct {
 
 	// Kind-aware blast radius. These fields are populated for every symbol
 	// kind and are empty only when the category does not apply.
-	Implementations   []ImpactSymbol  `json:"implementations,omitempty"`
-	TestMocks         []ImpactSymbol  `json:"test_mocks,omitempty"`
-	DirectReferences  []ImpactRef     `json:"direct_references,omitempty"`
-	TransitiveCallers []string        `json:"transitive_callers,omitempty"`
-	AffectedPackages  []string        `json:"affected_packages,omitempty"`
-	TestPackagesToRun []string        `json:"test_packages_to_run,omitempty"`
-	CompositeLiterals []CompositeSite `json:"composite_literals,omitempty"`
-	UnkeyedLiterals   []CompositeSite `json:"unkeyed_literals,omitempty"`
+	Implementations   []ImpactSymbol `json:"implementations,omitempty"`
+	TestMocks         []ImpactSymbol `json:"test_mocks,omitempty"`
+	DirectReferences  []ImpactRef    `json:"direct_references,omitempty"`
+	TransitiveCallers []string       `json:"transitive_callers,omitempty"`
+	AffectedPackages  []string       `json:"affected_packages,omitempty"`
+	TestPackagesToRun []string       `json:"test_packages_to_run,omitempty"`
+	// TestsToRun names the concrete test entry points that statically reach the
+	// target and can be passed to `go test -run`. The list is deterministic and
+	// bounded by maxImpactTests; TestsToRunTruncated reports a cut.
+	TestsToRun          []TestReach     `json:"tests_to_run,omitempty"`
+	TestsToRunTruncated bool            `json:"tests_to_run_truncated,omitempty"`
+	CompositeLiterals   []CompositeSite `json:"composite_literals,omitempty"`
+	UnkeyedLiterals     []CompositeSite `json:"unkeyed_literals,omitempty"`
 }
+
+// maxImpactTests bounds the concrete tests embedded in one impact result.
+const maxImpactTests = 200
 
 // ImpactSymbol is one concrete symbol in the blast radius.
 type ImpactSymbol struct {
@@ -270,6 +278,13 @@ func (idx *Index) ImpactBySymbol(sym *Symbol, depth int) Impact {
 	}
 	result.CompositeLiterals = literals
 	result.UnkeyedLiterals = unkeyed
+	tests, testsTruncated := idx.ReachingTests(sym.ID, DefaultTestReachDepth)
+	if len(tests) > maxImpactTests {
+		tests = tests[:maxImpactTests]
+		testsTruncated = true
+	}
+	result.TestsToRun = tests
+	result.TestsToRunTruncated = testsTruncated
 	return result
 }
 

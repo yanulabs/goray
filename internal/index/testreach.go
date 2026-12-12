@@ -26,6 +26,19 @@ type TestReach struct {
 	File    string `json:"file"`
 	Line    int    `json:"line"`
 	Depth   int    `json:"depth"`
+	// Path is the deterministic shortest chain from the test to the target,
+	// populated only by ReachingTestsWithPaths. Each node carries file:line;
+	// the last node is the target and may be a non-callable type.
+	Path []CallPathNode `json:"path,omitempty"`
+}
+
+// TestSymbolReach is the bounded set of production symbols one test function
+// or method reaches through the indexed call graph. Symbols is sorted by ID.
+// Truncated reports that maxTestReachNodes or maxTestReachSymbols cut the set.
+type TestSymbolReach struct {
+	TestID    string   `json:"test_id"`
+	Symbols   []string `json:"symbols"`
+	Truncated bool     `json:"truncated,omitempty"`
 }
 
 type reachNode struct {
@@ -38,6 +51,17 @@ type reachNode struct {
 // maxDepth (<= 0 uses DefaultTestReachDepth); truncated reports that the bound
 // cut the walk before every caller was visited.
 func (idx *Index) ReachingTests(targetID string, maxDepth int) (tests []TestReach, truncated bool) {
+	return idx.reachingTests(targetID, maxDepth, false)
+}
+
+// ReachingTestsWithPaths is ReachingTests plus the deterministic shortest path
+// from each test to the target. Paths follow callers/func_value/interface
+// dispatch edges and end at the target, which may be a non-callable type.
+func (idx *Index) ReachingTestsWithPaths(targetID string, maxDepth int) (tests []TestReach, truncated bool) {
+	return idx.reachingTests(targetID, maxDepth, true)
+}
+
+func (idx *Index) reachingTests(targetID string, maxDepth int, withPaths bool) (tests []TestReach, truncated bool) {
 	target := idx.Symbols[targetID]
 	if target == nil {
 		return nil, false
@@ -46,16 +70,27 @@ func (idx *Index) ReachingTests(targetID string, maxDepth int) (tests []TestReac
 		maxDepth = DefaultTestReachDepth
 	}
 
+	var parents map[string]string
+	if withPaths {
+		parents = map[string]string{}
+	}
 	found := map[string]TestReach{}
 	add := func(sym *Symbol, depth int) {
 		if sym == nil {
 			return
 		}
-		found[sym.ID] = TestReach{
+		if _, ok := found[sym.ID]; ok {
+			return
+		}
+		reach := TestReach{
 			ID: sym.ID, Name: sym.Name, Package: testPackagePattern(sym.PkgRel),
 			PkgPath: sym.PkgPath, PkgRel: sym.PkgRel, File: sym.File, Line: sym.Line,
 			Depth: depth,
 		}
+		if withPaths {
+			reach.Path = idx.testReachPath(sym.ID, target.ID, parents)
+		}
+		found[sym.ID] = reach
 	}
 
 	// A changed test entry is itself a test that should run.
@@ -65,7 +100,7 @@ func (idx *Index) ReachingTests(targetID string, maxDepth int) (tests []TestReac
 
 	seen := map[string]int{target.ID: 0}
 	queue := make([]reachNode, 0, 16)
-	push := func(id string, depth int) {
+	push := func(id string, depth int, parent string) {
 		if id == "" || id == target.ID {
 			return
 		}
@@ -73,11 +108,14 @@ func (idx *Index) ReachingTests(targetID string, maxDepth int) (tests []TestReac
 			return
 		}
 		seen[id] = depth
+		if withPaths {
+			parents[id] = parent
+		}
 		queue = append(queue, reachNode{id: id, depth: depth})
 	}
 
 	for _, root := range idx.testReachSeeds(target) {
-		push(root, 1)
+		push(root, 1, target.ID)
 	}
 
 	visited := 0
@@ -96,15 +134,16 @@ func (idx *Index) ReachingTests(targetID string, maxDepth int) (tests []TestReac
 		if isTestEntry(sym) {
 			add(sym, cur.depth)
 		}
-		callers := idx.Callers[cur.id]
+		callers := append([]string(nil), idx.Callers[cur.id]...)
 		if cur.depth >= maxDepth {
 			if len(callers) > 0 {
 				truncated = true
 			}
 			continue
 		}
+		sort.Strings(callers)
 		for _, callerID := range callers {
-			push(callerID, cur.depth+1)
+			push(callerID, cur.depth+1, cur.id)
 		}
 	}
 
@@ -125,6 +164,33 @@ func (idx *Index) ReachingTests(targetID string, maxDepth int) (tests []TestReac
 		return tests[i].Name < tests[j].Name
 	})
 	return tests, truncated
+}
+
+// testReachPath reconstructs the chain from a test back to the target through
+// the parent links recorded by the reverse BFS. Parents always point one hop
+// closer to the target, so the result is test -> ... -> target.
+func (idx *Index) testReachPath(testID, targetID string, parents map[string]string) []CallPathNode {
+	path := make([]CallPathNode, 0, 8)
+	seen := map[string]bool{}
+	for id := testID; id != "" && !seen[id]; id = parents[id] {
+		seen[id] = true
+		path = append(path, idx.callPathNode(id))
+		if id == targetID {
+			return path
+		}
+	}
+	if len(path) == 0 || path[len(path)-1].ID != targetID {
+		path = append(path, idx.callPathNode(targetID))
+	}
+	return path
+}
+
+// ReachedSymbols returns the bounded production-symbol set retained for a test
+// function or method. ok is false when the ID is not a recorded test entry.
+// The returned slice is read-only and sorted by symbol ID.
+func (idx *Index) ReachedSymbols(testID string) (entry TestSymbolReach, ok bool) {
+	entry, ok = idx.TestReachByTest[testID]
+	return entry, ok
 }
 
 // testReachSeeds returns the functions whose callers can reach target. It
@@ -177,6 +243,9 @@ func (idx *Index) testReachSeeds(target *Symbol) []string {
 	for _, site := range idx.CompositeLiterals[target.ID] {
 		add(site.FromFunc)
 	}
+	// Type targets collect methods by ranging over Symbols; sort so equal-depth
+	// paths and discovery order do not depend on map iteration.
+	sort.Strings(seeds)
 	return seeds
 }
 

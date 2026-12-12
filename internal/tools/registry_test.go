@@ -24,11 +24,11 @@ func (fakeIndexer) RebuildContext(context.Context) error       { return nil }
 
 func TestRegistry(t *testing.T) {
 	list := New(fakeIndexer{}, render.NewRegistry(), nil)
-	if len(list) != 26 {
-		t.Fatalf("tools = %d, want 26", len(list))
+	if len(list) != 27 {
+		t.Fatalf("tools = %d, want 27", len(list))
 	}
 
-	// 22 of the 26 registered tools are strictly read-only queries.
+	// 23 of the 27 registered tools are strictly read-only queries.
 	// upsert_summaries, run_tests, run_lint, and reindex mutate state or
 	// execute local commands; reindex writes derived cache state.
 	readOnly := map[string]bool{
@@ -37,7 +37,8 @@ func TestRegistry(t *testing.T) {
 		"inspect_type":    true,
 		"get_api_surface": true, "get_references": true, "get_call_graph": true,
 		"find_call_path":       true,
-		"find_implementations": true, "get_impact_analysis": true, "get_dead_code": true,
+		"find_implementations": true, "get_impact_analysis": true,
+		"get_tests_for": true, "get_dead_code": true,
 		"get_hotspots": true, "get_function_body": true, "list_stale_summaries": true,
 		"get_summary_context": true, "get_summary_coverage": true,
 		"get_diagnostics": true, "get_architecture_diff": true, "get_change_impact": true,
@@ -112,7 +113,7 @@ func TestSkillDocCoversAllRegisteredTools(t *testing.T) {
 		"`symbol_id`", "`detail`", "`summary_only`", "`top_modules`",
 		"`include_generated`", "`offset`", "`generated_omitted`",
 		"`returned`", "`next_offset`", "`symbol_ids`", "`include_doc`",
-		"`root_dir`",
+		"`root_dir`", "`tests_to_run`",
 	} {
 		if !strings.Contains(doc, required) {
 			t.Errorf("SKILL.md is missing critical parameter %s", required)
