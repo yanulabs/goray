@@ -243,7 +243,7 @@ func (b *builder) indexType(p *packages.Package, pi *PkgInfo, gen *ast.GenDecl, 
 	}
 
 	if iface, ok := tn.Type().Underlying().(*types.Interface); ok && iface.NumMethods() > 0 {
-		b.ifaces = append(b.ifaces, ifaceType{id: id, iface: iface, sym: sym})
+		b.ifaces = append(b.ifaces, newIfaceType(id, tn.Type(), iface, sym))
 		b.registerInterfaceMethods(id, iface)
 		return
 	}

@@ -2,7 +2,6 @@ package index
 
 import (
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -221,16 +220,33 @@ func TestPayReal(t *testing.T) {
 	}
 }
 
-func TestGenericAndEmbeddedInterfacesDoNotPanic(t *testing.T) {
+func TestGenericAndEmbeddedInterfacesResolve(t *testing.T) {
 	idx := buildPortsFixture(t)
-	impls := idx.IfaceImpls["example.com/ports/ports.Charger"]
+	const chargerID = "example.com/ports/ports.Charger"
+	impls := idx.IfaceImpls[chargerID]
 	if len(impls) == 0 {
 		t.Fatalf("interface matrix empty: %+v", idx.IfaceImpls)
 	}
-	for _, match := range impls {
-		if strings.Contains(match.TypeID, "Generic") {
-			t.Fatalf("uninstantiated generic type recorded as an implementation: %+v", match)
+	genericID := "example.com/ports/ports.Generic"
+	var generic *ImplMatch
+	for i := range impls {
+		if impls[i].TypeID == genericID {
+			generic = &impls[i]
 		}
+	}
+	if generic == nil {
+		t.Fatalf("generic type implementing Charger missing: %+v", impls)
+	}
+	if got := generic.MethodIDs["Charge"]; got != "example.com/ports/ports.Generic.Charge" {
+		t.Fatalf("generic method mapping = %q", got)
+	}
+	if !slices.ContainsFunc(idx.TypeImpls[genericID], func(match ImplMatch) bool {
+		return match.IfaceID == chargerID
+	}) {
+		t.Fatalf("generic type has no Charger entry: %+v", idx.TypeImpls[genericID])
+	}
+	if !idx.IfaceMethods["example.com/ports/ports.Generic.Charge"] {
+		t.Fatal("generic method not recorded as an interface satisfier")
 	}
 	if idx.Symbols["example.com/ports/ports.Extended"] == nil {
 		t.Fatal("embedded interface not indexed")

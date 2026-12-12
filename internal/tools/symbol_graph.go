@@ -148,7 +148,7 @@ func (t *toolset) implementations() mcp.Tool {
 	return mcp.Tool{
 		Name:        "find_implementations",
 		Annotations: readOnlyAnnotations(),
-		Description: "Compiler-exact go/types.Implements lookup: interface to types, or type to interfaces. Accepts canonical IDs, full Go identifiers, and repository-relative shorthands.",
+		Description: "go/types-based implementation lookup, including generic interface instantiation: interface to types, or type to interfaces. Accepts canonical IDs, full Go identifiers, and repository-relative shorthands.",
 		InputSchema: object(map[string]any{
 			"symbol_id": propString("Interface or concrete type ID, full Go identifier, or repository-relative shorthand"),
 		}, "symbol_id"),
