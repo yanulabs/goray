@@ -261,7 +261,7 @@ Server-side restrictions are opt-in and leave the default behavior unchanged. `-
 ### `export`
 
 ```sh
-goray export <html|md|dot> [path] [-o <file>] [--db <path>] [--tags <list>] [--timeout <duration>] [--workspace] [--open]
+goray export <html|md|dot|json|mermaid> [path] [-o <file>] [--db <path>] [--tags <list>] [--goos <os>] [--goarch <arch>] [--timeout <duration>] [--workspace] [--module <name>|--package <path>] [--open]
 
 ```
 
@@ -269,6 +269,7 @@ goray export <html|md|dot> [path] [-o <file>] [--db <path>] [--tags <list>] [--t
 * `--db <path>` — SQLite cache path used to enrich `html`/`md` exports with cached summaries.
 * `--tags <list>` / `--workspace` — same build-tag and `go.work` semantics as `serve`/`index`.
 * `--timeout <duration>` — indexing deadline (for example `10m`). The default is no timeout; `0` also disables it.
+* `--module <name>` / `--package <path>` — scope non-HTML exports (mutually exclusive): `md`/`json` render the module page (for `--package`, its owning module); `dot`/`mermaid` render a package subgraph (all module packages, or the package plus its transitive intra-module dependencies for `--package`).
 * `--open` — open the generated report in the default browser (`html` only). Without `-o`, writes to `$TMPDIR/goray-<repo-slug>-report.html` and prints the path to `stderr`.
 
 ```sh
@@ -276,8 +277,19 @@ goray export html --open
 goray export html -o report.html /path/to/repo
 goray export md -o ARCHITECTURE.md
 goray export dot | dot -T svg > deps.svg
+goray export json -o map.json
+goray export mermaid --package internal/index .
+goray export md --module internal/index .
 
 ```
+
+### `completion`
+
+```sh
+goray completion <bash|zsh|fish>
+```
+
+Prints a shell completion script for `goray` subcommands and flags to stdout, e.g. `goray completion bash >> ~/.bash_completion`, `goray completion zsh > "${fpath[1]}/_goray"`, or `goray completion fish > ~/.config/fish/completions/goray.fish`.
 
 The HTML export is a single offline file with all CSS, JS, and indexed metadata embedded (no external assets, no source dumps). The UI is a React + TypeScript + Tailwind build compiled by Vite into `internal/render/dist/report.html` and embedded with `go:embed`. It includes a viewport-locked workbench with graph, hotspots, interfaces, and explorer views, a resizable inspector, and a `Cmd+K` command palette. The committed artifact means `go install`, `go build`, and `go test` never require Node.js.
 

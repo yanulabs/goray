@@ -86,6 +86,8 @@ func execute(args []string, stdout, stderr io.Writer, opener func(string) error)
 			return nil
 		}
 		return runDiff(args[1:], stdout, stderr)
+	case "completion":
+		return runCompletionCommand(args[1:], stdout)
 	case "rules":
 		return runRules(args[1:], stdout, stderr)
 	case "impact":
