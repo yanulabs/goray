@@ -28,6 +28,7 @@ type Server struct {
 	out       io.Writer
 	byName    map[string]Tool
 	specs     []ToolSpec
+	disabled  map[string]bool
 	version   string
 	readSem   chan struct{}
 	writeMu   sync.Mutex
@@ -49,6 +50,7 @@ func NewServer(in io.Reader, out io.Writer, tools []Tool) *Server {
 		out:       out,
 		byName:    make(map[string]Tool, len(tools)),
 		specs:     make([]ToolSpec, 0, len(tools)),
+		disabled:  make(map[string]bool),
 		version:   "dev",
 		readSem:   make(chan struct{}, maxConcurrentReads),
 		writeErrC: make(chan error, 1),
@@ -75,6 +77,17 @@ func (s *Server) SetVersion(version string) {
 func (s *Server) SetLogger(logger *slog.Logger) {
 	if logger != nil {
 		s.log = logger
+	}
+}
+
+// SetDisabledTools records tool names that exist but are intentionally not
+// registered by server policy. Calls to them return a clear policy error
+// instead of the generic unknown-tool result. It must be called before Serve.
+func (s *Server) SetDisabledTools(names []string) {
+	for _, name := range names {
+		if name != "" {
+			s.disabled[name] = true
+		}
 	}
 }
 
@@ -268,6 +281,10 @@ func (s *Server) callTool(ctx context.Context, req Request, notification bool, w
 
 	tool, ok := s.byName[call.Name]
 	if !ok {
+		if s.disabled[call.Name] {
+			s.reply(notification, req.ID, toolResult("tool "+call.Name+" is disabled by server policy", true))
+			return
+		}
 		s.reply(notification, req.ID, toolResult("unknown tool: "+call.Name, true))
 		return
 	}

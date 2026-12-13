@@ -43,6 +43,7 @@ type serveProjects struct {
 	retainPackages bool
 	partial        bool
 	retention      cache.Retention
+	allowedRoots   []string
 
 	mu       sync.RWMutex
 	active   *projectSession
@@ -93,11 +94,16 @@ type projectSession struct {
 }
 
 func newServeProjects(ctx context.Context, opts serveOptions, tags []string, logger *slog.Logger) (*serveProjects, error) {
+	allowedRoots, err := canonicalAllowedRoots(opts.allowedRoots)
+	if err != nil {
+		return nil, err
+	}
 	projects := &serveProjects{
 		ctx: ctx, logger: logger, tags: tags, dbPath: opts.dbPath,
 		noWatch: opts.noWatch, retainPackages: opts.retainPackages,
 		partial:       opts.partial,
 		retention:     opts.retention,
+		allowedRoots:  allowedRoots,
 		sessions:      make(map[sessionKey]*projectSession),
 		maxSessions:   defaultMaxProjectSessions,
 		idleTimeout:   defaultProjectSessionIdleTimeout,
@@ -106,6 +112,9 @@ func newServeProjects(ctx context.Context, opts serveOptions, tags []string, log
 	}
 	root, err := index.ResolveProjectRoot(opts.path, opts.workspace)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkAllowedRoot(root, projects.allowedRoots); err != nil {
 		return nil, err
 	}
 	session, err := projects.openSession(ctx, root, opts.workspace)
@@ -253,7 +262,14 @@ func (p *serveProjects) resolveCallRoot(path string, workspace bool) (string, er
 		}
 		path = active.root
 	}
-	return index.ResolveProjectRoot(path, workspace)
+	root, err := index.ResolveProjectRoot(path, workspace)
+	if err != nil {
+		return "", err
+	}
+	if err := checkAllowedRoot(root, p.allowedRoots); err != nil {
+		return "", err
+	}
+	return root, nil
 }
 
 // sessionLocked returns a referenced session for the requested identity. The
@@ -285,6 +301,9 @@ func (p *serveProjects) sessionLocked(root string, workspace bool) (*projectSess
 func (p *serveProjects) SwitchProject(_ context.Context, path string, workspace bool) (tools.Project, error) {
 	root, err := index.ResolveProjectRoot(path, workspace)
 	if err != nil {
+		return tools.Project{}, err
+	}
+	if err := checkAllowedRoot(root, p.allowedRoots); err != nil {
 		return tools.Project{}, err
 	}
 	key := p.sessionKeyFor(root, workspace)

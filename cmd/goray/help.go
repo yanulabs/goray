@@ -35,6 +35,7 @@ Environment:
   GORAY_HOST          serve bind host (default: 127.0.0.1)
   GORAY_STRICT_PORT   fail instead of moving to another port
   GORAY_PORT_FILE     write the chosen report URL and PID to a file
+  GORAY_READ_ONLY     remove command-executing and state-changing MCP tools
   GORAY_BUILD_TAGS    Go build tags (comma- or space-separated)
   GORAY_SUMMARY_TTL   summary retention TTL (default: 720h; never disables)
   GORAY_SUMMARY_CAPACITY  max unreferenced summaries (default: 50000; 0 disables)
@@ -84,6 +85,10 @@ Flags:
   --partial            Serve packages that load when others fail (default: true; --partial=false is strict)
   --open               Open the local report in the default browser
   --report-switch      Enable project switching in the report UI (default: loopback only; env GORAY_REPORT_SWITCH)
+  --read-only          Remove run_tests, run_lint, reindex, upsert_summaries, and switch_project (env GORAY_READ_ONLY)
+  --enable-tools <list>   Comma- or space-separated MCP tool allowlist
+  --disable-tools <list>  Comma- or space-separated MCP tools to remove; conflicts with --enable-tools
+  --allowed-roots <list>  Directories that root_dir, switch_project, and report switches must stay within
   --no-watch           Disable fsnotify watching and background reindexing
   -h, --help           Show this help
 
@@ -98,6 +103,8 @@ Examples:
   goray serve --tags integration --workspace
   goray serve --db :memory: --log-level error
   goray serve --partial=false --no-watch
+  goray serve --read-only
+  goray serve --disable-tools run_tests,run_lint --allowed-roots ~/src
 `)
 }
 

@@ -87,6 +87,51 @@ func TestServe(t *testing.T) {
 	}
 }
 
+func TestDisabledToolsAreOmittedAndRejected(t *testing.T) {
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run_tests"}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"missing"}}`,
+	}, "\n")
+
+	var out bytes.Buffer
+	srv := NewServer(strings.NewReader(input), &out, []Tool{{
+		Name:        "echo",
+		Description: "Echo text",
+		InputSchema: map[string]any{"type": "object"},
+		Run: func(context.Context, map[string]any) (string, bool) {
+			return "echo", false
+		},
+	}})
+	srv.SetDisabledTools([]string{"run_tests"})
+	if err := srv.Serve(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	responses := decodeResponses(t, out.String())
+	list := resultOf(t, responses["1"])
+	tools := list["tools"].([]any)
+	if len(tools) != 1 || tools[0].(map[string]any)["name"] != "echo" {
+		t.Fatalf("tools = %v", tools)
+	}
+
+	for _, id := range []string{"2", "3"} {
+		result := resultOf(t, responses[id])
+		if result["isError"] != true {
+			t.Fatalf("response %s is not an error: %v", id, result)
+		}
+		content := result["content"].([]any)
+		text := content[0].(map[string]any)["text"].(string)
+		want := "unknown tool: missing"
+		if id == "2" {
+			want = "disabled by server policy"
+		}
+		if !strings.Contains(text, want) {
+			t.Fatalf("response %s text = %q, want %q", id, text, want)
+		}
+	}
+}
+
 func TestErrors(t *testing.T) {
 	input := strings.Join([]string{
 		`not json`,

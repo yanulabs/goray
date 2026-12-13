@@ -186,7 +186,9 @@ goray serve [path] [--db <path>] [--log-level off|error|info] \
   [--port <n>] [--port-range <n>] [--strict-port] [--host <addr>] \
   [--port-file <path>] [--tags <list>] [--workspace] [--retain-packages] \
   [--partial] [--summary-ttl <duration|never>] [--summary-capacity <n>] \
-  [--open] [--report-switch] [--no-watch]
+  [--open] [--report-switch] [--read-only] \
+  [--enable-tools <list>] [--disable-tools <list>] [--allowed-roots <paths>] \
+  [--no-watch]
 
 ```
 
@@ -205,6 +207,10 @@ goray serve [path] [--db <path>] [--log-level off|error|info] \
 * `--partial` — publish an index built from the production packages that type-check when other packages fail (default: `true`; use `--partial=false` for strict all-or-nothing startup). Failed packages and their reverse importers are excluded, `index_state` becomes `partial`, and `project_info`/`get_diagnostics` list the exclusions. A later healthy rebuild replaces the partial snapshot and clears the warnings.
 * `--open` — open the local report URL in the default browser.
 * `--report-switch` — enable project switching from the report UI (default: enabled on loopback binds, disabled on non-loopback binds; env `GORAY_REPORT_SWITCH`). The endpoint requires a same-origin JSON `POST`.
+* `--read-only` — remove `run_tests`, `run_lint`, `reindex`, `upsert_summaries`, and `switch_project` from `tools/list` and reject direct calls to them (env `GORAY_READ_ONLY`). Useful for shared or untrusted agents that should only query the index.
+* `--enable-tools <list>` — comma- or space-separated allowlist of MCP tool names. Only those tools are registered; unknown names are a usage error.
+* `--disable-tools <list>` — comma- or space-separated MCP tools to remove. It composes with `--read-only` and cannot be combined with `--enable-tools`.
+* `--allowed-roots <paths>` — comma- or space-separated existing directories. `root_dir`, `switch_project`, and the report project switch may only target a root equal to or beneath one of these trees. Paths are made absolute and symlink-free, so symlinked escapes are rejected. Omit it for the default unrestricted behavior.
 * `--no-watch` — disable `fsnotify` watching and background reindexing. `project_info` and `GET /api/project` report `watching: false` with the reason in `watch_error`.
 
 `serve` also runs a local read-only report UI and prints a Vite-style banner to **stderr**, keeping stdout reserved for MCP JSON-RPC:
@@ -234,6 +240,8 @@ Every project-scoped MCP tool (all tools except `switch_project`) also accepts o
 The report UI shows the active root, workspace flag, and index state. Its project selector lists recent roots and accepts a new path; it uses `GET /api/project` for state and same-origin JSON `POST /api/project/switch` to switch. Browser switching is enabled by default only on loopback binds; non-loopback binds require `--report-switch` (`GORAY_REPORT_SWITCH`). While the new root indexes, the previous graph stays on screen and the header shows `initializing` or `rebuilding`.
 
 Watcher state is part of `project_info` and `GET /api/project`: `watching` is false when watching is disabled or startup failed, `watch_error` carries the reason, `watch_directories` is the number of watched directories, and `watch_skipped` lists directories that could not be watched. `last_rebuild_at` is the last successful index build time as an RFC3339 UTC timestamp. Unreadable subdirectories are logged to stderr and skipped without disabling the rest of the tree; when the OS watch limit is exhausted the warning includes a platform-specific remedy (for example `fs.inotify.max_user_watches` on Linux). The live report header shows a `not watching` badge while the watcher is inactive.
+
+Server-side restrictions are opt-in and leave the default behavior unchanged. `--read-only` (or `GORAY_READ_ONLY`) removes `run_tests`, `run_lint`, `reindex`, `upsert_summaries`, and `switch_project`; `--enable-tools` or `--disable-tools` refine the registry by name. Removed tools are absent from `tools/list`, and a direct `tools/call` returns a `disabled by server policy` error instead of invoking them. `--allowed-roots` confines `root_dir` overrides, `switch_project`, the initial serve path, and the report project switch to canonical directories and their descendants; an outside target fails before a session is opened. `project_info` reports the active policy additively through `read_only`, `enabled_tools`/`disabled_tools`, and `allowed_roots`.
 
 ### `export`
 
@@ -573,7 +581,7 @@ each project switch starts with an empty working database.
 
 ## MCP tools
 
-Every tool advertises MCP `annotations`: read-only queries set `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, and `openWorldHint: false` so clients can auto-approve them. `upsert_summaries`, `reindex`, and `switch_project` are idempotent writers; `run_tests` and `run_lint` execute local commands.
+Every tool advertises MCP `annotations`: read-only queries set `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, and `openWorldHint: false` so clients can auto-approve them. `upsert_summaries`, `reindex`, and `switch_project` are idempotent writers; `run_tests` and `run_lint` execute local commands. `serve --read-only`, `--enable-tools`, `--disable-tools`, and `--allowed-roots` can narrow the registry and project scope; `project_info` reports the active restrictions.
 
 When the live index is partial, `project_info` and `get_diagnostics` report `index_state: partial`, `partial: true`, and `excluded_packages`. Tools whose answers depend on the complete package graph — `get_dead_code`, `get_impact_analysis`, `get_hotspots`, and `get_codebase_map` — add the same `partial` and `excluded_packages` fields so callers can avoid treating missing-package results as definitive.
 
@@ -581,7 +589,7 @@ When the live index is partial, `project_info` and `get_diagnostics` report `ind
 
 | Tool | Purpose |
 | --- | --- |
-| `project_info` | Index state, module path, working and summary DB paths, watcher status (`watching`, `watch_error`, `last_rebuild_at`), last summary GC result, symbol counts, load errors |
+| `project_info` | Index state, module path, working and summary DB paths, watcher status (`watching`, `watch_error`, `last_rebuild_at`), active serve policy (`read_only`, `enabled_tools`/`disabled_tools`, `allowed_roots`), last summary GC result, symbol counts, load errors |
 | `get_diagnostics` | Structured `package`/`file`/`line`/`col`/`kind`/`message` compile diagnostics with `include_tests` and `package` filters; production errors keep the last healthy snapshot |
 | `get_codebase_map` | Compact module scorecard with generated and untracked rollups, cached module summaries, cross-module edge counts, cycles, large files, top hotspots, pagination metadata; `detail`, `summary_only`, `top_modules`, `sort_by`, `tracked_only` (`md`/`json`/`dot`/`mermaid`) |
 | `get_module_overview` | Compact package rollups, dependency edges, large files, top hotspots, and the cached module summary with `include_generated`; `detail=full` for the legacy projection (`md`/`json`) |
