@@ -203,6 +203,7 @@ func allTools(t *toolset, includeSwitch bool) []mcp.Tool {
 		t.explainDependency(),
 		t.externalDependencies(),
 		t.lookupSymbol(),
+		t.searchSymbols(),
 		t.inspectType(),
 		t.apiSurface(),
 		t.references(),

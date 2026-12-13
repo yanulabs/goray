@@ -699,6 +699,7 @@ exported symbols.
 | Tool | Purpose |
 | --- | --- |
 | `lookup_symbol` | Canonical ID/full Go path/repo-relative/fuzzy symbol lookup with cached or enclosing summary metadata |
+| `search_symbols` | Discover symbols by partial name or fuzzy typo across the index, ranked by match quality then fan-in, with kind/module/package/exported/test filters and deterministic pagination |
 | `get_api_surface` | Paginated exported symbols with `documented` true/false filtering (composes with `kind` and pagination), per-symbol `documented` flags, package `doc_coverage`, generated-symbol collapsing, and cached summary metadata |
 | `get_references` | Paginated type-checked references with enclosing caller and `file:line`; `offset`, `include_tests`, `module`, and `package` filters plus `next_offset` |
 | `get_call_graph` | BFS callers/callees with typed `direct` and in-module `interface_dispatch` edges |

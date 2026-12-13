@@ -93,7 +93,6 @@ export interface ReportModuleCard {
   prod_loc: number;
   test_loc: number;
   root_exported: number;
-  ports_calls: number;
   goroutines: number;
   out_modules: number;
   in_modules: number;

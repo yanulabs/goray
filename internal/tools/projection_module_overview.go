@@ -25,7 +25,7 @@ func compactPackageRollups(idx *index.Index, module string, includeGenerated boo
 			PkgPath: pkg.PkgPath, RelPath: pkg.RelPath, Name: pkg.Name,
 			ProdFiles: pkg.ProdFiles, Files: pkg.Files, TestFiles: pkg.TestFiles,
 			ProdLOC: pkg.ProdLOC, TestLOC: pkg.TestLOC, Exported: pkg.Exported,
-			PortsCalls: pkg.PortsCalls, Goroutines: pkg.Goroutines,
+			Goroutines:     pkg.Goroutines,
 			GeneratedFiles: pkg.GeneratedFiles, GeneratedSymbols: pkg.GeneratedSymbols,
 			GeneratedLOC: pkg.GeneratedLOC, UntrackedFiles: pkg.UntrackedFiles,
 			TestOnly:    pkg.TestOnly,
@@ -154,16 +154,16 @@ func compactModuleMarkdown(out compactModuleOverview) string {
 	}
 	fmt.Fprintf(&b, "- Prod LOC: %d | Test LOC: %d | Packages: %d | Files: %d | Generated: %d files / %d symbols / %d LOC\n",
 		mod.ProdLOC, mod.TestLOC, mod.Packages, mod.Files, mod.GeneratedFiles, mod.GeneratedSymbols, mod.GeneratedLOC)
-	fmt.Fprintf(&b, "- Root Exported: %d | `.Ports()` calls: %d | Goroutines: %d | Fan-in: %d | Fan-out: %d | Doc coverage: %s\n\n",
-		mod.RootExported, mod.PortsCalls, mod.Goroutines, mod.FanIn, mod.FanOut, docCoverageLabel(out.DocCoverage))
-	b.WriteString("## Package Rollups\n| RelPath | Prod LOC | Test LOC | Exported | Doc coverage | `.Ports()` | Gen files | Gen syms | Gen LOC |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|\n")
+	fmt.Fprintf(&b, "- Root Exported: %d | Goroutines: %d | Fan-in: %d | Fan-out: %d | Doc coverage: %s\n\n",
+		mod.RootExported, mod.Goroutines, mod.FanIn, mod.FanOut, docCoverageLabel(out.DocCoverage))
+	b.WriteString("## Package Rollups\n| RelPath | Prod LOC | Test LOC | Exported | Doc coverage | Gen files | Gen syms | Gen LOC |\n|---|---:|---:|---:|---:|---:|---:|---:|\n")
 	for _, pkg := range out.PackageRollups {
 		label := pkg.RelPath
 		if pkg.TestOnly {
 			label += " [test-only]"
 		}
-		fmt.Fprintf(&b, "| `%s` | %d | %d | %d | %s | %d | %d | %d | %d |\n",
-			label, pkg.ProdLOC, pkg.TestLOC, pkg.Exported, docCoverageLabel(pkg.DocCoverage), pkg.PortsCalls,
+		fmt.Fprintf(&b, "| `%s` | %d | %d | %d | %s | %d | %d | %d |\n",
+			label, pkg.ProdLOC, pkg.TestLOC, pkg.Exported, docCoverageLabel(pkg.DocCoverage),
 			pkg.GeneratedFiles, pkg.GeneratedSymbols, pkg.GeneratedLOC)
 	}
 	b.WriteString("\n## Dependency Edges\n")

@@ -273,6 +273,85 @@ use (
 	}
 }
 
+func TestWorkspaceAreaLabels(t *testing.T) {
+	tests := []struct {
+		name string
+		mods []string
+		want map[string]string
+	}{
+		{
+			name: "single module keeps last segment",
+			mods: []string{"example.com/a/api"},
+			want: map[string]string{"example.com/a/api": "api"},
+		},
+		{
+			name: "non-colliding keep last segment",
+			mods: []string{"example.com/a", "example.com/b"},
+			want: map[string]string{"example.com/a": "a", "example.com/b": "b"},
+		},
+		{
+			name: "colliding suffixes expand to shortest unique suffix",
+			mods: []string{"example.com/a/api", "example.com/b/api", "example.com/c/web"},
+			want: map[string]string{
+				"example.com/a/api": "a/api",
+				"example.com/b/api": "b/api",
+				"example.com/c/web": "web",
+			},
+		},
+		{
+			name: "deep collision expands further",
+			mods: []string{"example.com/x/a/api", "example.com/y/a/api"},
+			want: map[string]string{
+				"example.com/x/a/api": "x/a/api",
+				"example.com/y/a/api": "y/a/api",
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := workspaceAreaLabels(test.mods)
+			if len(got) != len(test.want) {
+				t.Fatalf("labels = %v, want %v", got, test.want)
+			}
+			for mod, want := range test.want {
+				if got[mod] != want {
+					t.Fatalf("label[%q] = %q, want %q (all: %v)", mod, got[mod], want, got)
+				}
+			}
+		})
+	}
+}
+
+func TestWorkspaceBuildCollidingModuleSuffixes(t *testing.T) {
+	root := t.TempDir()
+	writeTagModule(t, filepath.Join(root, "apione"), "example.com/a/api", map[string]string{
+		"a.go": "package api\n\nfunc A() int { return 1 }\n",
+	})
+	writeTagModule(t, filepath.Join(root, "apitwo"), "example.com/b/api", map[string]string{
+		"b.go": "package api\n\nfunc B() int { return 2 }\n",
+	})
+	work := "go 1.23\n\nuse (\n\t./apione\n\t./apitwo\n)\n"
+	if err := os.WriteFile(filepath.Join(root, "go.work"), []byte(work), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{Workspace: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := idx.Packages["example.com/a/api"].ModuleArea; got != "a/api" {
+		t.Fatalf("a/api module area = %q, want a/api (modules: %v)", got, idx.SortedModuleNames())
+	}
+	if got := idx.Packages["example.com/b/api"].ModuleArea; got != "b/api" {
+		t.Fatalf("b/api module area = %q, want b/api (modules: %v)", got, idx.SortedModuleNames())
+	}
+	for _, area := range []string{"a/api", "b/api"} {
+		if idx.Modules[area] == nil {
+			t.Fatalf("missing module area %q: %v", area, idx.SortedModuleNames())
+		}
+	}
+}
+
 func TestWorkspaceIncrementalRebuild(t *testing.T) {
 	root := t.TempDir()
 	writeTagModule(t, filepath.Join(root, "modulea"), "example.com/a", map[string]string{

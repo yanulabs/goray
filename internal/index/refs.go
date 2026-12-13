@@ -277,10 +277,6 @@ func (b *builder) indexFuncBody(
 		switch x := node.(type) {
 		case *ast.GoStmt:
 			b.countGoroutine(pi)
-		case *ast.SelectorExpr:
-			if x.Sel.Name == "Ports" {
-				b.countPorts(pi)
-			}
 		case *ast.Ident:
 			recordUse(x, callerID)
 			b.recordFuncValue(p, callerID, x)
@@ -616,13 +612,6 @@ func (b *builder) countGoroutine(pi *PkgInfo) {
 	pi.Goroutines++
 	if pi.ModuleArea != "" {
 		b.module(pi.ModuleArea).Goroutines++
-	}
-}
-
-func (b *builder) countPorts(pi *PkgInfo) {
-	pi.PortsCalls++
-	if pi.ModuleArea != "" {
-		b.module(pi.ModuleArea).PortsCalls++
 	}
 }
 

@@ -27,8 +27,8 @@ func (dot) RenderCodebaseMap(idx *index.Index) string {
 		case mod.ProdLOC > 5000 || mod.RootExported > 80:
 			fill = "#fff9c4"
 		}
-		fmt.Fprintf(&b, "  %s [label=\"%s\\n%.1fk prod | %d exp | %d ports\", fillcolor=\"%s\"];\n",
-			safeID(mod.Name), mod.Name, float64(mod.ProdLOC)/1000, mod.RootExported, mod.PortsCalls, fill)
+		fmt.Fprintf(&b, "  %s [label=\"%s\\n%.1fk prod | %d exp\", fillcolor=\"%s\"];\n",
+			safeID(mod.Name), mod.Name, float64(mod.ProdLOC)/1000, mod.RootExported, fill)
 	}
 	b.WriteString("\n")
 	for _, name := range idx.SortedModuleNames() {
