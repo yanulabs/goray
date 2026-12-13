@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-13
+
 ### Added
 
 - `goray serve --mcp-http <host:port>` adds an optional shared streamable-HTTP MCP transport at `POST /mcp` while stdio remains the default. All HTTP clients dispatch against the same tool registry, index, watcher, project sessions, and SQLite handles. Requests use one JSON object, return one JSON response (`202` for notifications and canceled calls), reject batches and bodies over 4 MiB, and share the stdio server's concurrency limits and cancellation registry. `initialize` returns a stateless `Mcp-Session-Id` for cancellation isolation. `--mcp-token` enables bearer auth; `--mcp-http-non-loopback` plus a token is required for non-loopback binds.
@@ -32,6 +34,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `serve` now reports watcher state through `project_info` and `GET /api/project` (`watching`, `watch_error`, `watch_directories`, `watch_skipped`, `last_rebuild_at`) and shows a `not watching` badge in the report header. Unreadable subdirectories are logged and skipped instead of disabling the whole watcher, watch-limit failures include a platform-specific remedy, and a watcher startup failure keeps the index usable with the reason visible to clients.
 - The MCP stdio transport now survives oversized lines by draining and rejecting them with a `-32600` error instead of exiting, negotiates `initialize` protocol versions from the supported `2024-11-05`, `2025-03-26`, and `2025-06-18` revisions, rejects batch arrays with a specific error, and emits `notifications/progress` for tool calls that supply `params._meta.progressToken`.
+- Missing packages and non-callable symbols now return actionable errors: `get_api_surface` returns `package_required` with available package paths instead of a bare "not found", and `get_call_graph` returns `not_callable_symbol` with hints pointing at `get_references`, `get_impact_analysis`, `inspect_type`, and `find_implementations`.
+- The watcher re-arms deleted and recreated directories, so edits after a directory swap continue to trigger rebuilds.
+- Tool-handler panics are recovered and returned as MCP errors on both the stdio and HTTP MCP transports; report handlers recover to a logged `500` instead of a reset connection, and one failing handler no longer takes down the server.
+- Corrupt or non-SQLite cache databases are quarantined to `<name>.corrupt-<timestamp>` and recreated with a stderr warning. Runtime cache failures no longer discard the live in-memory index, and `project_info` plus `GET /api/project` expose `cache_error`, `cache_failures`, and `cache_quarantined`.
+- Interface implementation and dispatch resolve generic types and generic interfaces, including constraints and imported interfaces, instead of missing those edges.
+- MCP tool arguments are validated against each tool's `inputSchema`; wrong types and malformed values return explicit errors instead of silently falling back to defaults.
+- Module cycle enumeration is bounded and memoized, and diff reports add `new_scc_edges`, `components`, `truncated`, and `total_scc_size` so large strongly connected components remain actionable.
+- `goray db gc` scans cross-worktree summary databases before eviction, supports `--ttl`, `--capacity`, and `--dry-run`, and records the last result for `db info` and `project_info`.
 
 ## [0.4.0] - 2026-12-09
 
@@ -186,7 +196,8 @@ Initial public release.
 - Large report graphs no longer crash ELK after post-compaction.
 - Nil method packages no longer panic interface-dispatch registration.
 
-[Unreleased]: https://github.com/yanulabs/goray/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/yanulabs/goray/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/yanulabs/goray/releases/tag/v0.5.0
 [0.4.0]: https://github.com/yanulabs/goray/releases/tag/v0.4.0
 [0.3.1]: https://github.com/yanulabs/goray/releases/tag/v0.3.1
 [0.3.0]: https://github.com/yanulabs/goray/releases/tag/v0.3.0

@@ -22,7 +22,7 @@ Static semantic indexer, MCP stdio + streamable-HTTP server, and offline archite
 go install github.com/yanulabs/goray/cmd/goray@latest
 
 # Pin a version
-go install github.com/yanulabs/goray/cmd/goray@v0.4.0
+go install github.com/yanulabs/goray/cmd/goray@v0.5.0
 
 goray version
 ```
