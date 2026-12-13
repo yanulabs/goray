@@ -66,8 +66,8 @@ func TestSwitchProjectUpdatesActiveProject(t *testing.T) {
 		Summaries: fakeSummaries{path: "/tmp/work.db", summaryPath: "/tmp/summary.db"},
 	}}
 	list := NewWithSwitcher(fakeIndexer{}, render.NewRegistry(), fakeSummaries{path: "/tmp/old.db"}, switcher)
-	if len(list) != 29 {
-		t.Fatalf("tools = %d, want 29", len(list))
+	if len(list) != 30 {
+		t.Fatalf("tools = %d, want 30", len(list))
 	}
 
 	tool := switchTool(t, list)

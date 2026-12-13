@@ -35,6 +35,12 @@ type builder struct {
 	canonicalTypes  map[types.Type]*canonicalTypeState
 	canonicalStack  []types.Type
 	canonicalCycles int
+
+	externalRequirements map[string]*ExternalRequirement
+	externalModules      map[string]externalModuleRef
+	externalTransitive   map[string]bool
+	externalImports      []ExternalImport
+	externalSymbols      []ExternalSymbolUsage
 }
 
 func newBuilder(idx *Index, absRoot string) *builder {
@@ -55,6 +61,10 @@ func newBuilder(idx *Index, absRoot string) *builder {
 		symbolIDs:     map[types.Object]string{},
 		facts:         map[string]fileFacts{},
 		idx:           idx,
+
+		externalRequirements: map[string]*ExternalRequirement{},
+		externalModules:      map[string]externalModuleRef{},
+		externalTransitive:   map[string]bool{},
 	}
 }
 

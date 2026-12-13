@@ -24,18 +24,19 @@ func (fakeIndexer) RebuildContext(context.Context) error       { return nil }
 
 func TestRegistry(t *testing.T) {
 	list := New(fakeIndexer{}, render.NewRegistry(), nil)
-	if len(list) != 28 {
-		t.Fatalf("tools = %d, want 28", len(list))
+	if len(list) != 29 {
+		t.Fatalf("tools = %d, want 29", len(list))
 	}
 
-	// 24 of the 28 registered tools are strictly read-only queries.
+	// 25 of the 29 registered tools are strictly read-only queries.
 	// upsert_summaries, run_tests, run_lint, and reindex mutate state or
 	// execute local commands; reindex writes derived cache state.
 	readOnly := map[string]bool{
 		"project_info": true, "get_codebase_map": true, "get_module_overview": true,
 		"get_dependency_graph": true, "explain_dependency": true, "lookup_symbol": true,
-		"inspect_type":    true,
-		"get_api_surface": true, "get_references": true, "get_call_graph": true,
+		"get_external_dependencies": true,
+		"inspect_type":              true,
+		"get_api_surface":           true, "get_references": true, "get_call_graph": true,
 		"find_call_path":       true,
 		"get_effects":          true,
 		"find_implementations": true, "get_impact_analysis": true,
