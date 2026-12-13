@@ -99,6 +99,8 @@ Flags:
   --enable-tools <list>   Comma- or space-separated MCP tool allowlist
   --disable-tools <list>  Comma- or space-separated MCP tools to remove; conflicts with --enable-tools
   --allowed-roots <list>  Directories that root_dir, switch_project, and report switches must stay within
+  --run-tests-max-timeout <n>
+                          Maximum timeout_seconds accepted by run_tests (0 = default bound 600; env GORAY_RUN_TESTS_MAX_TIMEOUT)
   --no-watch           Disable fsnotify watching and background reindexing
   --mcp-http <host:port>  Also serve the same tool registry over streamable HTTP at /mcp
                           (default: off; env GORAY_MCP_HTTP; empty host = 127.0.0.1)

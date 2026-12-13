@@ -727,7 +727,7 @@ Test reachability is retained at build time as a per-test symbol set behind `tes
 
 | Tool | Purpose |
 | --- | --- |
-| `run_tests` | Run `go test -race -count=1` on string or array package patterns, forwarding server build tags |
+| `run_tests` | Run `go test -race -count=1` on string or array package patterns, forwarding server build tags; optional `race` (default true, auto-disabled with a note when cgo is unavailable), `timeout_seconds` (default 180, bounded by `serve --run-tests-max-timeout`), `short`, `verbose`, `json`, and `coverprofile` |
 | `run_lint` | Run `golangci-lint run`, falling back to `go vet` |
 | `reindex` | Force a full index rebuild and working-state sync |
 | `switch_project` | Repoint the running server and report UI at another module or `go.work` root; serialized against other tool calls and keeps one working snapshot per root when a database file is pinned |

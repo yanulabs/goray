@@ -200,6 +200,10 @@ func TestEnclosingSummaryQueriesFirstCandidateOnce(t *testing.T) {
 }
 
 func TestRunCommandPackagesValidationAndBuildTags(t *testing.T) {
+	previousCGO := cgoEnabledFunc
+	cgoEnabledFunc = func() bool { return true }
+	t.Cleanup(func() { cgoEnabledFunc = previousCGO })
+
 	tests := []struct {
 		name      string
 		packages  any
@@ -222,7 +226,7 @@ func TestRunCommandPackagesValidationAndBuildTags(t *testing.T) {
 			if test.packages != nil {
 				args["packages"] = test.packages
 			}
-			got, err := testCommandArgs(args, []string{"integration", "unit"})
+			got, _, _, err := testCommandArgs(args, []string{"integration", "unit"}, defaultRunTestsMaxTimeoutSeconds)
 			if test.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), test.wantError) {
 					t.Fatalf("error = %v, want %q", err, test.wantError)

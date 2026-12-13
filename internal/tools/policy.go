@@ -33,6 +33,9 @@ type Policy struct {
 	ServerVersion string
 	ServerCommit  string
 	ServerBuiltAt string
+	// RunTestsMaxTimeoutSeconds bounds the timeout_seconds argument accepted
+	// by run_tests. Zero keeps the default bound.
+	RunTestsMaxTimeoutSeconds int
 }
 
 // ReadOnlyTools returns the tool names removed by read-only mode.

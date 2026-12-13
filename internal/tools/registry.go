@@ -74,6 +74,10 @@ type toolset struct {
 	serverVersion string
 	serverCommit  string
 	serverBuiltAt string
+
+	// runTestsMaxTimeoutSeconds bounds run_tests timeout_seconds; zero
+	// keeps the default bound.
+	runTestsMaxTimeoutSeconds int
 }
 
 // projectContextKey carries a per-call project resolved from root_dir or
@@ -95,6 +99,7 @@ func (t *toolset) forCall(ctx context.Context) *toolset {
 		readOnly: t.readOnly, enabled: t.enabled, disabled: t.disabled,
 		allowedRoots:  t.allowedRoots,
 		serverVersion: t.serverVersion, serverCommit: t.serverCommit, serverBuiltAt: t.serverBuiltAt,
+		runTestsMaxTimeoutSeconds: t.runTestsMaxTimeoutSeconds,
 	}
 }
 
@@ -138,11 +143,12 @@ func NewWithPolicy(src Indexer, formats *render.Registry, summaries Summaries, s
 	}
 	t := &toolset{
 		src: src, formats: formats, summaries: summaries, switcher: switcher,
-		readOnly:      policy.ReadOnly,
-		allowedRoots:  append([]string(nil), policy.AllowedRoots...),
-		serverVersion: policy.ServerVersion,
-		serverCommit:  policy.ServerCommit,
-		serverBuiltAt: policy.ServerBuiltAt,
+		readOnly:                  policy.ReadOnly,
+		allowedRoots:              append([]string(nil), policy.AllowedRoots...),
+		serverVersion:             policy.ServerVersion,
+		serverCommit:              policy.ServerCommit,
+		serverBuiltAt:             policy.ServerBuiltAt,
+		runTestsMaxTimeoutSeconds: policy.RunTestsMaxTimeoutSeconds,
 	}
 	full := allTools(t, switcher != nil)
 	allow := toolNameSet(policy.EnabledTools)

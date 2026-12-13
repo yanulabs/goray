@@ -112,6 +112,107 @@ func TestBoundedOutput(t *testing.T) {
 	}
 }
 
+func stubCGOEnabled(t *testing.T, enabled bool) {
+	t.Helper()
+	previous := cgoEnabledFunc
+	cgoEnabledFunc = func() bool { return enabled }
+	t.Cleanup(func() { cgoEnabledFunc = previous })
+}
+
+func TestTestCommandArgsOptions(t *testing.T) {
+	stubCGOEnabled(t, true)
+	got, timeout, note, err := testCommandArgs(map[string]any{}, nil, defaultRunTestsMaxTimeoutSeconds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if timeout != 180*time.Second || note != "" {
+		t.Fatalf("defaults: timeout=%s note=%q", timeout, note)
+	}
+	if joined := strings.Join(got, " "); !strings.Contains(joined, "-race") {
+		t.Fatalf("default args = %v, want -race", got)
+	}
+
+	got, _, note, err = testCommandArgs(map[string]any{
+		"race":            false,
+		"short":           true,
+		"verbose":         true,
+		"json":            true,
+		"coverprofile":    "cover.out",
+		"timeout_seconds": float64(30),
+		"packages":        "./pkg",
+	}, nil, defaultRunTestsMaxTimeoutSeconds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(got, " ")
+	for _, want := range []string{"-count=1", "-short", "-v", "-json", "-coverprofile=cover.out", "./pkg"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("args = %v, missing %q", got, want)
+		}
+	}
+	if strings.Contains(joined, "-race") {
+		t.Fatalf("args = %v, must not contain -race when race=false", got)
+	}
+	if note != "" {
+		t.Fatalf("note = %q, want empty", note)
+	}
+}
+
+func TestTestCommandArgsRaceAutoDisabledWithoutCGO(t *testing.T) {
+	stubCGOEnabled(t, false)
+	for name, args := range map[string]map[string]any{
+		"default":  {},
+		"explicit": {"race": true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, _, note, err := testCommandArgs(args, nil, defaultRunTestsMaxTimeoutSeconds)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(strings.Join(got, " "), "-race") {
+				t.Fatalf("args = %v, must not contain -race without cgo", got)
+			}
+			if !strings.Contains(note, "cgo") {
+				t.Fatalf("note = %q, want cgo explanation", note)
+			}
+		})
+	}
+}
+
+func TestTestCommandArgsRejectsInvalidOptions(t *testing.T) {
+	stubCGOEnabled(t, true)
+	for name, args := range map[string]map[string]any{
+		"race string":         {"race": "yes"},
+		"short number":        {"short": float64(1)},
+		"timeout zero":        {"timeout_seconds": float64(0)},
+		"timeout negative":    {"timeout_seconds": float64(-5)},
+		"timeout above max":   {"timeout_seconds": float64(601)},
+		"timeout fractional":  {"timeout_seconds": float64(1.5)},
+		"timeout string":      {"timeout_seconds": "30"},
+		"coverprofile flag":   {"coverprofile": "-exec=evil"},
+		"coverprofile number": {"coverprofile": float64(1)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, _, _, err := testCommandArgs(args, nil, defaultRunTestsMaxTimeoutSeconds); err == nil {
+				t.Fatalf("args = %v, want error", args)
+			}
+		})
+	}
+	// A raised server bound admits larger timeouts.
+	if _, timeout, _, err := testCommandArgs(map[string]any{"timeout_seconds": float64(900)}, nil, 900); err != nil || timeout != 900*time.Second {
+		t.Fatalf("raised bound: timeout=%s err=%v", timeout, err)
+	}
+}
+
+func TestRunTestsMaxTimeoutSecondsPolicy(t *testing.T) {
+	if got := (&toolset{}).effectiveRunTestsMaxTimeoutSeconds(); got != defaultRunTestsMaxTimeoutSeconds {
+		t.Fatalf("default bound = %d, want %d", got, defaultRunTestsMaxTimeoutSeconds)
+	}
+	if got := (&toolset{runTestsMaxTimeoutSeconds: 42}).effectiveRunTestsMaxTimeoutSeconds(); got != 42 {
+		t.Fatalf("policy bound = %d, want 42", got)
+	}
+}
+
 func TestBoundedOutputDiscardsLargeWrites(t *testing.T) {
 	out := &boundedOutput{limit: maxCommandOutput}
 	chunk := []byte(strings.Repeat("é", 32*1024))

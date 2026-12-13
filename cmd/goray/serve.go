@@ -26,7 +26,7 @@ var serveValueFlags = map[string]bool{
 	"host": true, "port-range": true, "port-file": true,
 	"summary-ttl": true, "summary-capacity": true,
 	"enable-tools": true, "disable-tools": true, "allowed-roots": true,
-	"mcp-http": true, "mcp-token": true,
+	"mcp-http": true, "mcp-token": true, "run-tests-max-timeout": true,
 }
 
 type serveOptions struct {
@@ -47,6 +47,7 @@ type serveOptions struct {
 	readOnly           bool
 	port               int
 	portRange          int
+	runTestsMaxTimeout int
 	strictPort         bool
 	noWatch            bool
 	retainPackages     bool
@@ -88,6 +89,7 @@ func parseServeArgs(args []string) (serveOptions, error) {
 	fs.StringVar(&enableTools, "enable-tools", "", "comma- or space-separated allowlist of MCP tool names")
 	fs.StringVar(&disableTools, "disable-tools", "", "comma- or space-separated MCP tool names to remove")
 	fs.StringVar(&allowedRoots, "allowed-roots", "", "comma- or space-separated directories that MCP project roots must stay within")
+	fs.IntVar(&opts.runTestsMaxTimeout, "run-tests-max-timeout", envInt("GORAY_RUN_TESTS_MAX_TIMEOUT", 0), "maximum timeout_seconds accepted by run_tests in seconds; 0 keeps the default bound (env GORAY_RUN_TESTS_MAX_TIMEOUT)")
 	positionals, err := parseFlagSet(fs, args)
 	if err != nil {
 		return serveOptions{}, err
@@ -108,6 +110,9 @@ func parseServeArgs(args []string) (serveOptions, error) {
 	}
 	if opts.portRange <= 0 || opts.portRange > 65535 {
 		return serveOptions{}, usagef("--port-range must be between 1 and 65535")
+	}
+	if opts.runTestsMaxTimeout < 0 {
+		return serveOptions{}, usagef("--run-tests-max-timeout must not be negative")
 	}
 	if opts.host == "" {
 		return serveOptions{}, usagef("--host must not be empty")
@@ -197,6 +202,8 @@ func serveContext(ctx context.Context, opts serveOptions, stdin io.Reader, stdou
 		ServerVersion: buildInfo.Version,
 		ServerCommit:  buildInfo.Commit,
 		ServerBuiltAt: buildInfo.Built,
+
+		RunTestsMaxTimeoutSeconds: opts.runTestsMaxTimeout,
 	}
 	registry := tools.NewWithPolicy(active.store, formats, summaries, projects, policy)
 	server := mcp.NewServer(stdin, stdout, registry)
