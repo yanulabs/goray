@@ -15,8 +15,11 @@ import (
 // builder's type writer. It replaces the former production
 // builder.canonicalType helper, which only tests called (#140).
 func canonicalTypeForTest(b *builder, t types.Type) string {
+	if b.canonical == nil {
+		b.canonical = newTypeCanonicalizer(b.inModule)
+	}
 	var sb strings.Builder
-	b.writeCanonicalType(&sb, t, map[types.Type]int{})
+	b.canonical.writeCanonicalType(&sb, t, map[types.Type]int{})
 	return sb.String()
 }
 
@@ -153,7 +156,7 @@ type Defined Named
 	for _, typ := range []types.Type{use, sType, scope.Lookup("A").Type(), scope.Lookup("Comparable").Type()} {
 		const printed = "func(int) error"
 		want := hashText(printed + "\n" + canonicalTypeForTest(b, typ))
-		if got := b.canonicalSignatureHash(printed, typ); got != want {
+		if got := b.canonical.canonicalSignatureHash(printed, typ); got != want {
 			t.Fatalf("streamed signature hash changed: got %s want %s", got, want)
 		}
 	}
@@ -193,14 +196,14 @@ func TestCanonicalTypeDiamondDAGIsLinear(t *testing.T) {
 	b := &builder{modPath: diamondModule}
 	form := canonicalTypeForTest(b, root)
 	reachable := levels*width - (width - 1)
-	if len(b.canonicalTypes) != reachable {
-		t.Fatalf("memoized types = %d, want %d", len(b.canonicalTypes), reachable)
+	if len(b.canonical.canonicalTypes) != reachable {
+		t.Fatalf("memoized types = %d, want %d", len(b.canonical.canonicalTypes), reachable)
 	}
 	if len(form) > 2048 {
 		t.Fatalf("root canonical form grew with the DAG: %d bytes", len(form))
 	}
-	if b.canonicalCycles != 0 {
-		t.Fatalf("acyclic diamond reported %d cycles", b.canonicalCycles)
+	if b.canonical.canonicalCycles != 0 {
+		t.Fatalf("acyclic diamond reported %d cycles", b.canonical.canonicalCycles)
 	}
 
 	again := canonicalTypeForTest(&builder{modPath: diamondModule}, root)

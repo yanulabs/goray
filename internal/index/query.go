@@ -43,11 +43,13 @@ func (idx *Index) Resolve(query, kind string, limit int) []*Symbol {
 
 	q = strings.ToLower(q)
 	matches = make([]*Symbol, 0)
-	for _, sym := range idx.Symbols {
+	entries := idx.lookupIndex().entries
+	for i := range entries {
+		sym := entries[i].sym
 		if kind != "" && sym.Kind != kind {
 			continue
 		}
-		if strings.Contains(strings.ToLower(sym.ID), q) {
+		if strings.Contains(entries[i].lowerID, q) {
 			matches = append(matches, sym)
 		}
 	}
@@ -81,21 +83,64 @@ func (idx *Index) exactNameMatches(query, kind string) []*Symbol {
 
 // shorthandMatches accepts repo-relative package shorthands and method/field
 // shorthands. Exact ID and canonical lookups happen before this runs, so this
-// only fills the gaps that used to fail with "symbol not found".
+// only fills the gaps that used to fail with "symbol not found". Candidates
+// come from the lookup index maps (plus a name-suffix scan for the ID-suffix
+// form) and are verified with symbolMatchesShorthand, so the result set is
+// identical to a full scan but deterministic (sorted by ID).
 func (idx *Index) shorthandMatches(query, kind string) []*Symbol {
 	q := strings.TrimSpace(query)
 	if q == "" {
 		return nil
 	}
+	lookup := idx.lookupIndex()
+	seen := make(map[*Symbol]bool)
 	matches := make([]*Symbol, 0)
-	for _, sym := range idx.Symbols {
+	add := func(sym *Symbol) {
+		if sym == nil || seen[sym] {
+			return
+		}
+		seen[sym] = true
 		if kind != "" && sym.Kind != kind {
-			continue
+			return
 		}
 		if symbolMatchesShorthand(sym, q) {
 			matches = append(matches, sym)
 		}
 	}
+	for _, sym := range lookup.byLeaf[q] {
+		add(sym)
+	}
+	for _, sym := range lookup.byShorthand[q] {
+		add(sym)
+	}
+	if strings.HasPrefix(q, "sym:") {
+		for _, sym := range lookup.byCanonicalVariant[q] {
+			add(sym)
+		}
+	}
+	// ID-suffix form: any symbol whose ID ends with q has a name ending
+	// with q's last /.-separated segment (case-insensitive superset is
+	// filtered by symbolMatchesShorthand above). Names ending with the
+	// segment end with its last three bytes, indexed in byNameSuffix.
+	segment := q[strings.LastIndexAny(q, "/.")+1:]
+	if len(segment) >= 3 {
+		lowerSegment := strings.ToLower(segment)
+		entries := lookup.entries
+		for _, entryIdx := range lookup.byNameSuffix[lowerSegment[len(lowerSegment)-3:]] {
+			add(entries[entryIdx].sym)
+		}
+	} else if segment != "" {
+		lowerSegment := strings.ToLower(segment)
+		for name, syms := range idx.SymbolsByName {
+			if !strings.HasSuffix(name, lowerSegment) {
+				continue
+			}
+			for _, sym := range syms {
+				add(sym)
+			}
+		}
+	}
+	sort.Slice(matches, func(i, j int) bool { return matches[i].ID < matches[j].ID })
 	return matches
 }
 
@@ -268,9 +313,64 @@ func (idx *Index) SingleSymbol(query string) (*Symbol, error) {
 	}
 }
 
+type nearestCandidate struct {
+	sym   *Symbol
+	score int
+}
+
+// collectNearest returns the top-limit candidates by (score, fan-in
+// descending, ID) over all lookup entries, scoring with a dynamic threshold
+// and reusable DP buffers.
+func (idx *Index) collectNearest(q string, limit int, lookup *symbolLookupIndex) []nearestCandidate {
+	less := func(a, b nearestCandidate) bool {
+		if a.score != b.score {
+			return a.score < b.score
+		}
+		xi, xj := len(idx.XRefs[a.sym.ID]), len(idx.XRefs[b.sym.ID])
+		if xi != xj {
+			return xi > xj
+		}
+		return a.sym.ID < b.sym.ID
+	}
+	best := make([]nearestCandidate, 0, limit)
+	threshold := int(^uint(0) >> 1)
+	scratch := &levenshteinScratch{}
+	consider := func(entry *lookupEntry) {
+		if entry.lengthLowerBound(q) > threshold {
+			return
+		}
+		score := entry.distance(q, threshold, scratch)
+		if score > threshold {
+			return
+		}
+		cand := nearestCandidate{sym: entry.sym, score: score}
+		switch {
+		case len(best) < limit:
+			best = append(best, cand)
+		case less(cand, best[len(best)-1]):
+			best[len(best)-1] = cand
+		default:
+			return
+		}
+		sort.Slice(best, func(a, b int) bool { return less(best[a], best[b]) })
+		if len(best) == limit {
+			threshold = best[limit-1].score
+		}
+	}
+	for i := range lookup.entries {
+		consider(&lookup.entries[i])
+	}
+	return best
+}
+
 // nearestSymbols ranks indexed symbols by edit distance to their name, leaf,
 // package-relative shorthand, and full ID. It replaces the previous Resolve
-// fallback, which repeated the same zero-result query.
+// fallback, which repeated the same zero-result query. Scoring uses the
+// prebuilt lookup index with a dynamic threshold: once `limit` candidates
+// are known, symbols whose length lower bound exceeds the current worst
+// score are skipped and edit distances are computed with an early exit, so
+// a miss costs a cheap scan instead of symbols × strings × DP work. The
+// ranking (score, fan-in descending, ID) and results are unchanged.
 func (idx *Index) nearestSymbols(query string, limit int) []string {
 	if limit <= 0 {
 		limit = 5
@@ -279,27 +379,11 @@ func (idx *Index) nearestSymbols(query string, limit int) []string {
 	if q == "" {
 		return nil
 	}
-	type candidate struct {
-		sym   *Symbol
-		score int
-	}
-	candidates := make([]candidate, 0, len(idx.Symbols))
-	for _, sym := range idx.Symbols {
-		candidates = append(candidates, candidate{sym: sym, score: symbolEditDistance(q, sym)})
-	}
-	sort.Slice(candidates, func(i, j int) bool {
-		if candidates[i].score != candidates[j].score {
-			return candidates[i].score < candidates[j].score
-		}
-		xi, xj := len(idx.XRefs[candidates[i].sym.ID]), len(idx.XRefs[candidates[j].sym.ID])
-		if xi != xj {
-			return xi > xj
-		}
-		return candidates[i].sym.ID < candidates[j].sym.ID
-	})
+	lookup := idx.lookupIndex()
+	best := idx.collectNearest(q, limit, lookup)
 	seen := map[string]bool{}
 	out := make([]string, 0, limit)
-	for _, item := range candidates {
+	for _, item := range best {
 		id := displaySymbolID(item.sym)
 		if seen[id] {
 			continue
@@ -317,55 +401,6 @@ func normalizeSuggestionQuery(query string) string {
 	q := strings.ToLower(strings.TrimSpace(query))
 	q = strings.TrimPrefix(q, "sym:")
 	return q
-}
-
-func symbolEditDistance(query string, sym *Symbol) int {
-	if sym == nil {
-		return len(query)
-	}
-	leaf := strings.ToLower(symbolLeaf(sym))
-	candidates := []string{
-		strings.ToLower(sym.Name),
-		leaf,
-		strings.ToLower(sym.PkgRel + "." + symbolLeaf(sym)),
-		strings.ToLower(sym.ID),
-	}
-	best := levenshtein(query, candidates[0])
-	for _, candidate := range candidates[1:] {
-		if distance := levenshtein(query, candidate); distance < best {
-			best = distance
-		}
-	}
-	return best
-}
-
-func levenshtein(a, b string) int {
-	if a == b {
-		return 0
-	}
-	if len(a) == 0 {
-		return len(b)
-	}
-	if len(b) == 0 {
-		return len(a)
-	}
-	prev := make([]int, len(b)+1)
-	curr := make([]int, len(b)+1)
-	for j := 0; j <= len(b); j++ {
-		prev[j] = j
-	}
-	for i := 1; i <= len(a); i++ {
-		curr[0] = i
-		for j := 1; j <= len(b); j++ {
-			cost := 1
-			if a[i-1] == b[j-1] {
-				cost = 0
-			}
-			curr[j] = minInt(prev[j]+1, curr[j-1]+1, prev[j-1]+cost)
-		}
-		prev, curr = curr, prev
-	}
-	return prev[len(b)]
 }
 
 func minInt(values ...int) int {

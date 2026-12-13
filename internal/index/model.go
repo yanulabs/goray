@@ -247,6 +247,10 @@ type Index struct {
 	// Like cycleCache it is a pointer, and TrackedView clears it because the
 	// tracked snapshot removes symbols the report may have traversed.
 	effectsCache *effectReportCache
+	// lookupCache memoizes lowercase forms and shorthand keys for Resolve /
+	// nearestSymbols (see lookup_index.go). Like cycleCache it is a pointer,
+	// and TrackedView clears it because the tracked snapshot removes symbols.
+	lookupCache *symbolLookupIndex
 }
 
 // TotalXRefs returns the number of recorded references.
