@@ -333,8 +333,8 @@ func TestServeContextAppliesReadOnlyAndAllowedRoots(t *testing.T) {
 			t.Fatalf("read-only tools/list contains %q", name)
 		}
 	}
-	if len(registered) != 27 {
-		t.Fatalf("tools = %d, want 27", len(registered))
+	if len(registered) != 28 {
+		t.Fatalf("tools = %d, want 28", len(registered))
 	}
 
 	for _, id := range []string{"2", "3"} {
