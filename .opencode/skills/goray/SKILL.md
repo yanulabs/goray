@@ -105,7 +105,7 @@ The report UI exposes the active root, workspace flag, index state, and a `not w
 - Understand calls: `get_references`, `get_call_graph`, `find_call_path`, `get_function_body`.
 - Deterministic effects: `get_effects` reports direct evidence, transitive effects through interface dispatch and function values, and the first call path per effect. Use it instead of inferring `side_effects` from prose.
 - Trace an entrypoint to a deep operation: `find_call_path` (`from` -> `to`, bounded by `max_depth`) instead of expanding `get_call_graph` layer by layer.
-- Interfaces: `find_implementations`; call graphs include in-module interface dispatch by default.
+- Interfaces: `find_implementations`; call graphs include interface dispatch by default, including through external (e.g. stdlib `net/http.Handler`) interfaces with in-module implementations — those edges also carry references, so entrypoints behind `http.Handler` are test-reachable when tests dispatch through the interface.
 - Change risk: `get_impact_analysis` (blast radius, affected test packages, and concrete `tests_to_run`).
 - Test selection: `get_tests_for` (`symbol_id` -> reaching tests with shortest paths, or a test entry -> production symbols it reaches) instead of guessing `go test -run` targets.
 - Change review: `get_change_impact` (changed symbols from a git ref or working tree, their callers, exported/breaking API flags, and the concrete tests to run).

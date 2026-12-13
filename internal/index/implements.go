@@ -569,6 +569,7 @@ func (b *builder) matchInterfaces() {
 	for _, typ := range b.concrete {
 		probes = append(probes, b.newConcreteProbe(typ))
 	}
+	b.concreteProbes = probes
 
 	for _, iface := range b.ifaces {
 		for i := range probes {

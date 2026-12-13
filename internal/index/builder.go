@@ -20,7 +20,11 @@ type builder struct {
 	modOut     map[string]map[string]map[string]struct{}
 	modIn      map[string]map[string]map[string]struct{}
 
-	concrete        []concreteType
+	concrete []concreteType
+	// concreteProbes retains the instantiated probes built by
+	// matchInterfaces so external interface dispatch can reuse the exact
+	// go/types implementation matrix after it is computed.
+	concreteProbes  []concreteProbe
 	ifaces          []ifaceType
 	visibleIfaces   []ifaceType
 	ifaceOwner      map[types.Object]string
