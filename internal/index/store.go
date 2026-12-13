@@ -70,6 +70,23 @@ type Status struct {
 	AffectedPackages     int      `json:"affected_packages,omitempty"`
 	CacheError           string   `json:"cache_error,omitempty"`
 	CacheFailures        int      `json:"cache_failures,omitempty"`
+	// Watching reports whether file changes trigger automatic rebuilds.
+	// WatchError explains why watching is inactive or incomplete. LastRebuildAt
+	// is the last successful index build time in RFC3339 UTC.
+	Watching         bool     `json:"watching"`
+	WatchDirectories int      `json:"watch_directories,omitempty"`
+	WatchError       string   `json:"watch_error,omitempty"`
+	WatchSkipped     []string `json:"watch_skipped,omitempty"`
+	LastRebuildAt    string   `json:"last_rebuild_at,omitempty"`
+}
+
+// WatchStatus is the watcher coverage reported alongside index status. A nil
+// provider means the store has no watcher, as in one-shot CLI commands.
+type WatchStatus struct {
+	Watching    bool
+	Directories int
+	Error       string
+	Skipped     []string
 }
 
 // Store owns the current immutable index snapshot.
@@ -103,6 +120,8 @@ type Store struct {
 
 	cacheErr      error
 	cacheFailures int
+
+	watchStatus func() WatchStatus
 }
 
 // NewStore creates a store using the default build options.
@@ -128,6 +147,15 @@ func NewStoreWithOptions(root string, logger *slog.Logger, opts BuildOptions) *S
 func (s *Store) SetBuildHook(hook func(*Index) error) {
 	s.mu.Lock()
 	s.hook = hook
+	s.mu.Unlock()
+}
+
+// SetWatchStatusProvider installs a live watcher status source for Status.
+// Serve uses it so project_info and the report see directory additions and
+// skips without polling the watcher separately.
+func (s *Store) SetWatchStatusProvider(provider func() WatchStatus) {
+	s.mu.Lock()
+	s.watchStatus = provider
 	s.mu.Unlock()
 }
 
@@ -537,6 +565,9 @@ func (s *Store) Status() Status {
 		status.Symbols = len(s.idx.Symbols)
 		status.XRefs = s.idx.TotalXRefs()
 		status.BuildMS = s.idx.BuildDuration.Milliseconds()
+		if !s.idx.BuiltAt.IsZero() {
+			status.LastRebuildAt = s.idx.BuiltAt.UTC().Format(time.RFC3339)
+		}
 	}
 	status.LastBuildMode = s.lastMode
 	status.AffectedPackages = s.lastAffected
@@ -544,5 +575,12 @@ func (s *Store) Status() Status {
 		status.CacheError = s.cacheErr.Error()
 	}
 	status.CacheFailures = s.cacheFailures
+	if s.watchStatus != nil {
+		watch := s.watchStatus()
+		status.Watching = watch.Watching
+		status.WatchDirectories = watch.Directories
+		status.WatchError = watch.Error
+		status.WatchSkipped = append([]string{}, watch.Skipped...)
+	}
 	return status
 }

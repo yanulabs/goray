@@ -205,7 +205,7 @@ goray serve [path] [--db <path>] [--log-level off|error|info] \
 * `--partial` — publish an index built from the production packages that type-check when other packages fail (default: `true`; use `--partial=false` for strict all-or-nothing startup). Failed packages and their reverse importers are excluded, `index_state` becomes `partial`, and `project_info`/`get_diagnostics` list the exclusions. A later healthy rebuild replaces the partial snapshot and clears the warnings.
 * `--open` — open the local report URL in the default browser.
 * `--report-switch` — enable project switching from the report UI (default: enabled on loopback binds, disabled on non-loopback binds; env `GORAY_REPORT_SWITCH`). The endpoint requires a same-origin JSON `POST`.
-* `--no-watch` — disable `fsnotify` watching and background reindexing.
+* `--no-watch` — disable `fsnotify` watching and background reindexing. `project_info` and `GET /api/project` report `watching: false` with the reason in `watch_error`.
 
 `serve` also runs a local read-only report UI and prints a Vite-style banner to **stderr**, keeping stdout reserved for MCP JSON-RPC:
 
@@ -232,6 +232,8 @@ The MCP `switch_project` tool repoints a running server at another module direct
 Every project-scoped MCP tool (all tools except `switch_project`) also accepts optional `root_dir` and `workspace` arguments for a one-call override. The override resolves or reuses a cached session for that root without changing the default root reported by `project_info` or shown by the report UI. Omitting `root_dir` targets the active root; `workspace` alone reinterprets the active root as a `go.work` workspace. The server keeps up to 8 sessions and closes non-active sessions after 5 minutes idle, or sooner when the cache is full.
 
 The report UI shows the active root, workspace flag, and index state. Its project selector lists recent roots and accepts a new path; it uses `GET /api/project` for state and same-origin JSON `POST /api/project/switch` to switch. Browser switching is enabled by default only on loopback binds; non-loopback binds require `--report-switch` (`GORAY_REPORT_SWITCH`). While the new root indexes, the previous graph stays on screen and the header shows `initializing` or `rebuilding`.
+
+Watcher state is part of `project_info` and `GET /api/project`: `watching` is false when watching is disabled or startup failed, `watch_error` carries the reason, `watch_directories` is the number of watched directories, and `watch_skipped` lists directories that could not be watched. `last_rebuild_at` is the last successful index build time as an RFC3339 UTC timestamp. Unreadable subdirectories are logged to stderr and skipped without disabling the rest of the tree; when the OS watch limit is exhausted the warning includes a platform-specific remedy (for example `fs.inotify.max_user_watches` on Linux). The live report header shows a `not watching` badge while the watcher is inactive.
 
 ### `export`
 
@@ -579,7 +581,7 @@ When the live index is partial, `project_info` and `get_diagnostics` report `ind
 
 | Tool | Purpose |
 | --- | --- |
-| `project_info` | Index state, module path, working and summary DB paths, last summary GC result, symbol counts, load errors |
+| `project_info` | Index state, module path, working and summary DB paths, watcher status (`watching`, `watch_error`, `last_rebuild_at`), last summary GC result, symbol counts, load errors |
 | `get_diagnostics` | Structured `package`/`file`/`line`/`col`/`kind`/`message` compile diagnostics with `include_tests` and `package` filters; production errors keep the last healthy snapshot |
 | `get_codebase_map` | Compact module scorecard with generated and untracked rollups, cached module summaries, cross-module edge counts, cycles, large files, top hotspots, pagination metadata; `detail`, `summary_only`, `top_modules`, `sort_by`, `tracked_only` (`md`/`json`/`dot`/`mermaid`) |
 | `get_module_overview` | Compact package rollups, dependency edges, large files, top hotspots, and the cached module summary with `include_generated`; `detail=full` for the legacy projection (`md`/`json`) |

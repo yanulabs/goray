@@ -71,17 +71,18 @@ type sessionKey struct {
 }
 
 type projectSession struct {
-	key       sessionKey
-	root      string
-	workspace bool
-	store     *index.Store
-	summaries *cache.Cache
-	watcher   *watch.Watcher
-	cancel    context.CancelFunc
-	wg        *sync.WaitGroup
-	logger    *slog.Logger
-	done      chan struct{}
-	lastUsed  atomic.Int64
+	key        sessionKey
+	root       string
+	workspace  bool
+	store      *index.Store
+	summaries  *cache.Cache
+	watcher    *watch.Watcher
+	watchError string
+	cancel     context.CancelFunc
+	wg         *sync.WaitGroup
+	logger     *slog.Logger
+	done       chan struct{}
+	lastUsed   atomic.Int64
 
 	mu      sync.Mutex
 	refs    int
@@ -182,19 +183,43 @@ func (p *serveProjects) openSession(ctx context.Context, root string, workspace 
 		} else if workspace {
 			p.logger.Warn("resolve workspace modules for watching", "err", err)
 		}
-		watcher, err := watch.NewWithRoots(watchRoots, p.logger, func(paths []string) {
+		watcher, err := newProjectWatcher(watchRoots, p.logger, func(paths []string) {
 			store.MarkDirty(paths...)
 		})
 		if err != nil {
-			p.logger.Warn("file watcher unavailable", "err", err)
+			session.watchError = err.Error()
+			p.logger.Warn("file watcher unavailable; serving the last index without automatic refreshes", "root", root, "err", err)
 		} else {
 			session.watcher = watcher
 			store.StartAutoRebuild(sessionCtx)
 		}
+	} else {
+		session.watchError = "watching disabled by --no-watch"
 	}
+	store.SetWatchStatusProvider(func() index.WatchStatus {
+		status := session.watchStatus()
+		return index.WatchStatus{
+			Watching: status.Watching, Directories: status.Directories,
+			Error: status.Error, Skipped: status.Skipped,
+		}
+	})
 
 	p.wg.Add(1)
 	return session, nil
+}
+
+// newProjectWatcher is a test seam for exercising watcher startup failures.
+var newProjectWatcher = watch.NewWithRoots
+
+func (s *projectSession) watchStatus() watch.Status {
+	if s.watcher == nil {
+		return watch.Status{Watching: false, Error: s.watchError}
+	}
+	status := s.watcher.Status()
+	if status.Error == "" {
+		status.Error = s.watchError
+	}
+	return status
 }
 
 // ResolveProject implements the tools.Resolver interface. It returns the
@@ -310,6 +335,11 @@ func (p *serveProjects) ReportProjectState() reportProjectState {
 		ModulePath:       status.ModulePath,
 		LastError:        status.LastError,
 		CacheError:       status.CacheError,
+		Watching:         status.Watching,
+		WatchDirectories: status.WatchDirectories,
+		WatchError:       status.WatchError,
+		WatchSkipped:     status.WatchSkipped,
+		LastRebuildAt:    status.LastRebuildAt,
 		Recent:           recent,
 	}
 	if session.summaries != nil {

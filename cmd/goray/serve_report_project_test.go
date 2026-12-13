@@ -64,6 +64,9 @@ func TestReportProjectStateEndpoint(t *testing.T) {
 	source := &fakeReportSource{state: reportProjectState{
 		RootDir: "/projects/alpha", Workspace: true,
 		IndexState: index.StateReady,
+		Watching:   false, WatchError: "watching disabled by --no-watch",
+		WatchSkipped:  []string{"/projects/alpha/private: permission denied"},
+		LastRebuildAt: "2026-12-13T01:02:03Z",
 		Recent: []reportRecentProject{
 			{RootDir: "/projects/alpha", Workspace: true},
 			{RootDir: "/projects/beta"},
@@ -79,6 +82,18 @@ func TestReportProjectStateEndpoint(t *testing.T) {
 	state := decodeProjectState(t, recorder)
 	if state.RootDir != "/projects/alpha" || !state.SwitchEnabled || len(state.Recent) != 2 {
 		t.Fatalf("state = %+v", state)
+	}
+	if state.Watching || state.WatchError != "watching disabled by --no-watch" ||
+		state.LastRebuildAt != "2026-12-13T01:02:03Z" || len(state.WatchSkipped) != 1 {
+		t.Fatalf("watch state = %+v", state)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["watching"] != false || payload["watch_error"] != "watching disabled by --no-watch" ||
+		payload["last_rebuild_at"] != "2026-12-13T01:02:03Z" {
+		t.Fatalf("watch payload = %v", payload)
 	}
 
 	recorder = httptest.NewRecorder()
