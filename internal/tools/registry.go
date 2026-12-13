@@ -61,6 +61,13 @@ type toolset struct {
 	summaries Summaries
 	switcher  Switcher
 	count     int
+
+	// Policy fields are immutable after construction and describe the active
+	// server restrictions in project_info.
+	readOnly     bool
+	enabled      []string
+	disabled     []string
+	allowedRoots []string
 }
 
 // projectContextKey carries a per-call project resolved from root_dir or
@@ -79,6 +86,8 @@ func (t *toolset) forCall(ctx context.Context) *toolset {
 	return &toolset{
 		src: project.Indexer, summaries: project.Summaries,
 		formats: t.formats, switcher: t.switcher, count: t.count,
+		readOnly: t.readOnly, enabled: t.enabled, disabled: t.disabled,
+		allowedRoots: t.allowedRoots,
 	}
 }
 
@@ -121,10 +130,67 @@ func New(src Indexer, formats *render.Registry, summaries Summaries) []mcp.Tool 
 // is available. Every tool except switch_project holds a read lock for the
 // duration of its call, so a project switch is atomic for concurrent tools.
 func NewWithSwitcher(src Indexer, formats *render.Registry, summaries Summaries, switcher Switcher) []mcp.Tool {
+	return NewWithPolicy(src, formats, summaries, switcher, Policy{})
+}
+
+// NewWithPolicy returns the tools allowed by policy in stable order. Tool
+// filtering happens before the read guard, so removed tools are absent from
+// tools/list and cannot run. switch_project is only registered when a switcher
+// is available and the policy allows it.
+func NewWithPolicy(src Indexer, formats *render.Registry, summaries Summaries, switcher Switcher, policy Policy) []mcp.Tool {
 	if formats == nil {
 		formats = render.NewRegistry()
 	}
-	t := &toolset{src: src, formats: formats, summaries: summaries, switcher: switcher}
+	t := &toolset{
+		src: src, formats: formats, summaries: summaries, switcher: switcher,
+		readOnly:     policy.ReadOnly,
+		allowedRoots: append([]string(nil), policy.AllowedRoots...),
+	}
+	full := allTools(t, switcher != nil)
+	allow := toolNameSet(policy.EnabledTools)
+	deny := toolNameSet(policy.DisabledTools)
+	if policy.ReadOnly {
+		for _, name := range readOnlyToolNames {
+			deny[name] = true
+		}
+	}
+	list := make([]mcp.Tool, 0, len(full))
+	kept := make(map[string]bool, len(full))
+	for _, tool := range full {
+		if len(allow) > 0 && !allow[tool.Name] {
+			continue
+		}
+		if deny[tool.Name] {
+			continue
+		}
+		list = append(list, tool)
+		kept[tool.Name] = true
+	}
+	if len(allow) > 0 {
+		for _, tool := range full {
+			if kept[tool.Name] {
+				t.enabled = append(t.enabled, tool.Name)
+			}
+		}
+	}
+	for _, tool := range full {
+		if !kept[tool.Name] {
+			t.disabled = append(t.disabled, tool.Name)
+		}
+	}
+	for i := range list {
+		if list[i].Name == "switch_project" {
+			continue
+		}
+		list[i] = t.guardRead(list[i])
+	}
+	t.count = len(list)
+	return list
+}
+
+// allTools builds the unfiltered registry in stable order. Policy metadata is
+// available before construction so handlers and project_info observe it.
+func allTools(t *toolset, includeSwitch bool) []mcp.Tool {
 	list := []mcp.Tool{
 		t.projectInfo(),
 		t.codebaseMap(),
@@ -155,16 +221,9 @@ func NewWithSwitcher(src Indexer, formats *render.Registry, summaries Summaries,
 		t.runLint(),
 		t.reindex(),
 	}
-	if switcher != nil {
+	if includeSwitch {
 		list = append(list, t.switchProject())
 	}
-	for i := range list {
-		if list[i].Name == "switch_project" {
-			continue
-		}
-		list[i] = t.guardRead(list[i])
-	}
-	t.count = len(list)
 	return list
 }
 
@@ -249,13 +308,21 @@ func (t *toolset) projectInfo() mcp.Tool {
 				index.Status
 				Tools            int                     `json:"tools"`
 				Summaries        bool                    `json:"summaries_enabled"`
+				ReadOnly         bool                    `json:"read_only"`
+				EnabledTools     []string                `json:"enabled_tools,omitempty"`
+				DisabledTools    []string                `json:"disabled_tools,omitempty"`
+				AllowedRoots     []string                `json:"allowed_roots,omitempty"`
 				DBPath           string                  `json:"db_path"`
 				SummaryDBPath    string                  `json:"summary_db_path"`
 				PromptVersion    string                  `json:"summary_prompt_version,omitempty"`
 				CacheQuarantined []cache.QuarantineEvent `json:"cache_quarantined,omitempty"`
 				LastGC           *cache.GCResult         `json:"last_gc,omitempty"`
 			}
-			out := info{Status: t.src.Status(), Tools: t.count, Summaries: t.summaries != nil}
+			out := info{
+				Status: t.src.Status(), Tools: t.count, Summaries: t.summaries != nil,
+				ReadOnly: t.readOnly, EnabledTools: t.enabled, DisabledTools: t.disabled,
+				AllowedRoots: t.allowedRoots,
+			}
 			if t.summaries != nil {
 				out.DBPath = t.summaries.Path()
 				out.SummaryDBPath = t.summaries.SummaryPath()

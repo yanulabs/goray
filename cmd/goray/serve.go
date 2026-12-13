@@ -24,6 +24,7 @@ var serveValueFlags = map[string]bool{
 	"db": true, "log-level": true, "port": true, "tags": true,
 	"host": true, "port-range": true, "port-file": true,
 	"summary-ttl": true, "summary-capacity": true,
+	"enable-tools": true, "disable-tools": true, "allowed-roots": true,
 }
 
 type serveOptions struct {
@@ -35,7 +36,11 @@ type serveOptions struct {
 	portFile        string
 	summaryTTL      string
 	summaryCapacity string
+	enableTools     []string
+	disableTools    []string
+	allowedRoots    []string
 	workspace       bool
+	readOnly        bool
 	port            int
 	portRange       int
 	strictPort      bool
@@ -70,10 +75,18 @@ func parseServeArgs(args []string) (serveOptions, error) {
 	fs.BoolVar(&opts.partial, "partial", true, "serve an index from packages that load when others fail (default: true)")
 	fs.BoolVar(&opts.open, "open", false, "open local report")
 	fs.BoolVar(&opts.reportSwitch, "report-switch", envBool("GORAY_REPORT_SWITCH", false), "enable project switching in the report UI (default: loopback only)")
+	fs.BoolVar(&opts.readOnly, "read-only", envBool("GORAY_READ_ONLY", false), "remove command-executing and state-changing MCP tools (env GORAY_READ_ONLY)")
+	var enableTools, disableTools, allowedRoots string
+	fs.StringVar(&enableTools, "enable-tools", "", "comma- or space-separated allowlist of MCP tool names")
+	fs.StringVar(&disableTools, "disable-tools", "", "comma- or space-separated MCP tool names to remove")
+	fs.StringVar(&allowedRoots, "allowed-roots", "", "comma- or space-separated directories that MCP project roots must stay within")
 	positionals, err := parseFlagSet(fs, args)
 	if err != nil {
 		return serveOptions{}, err
 	}
+	opts.enableTools = uniqueStrings(splitPolicyList(enableTools))
+	opts.disableTools = uniqueStrings(splitPolicyList(disableTools))
+	opts.allowedRoots = uniqueStrings(splitPolicyList(allowedRoots))
 	if _, ok := os.LookupEnv("GORAY_REPORT_SWITCH"); ok {
 		opts.reportSwitchSet = true
 	}
@@ -93,6 +106,9 @@ func parseServeArgs(args []string) (serveOptions, error) {
 	}
 	opts.path, err = singlePath(positionals, "serve")
 	if err != nil {
+		return serveOptions{}, err
+	}
+	if err := validateServePolicy(&opts); err != nil {
 		return serveOptions{}, err
 	}
 	retention, err := cache.ResolveRetention(opts.summaryTTL, opts.summaryCapacity)
@@ -205,7 +221,15 @@ func serveContext(ctx context.Context, opts serveOptions, stdin io.Reader, stdou
 	if active.summaries != nil {
 		summaries = active.summaries
 	}
-	server := mcp.NewServer(stdin, stdout, tools.NewWithSwitcher(active.store, formats, summaries, projects))
+	policy := tools.Policy{
+		ReadOnly:      opts.readOnly,
+		EnabledTools:  opts.enableTools,
+		DisabledTools: opts.disableTools,
+		AllowedRoots:  projects.allowedRoots,
+	}
+	registry := tools.NewWithPolicy(active.store, formats, summaries, projects, policy)
+	server := mcp.NewServer(stdin, stdout, registry)
+	server.SetDisabledTools(tools.DisabledToolNames(registry))
 	server.SetVersion(buildVersion())
 	server.SetLogger(logger)
 	err = server.Serve(ctx)
