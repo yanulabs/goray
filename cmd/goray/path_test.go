@@ -150,7 +150,7 @@ func TestHelpCommands(t *testing.T) {
 		if code != 0 || stderr != "" {
 			t.Fatalf("%v: code=%d stderr=%q", args, code, stderr)
 		}
-		for _, want := range []string{"Usage:", "serve [path]", "export <html|md|dot>", "db <info|path|rm|prune|gc|export-summaries|import-summaries>", "index [path]", "rules [path]", "GORAY_DB", "GORAY_LOG_LEVEL", "GORAY_SUMMARY_TTL", "GORAY_SUMMARY_CAPACITY", "goray db path"} {
+		for _, want := range []string{"Usage:", "serve [path]", "export <html|md|dot|json|mermaid>", "db <info|path|rm|prune|gc|export-summaries|import-summaries>", "index [path]", "rules [path]", "completion <bash|zsh|fish>", "GORAY_DB", "GORAY_LOG_LEVEL", "GORAY_SUMMARY_TTL", "GORAY_SUMMARY_CAPACITY", "goray db path"} {
 			if !strings.Contains(stdout, want) {
 				t.Fatalf("%v help missing %q:\n%s", args, want, stdout)
 			}

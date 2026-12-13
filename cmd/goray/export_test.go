@@ -49,6 +49,68 @@ func TestExportHTMLCLI(t *testing.T) {
 	}
 }
 
+func TestExportJSONMermaidAndScoped(t *testing.T) {
+	binary := buildTestCLI(t)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoRoot := filepath.Clean(filepath.Join(cwd, "..", ".."))
+	project := filepath.Join(repoRoot, "internal", "index", "testdata", "standard")
+	env := cliEnv(t.TempDir(), map[string]string{"GORAY_DB": ":memory:"})
+	run := func(args ...string) string {
+		t.Helper()
+		stdout, stderr, err := runTestCLI(t, binary, cwd, env, args...)
+		if err != nil {
+			t.Fatalf("%v: %v\nstdout=%s\nstderr=%s", args, err, stdout, stderr)
+		}
+		return stdout
+	}
+
+	jsonOut := run("export", "json", project)
+	if !strings.HasPrefix(strings.TrimSpace(jsonOut), "{") || !strings.Contains(jsonOut, "internal/core") {
+		t.Fatalf("export json = %.200q", jsonOut)
+	}
+
+	mermaid := run("export", "mermaid", "--package", "example.com/standard/cmd/app", project)
+	if !strings.HasPrefix(mermaid, "graph TD") || !strings.Contains(mermaid, "-->") || !strings.Contains(mermaid, "internal/core") {
+		t.Fatalf("export mermaid scoped = %.300q", mermaid)
+	}
+
+	dot := run("export", "dot", "--module", "internal/core", project)
+	if !strings.Contains(dot, "digraph") || !strings.Contains(dot, "internal/core") || strings.Contains(dot, "cmd/app") {
+		t.Fatalf("export dot scoped = %.300q", dot)
+	}
+
+	md := run("export", "md", "--module", "internal/core", project)
+	if !strings.Contains(md, "# Module `internal/core`") {
+		t.Fatalf("export md scoped = %.300q", md)
+	}
+
+	if _, _, err := runTestCLI(t, binary, cwd, env, "export", "html", "--module", "internal/core", project); err == nil {
+		t.Fatal("export html --module succeeded, want usage error")
+	}
+}
+
+func TestParseExportScopeValidation(t *testing.T) {
+	for _, args := range [][]string{
+		{"md", "--module", "a", "--package", "b", "."},
+		{"html", "--package", "b", "."},
+		{"bogus", "."},
+	} {
+		if _, err := parseExportArgs(args); err == nil {
+			t.Fatalf("parseExportArgs(%v) succeeded, want error", args)
+		}
+	}
+	opts, err := parseExportArgs([]string{"mermaid", "--package", "example.com/x", "."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.format != "mermaid" || opts.pkg != "example.com/x" {
+		t.Fatalf("opts = %+v", opts)
+	}
+}
+
 func TestCLIProcessExitCodes(t *testing.T) {
 	binary := buildTestCLI(t)
 	cwd, err := os.Getwd()

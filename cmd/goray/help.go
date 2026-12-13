@@ -13,7 +13,8 @@ Usage:
 
 Commands:
   serve [path]                 Run MCP (stdio + optional HTTP) and the report UI (default: .)
-  export <html|md|dot> [path]  Export an architecture report or dependency graph
+  export <html|md|dot|json|mermaid> [path]
+                               Export an architecture report or dependency graph
   db <info|path|rm|prune|gc|export-summaries|import-summaries> [path]
                                Inspect, locate, remove, maintain, or transfer SQLite caches
   index [path]                 Build and sync the semantic index once
@@ -21,6 +22,7 @@ Commands:
                                Compare architecture against a git ref (CI gate)
   rules [path]                 Evaluate .goray.yml architecture layering rules
   impact [base-ref] [path]     Changed symbols, callers, and tests for a git ref
+  completion <bash|zsh|fish>   Print a shell completion script
   version                      Print version and exit
   help [command]               Show help for goray or a command
 
@@ -133,10 +135,12 @@ Examples:
 
 func printExportHelp(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
-  goray export <html|md|dot> [flags] [path]
+  goray export <html|md|dot|json|mermaid> [flags] [path]
 
-Export a self-contained HTML report, a Markdown architecture map, or a Graphviz
-DOT graph. The path defaults to ".". Without -o, output is written to stdout.
+Export a self-contained HTML report, a Markdown architecture map, a Graphviz
+DOT graph, a JSON codebase map, or a Mermaid diagram. The path defaults to
+".". Without -o, output is written to stdout. --module/--package scope the
+non-HTML exports (mutually exclusive; not supported for html).
 
 Flags:
   -o, --out <file>  Write output to a file instead of stdout
@@ -147,6 +151,10 @@ Flags:
   --goarch <arch>   Target GOARCH for indexing (default: host; env GORAY_GOARCH)
   --timeout <dur>   Indexing timeout (default: none; 0 disables)
   --workspace       Index all modules in the active go.work
+  --module <name>   Scope to one module area (md/json: module page; dot/mermaid:
+                    package subgraph of the module)
+  --package <path>  Scope to one package (md/json: owning module page;
+                    dot/mermaid: package plus transitive intra-module deps)
   --open            Open the HTML report in the default browser (HTML only)
   -h, --help        Show this help
 
@@ -156,6 +164,9 @@ Examples:
   goray export md . -o ARCHITECTURE.md
   goray export dot | dot -Tsvg > deps.svg
   goray export dot /path/to/repo --out deps.dot
+  goray export json . -o map.json
+  goray export mermaid --package internal/index .
+  goray export md --module internal/index .
   goray export html --timeout 10m -o report.html
 `)
 }
@@ -332,6 +343,8 @@ Flags:
                     (default: .goray.yml)
   --format <md|json>  Output format (default: md)
   --tags <list>     Go build tags (comma- or space-separated)
+  --goos <os>       Target GOOS for indexing (default: host; env GORAY_GOOS)
+  --goarch <arch>   Target GOARCH for indexing (default: host; env GORAY_GOARCH)
   --timeout <dur>   Indexing timeout (default: none; 0 disables)
   --workspace       Index all modules in the active go.work
   -h, --help        Show this help
@@ -438,6 +451,8 @@ func runHelp(args []string, stdout io.Writer) error {
 		printRulesHelp(stdout)
 	case "impact":
 		printImpactHelp(stdout)
+	case "completion":
+		printCompletionHelp(stdout)
 	case "version":
 		printVersionHelp(stdout)
 	case "help":
