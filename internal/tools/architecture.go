@@ -94,7 +94,7 @@ func (t *toolset) moduleOverview() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_module_overview",
 		Annotations: readOnlyAnnotations(),
-		Description: "Deep dive on one module: package rollups with exported API doc_coverage, incoming/outgoing dependency edges, .Ports() calls, large files, and top hotspots. Compact by default; test symbols are always excluded and generated content is excluded unless include_generated=true.",
+		Description: "Deep dive on one module: package rollups with exported API doc_coverage, incoming/outgoing dependency edges, large files, and top hotspots. Compact by default; test symbols are always excluded and generated content is excluded unless include_generated=true.",
 		InputSchema: object(map[string]any{
 			"module":            propString("Module name (e.g. payments, internal/index) or canonical mod: ID"),
 			"format":            propEnum("Output format (default: markdown)", t.formats.ModuleFormats()...),

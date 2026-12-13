@@ -39,6 +39,9 @@ type builder struct {
 	// canonical owns canonical type-form computation and its memoization
 	// state (extracted phase, #108; see hash.go).
 	canonical *typeCanonicalizer
+	// areaLabels maps each workspace module path to its shortest unique
+	// suffix label (see workspaceAreaLabels).
+	areaLabels map[string]string
 
 	// go/types indirections for the guarded helpers in panics.go; tests
 	// replace a field to inject a panic. Nil means the real go/types entry
@@ -86,6 +89,7 @@ func newBuilder(idx *Index, absRoot string) *builder {
 		externalTransitive:   map[string]bool{},
 	}
 	b.canonical = newTypeCanonicalizer(b.inModule)
+	b.areaLabels = workspaceAreaLabels(idx.ModulePaths)
 	return b
 }
 
@@ -145,14 +149,66 @@ func (b *builder) areaFor(pkgPath, rel string) string {
 	if !ok {
 		return area
 	}
-	label := mod
-	if i := strings.LastIndex(label, "/"); i >= 0 {
-		label = label[i+1:]
+	label := b.areaLabels[mod]
+	if label == "" {
+		label = mod
+		if i := strings.LastIndex(label, "/"); i >= 0 {
+			label = label[i+1:]
+		}
 	}
 	if area == "" || area == "root" {
 		return label
 	}
 	return label + "/" + area
+}
+
+// workspaceAreaLabels assigns each workspace module path the shortest
+// suffix (by path segments) that is unique among the workspace modules.
+// Non-colliding modules keep the historical last-segment label (for example
+// "example.com/a" -> "a"); colliding suffixes such as
+// "example.com/a/api" and "example.com/b/api" expand leftwards to
+// "a/api" and "b/api" so their module areas stay distinct (#134).
+func workspaceAreaLabels(modulePaths []string) map[string]string {
+	segments := make(map[string][]string, len(modulePaths))
+	depth := make(map[string]int, len(modulePaths))
+	for _, mod := range modulePaths {
+		segments[mod] = strings.Split(mod, "/")
+		depth[mod] = 1
+	}
+	label := func(mod string) string {
+		segs := segments[mod]
+		d := depth[mod]
+		if d > len(segs) {
+			d = len(segs)
+		}
+		return strings.Join(segs[len(segs)-d:], "/")
+	}
+	for {
+		groups := make(map[string][]string, len(modulePaths))
+		for _, mod := range modulePaths {
+			groups[label(mod)] = append(groups[label(mod)], mod)
+		}
+		grew := false
+		for _, mods := range groups {
+			if len(mods) < 2 {
+				continue
+			}
+			for _, mod := range mods {
+				if depth[mod] < len(segments[mod]) {
+					depth[mod]++
+					grew = true
+				}
+			}
+		}
+		if !grew {
+			break
+		}
+	}
+	out := make(map[string]string, len(modulePaths))
+	for _, mod := range modulePaths {
+		out[mod] = label(mod)
+	}
+	return out
 }
 
 func (b *builder) module(name string) *ModSummary {

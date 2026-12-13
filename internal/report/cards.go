@@ -16,8 +16,8 @@ func buildModuleCards(idx *index.Index, cached map[string]cache.Cached) []render
 		out = append(out, render.HTMLModuleCard{
 			ID: id, Name: module.Name, Packages: module.Packages,
 			ProdLOC: module.ProdLOC, TestLOC: module.TestLOC, TestOnly: module.TestOnly,
-			RootExported: module.RootExported, PortsCalls: module.PortsCalls,
-			Goroutines: module.Goroutines, OutModules: len(module.OutModules), InModules: len(module.InModules),
+			RootExported: module.RootExported,
+			Goroutines:   module.Goroutines, OutModules: len(module.OutModules), InModules: len(module.InModules),
 			UntrackedFiles: module.UntrackedFiles, AllUntracked: module.AllUntracked,
 			SyncState: stateForID(cached, id, idx.Summary.Get(id)), Summary: summaryView(cached[id]),
 		})

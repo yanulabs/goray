@@ -132,7 +132,6 @@ type HTMLModuleCard struct {
 	TestLOC        int          `json:"test_loc"`
 	TestOnly       bool         `json:"test_only,omitempty"`
 	RootExported   int          `json:"root_exported"`
-	PortsCalls     int          `json:"ports_calls"`
 	Goroutines     int          `json:"goroutines"`
 	OutModules     int          `json:"out_modules"`
 	InModules      int          `json:"in_modules"`

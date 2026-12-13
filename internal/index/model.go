@@ -127,7 +127,6 @@ type PkgInfo struct {
 	TestLOC    int      `json:"test_loc"`
 	TestOnly   bool     `json:"test_only,omitempty"`
 	Exported   int      `json:"exported"`
-	PortsCalls int      `json:"ports_calls"`
 	Goroutines int      `json:"goroutines"`
 
 	GeneratedFiles   int `json:"generated_files,omitempty"`
@@ -154,7 +153,6 @@ type ModSummary struct {
 	TestLOC          int                 `json:"test_loc"`
 	TestOnly         bool                `json:"test_only,omitempty"`
 	RootExported     int                 `json:"root_exported"`
-	PortsCalls       int                 `json:"ports_calls"`
 	Goroutines       int                 `json:"goroutines"`
 	OutModules       map[string][]string `json:"out_modules"`
 	InModules        map[string][]string `json:"in_modules"`

@@ -122,16 +122,16 @@ func (markdown) RenderModule(idx *index.Index, mod *index.ModSummary) string {
 		fmt.Fprintf(&b, "- Classification: **test-only** (no production files; %d test LOC)\n", mod.TestLOC)
 	}
 	fmt.Fprintf(&b, "- Prod LOC: %d | Test LOC: %d | Packages: %d\n", mod.ProdLOC, mod.TestLOC, mod.Packages)
-	fmt.Fprintf(&b, "- Root Exported: %d | `.Ports()` calls: %d | Goroutines: %d\n\n",
-		mod.RootExported, mod.PortsCalls, mod.Goroutines)
+	fmt.Fprintf(&b, "- Root Exported: %d | Goroutines: %d\n\n",
+		mod.RootExported, mod.Goroutines)
 
-	b.WriteString("## Subpackages\n| RelPath | Prod LOC | Test LOC | Exported | `.Ports()` |\n|---|---:|---:|---:|---:|\n")
+	b.WriteString("## Subpackages\n| RelPath | Prod LOC | Test LOC | Exported |\n|---|---:|---:|---:|\n")
 	for _, pkg := range modulePackages(idx, mod.Name) {
 		label := pkg.RelPath
 		if pkg.TestOnly {
 			label += " [test-only]"
 		}
-		fmt.Fprintf(&b, "| `%s` | %d | %d | %d | %d |\n", label, pkg.ProdLOC, pkg.TestLOC, pkg.Exported, pkg.PortsCalls)
+		fmt.Fprintf(&b, "| `%s` | %d | %d | %d |\n", label, pkg.ProdLOC, pkg.TestLOC, pkg.Exported)
 	}
 
 	b.WriteString("\n## Outgoing Module Deps\n")

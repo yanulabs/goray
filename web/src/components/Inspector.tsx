@@ -300,7 +300,6 @@ export function Inspector({
         { label: "packages", value: formatInt(moduleCard.packages) },
         ...locMetrics(moduleCard.prod_loc),
         { label: "exports", value: formatInt(moduleCard.root_exported) },
-        { label: "ports", value: formatInt(moduleCard.ports_calls) },
         { label: "goroutines", value: formatInt(moduleCard.goroutines) },
         { label: "in / out", value: `${moduleCard.in_modules} / ${moduleCard.out_modules}` },
         {

@@ -25,7 +25,6 @@ type compactModule struct {
 	TestOnly         bool              `json:"test_only,omitempty"`
 	AllUntracked     bool              `json:"all_untracked,omitempty"`
 	RootExported     int               `json:"root_exported"`
-	PortsCalls       int               `json:"ports_calls"`
 	Goroutines       int               `json:"goroutines"`
 	FanIn            int               `json:"fan_in"`
 	FanOut           int               `json:"fan_out"`
@@ -89,7 +88,6 @@ type compactPackage struct {
 	ProdLOC          int               `json:"prod_loc"`
 	TestLOC          int               `json:"test_loc"`
 	Exported         int               `json:"exported"`
-	PortsCalls       int               `json:"ports_calls"`
 	Goroutines       int               `json:"goroutines"`
 	GeneratedFiles   int               `json:"generated_files"`
 	GeneratedSymbols int               `json:"generated_symbols"`
