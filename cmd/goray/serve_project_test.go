@@ -5,14 +5,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/yanulabs/goray/internal/cache"
 	"github.com/yanulabs/goray/internal/index"
+	"github.com/yanulabs/goray/internal/watch"
 )
 
 func TestServeContextSwitchProject(t *testing.T) {
@@ -93,6 +96,97 @@ func TestServeContextSwitchProject(t *testing.T) {
 	_ = receive()
 	if err := <-done; err != nil {
 		t.Fatalf("serveContext = %v\nstderr:\n%s", err, stderr.String())
+	}
+}
+
+func TestServeProjectReportsActiveWatcher(t *testing.T) {
+	first, _, _ := newTestModule(t)
+	opts := serveOptions{path: first, dbPath: ":memory:", logLevel: "off", port: 0}
+	projects, err := newServeProjects(context.Background(), opts, nil, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(projects.Close)
+	session := projects.Current()
+	if session.watcher == nil {
+		t.Fatal("file watcher did not start")
+	}
+	if _, err := session.store.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	status := session.store.Status()
+	if !status.Watching {
+		t.Fatalf("status reports watching=false: %+v", status)
+	}
+	if status.WatchDirectories == 0 {
+		t.Fatal("watched directory count is zero")
+	}
+	if status.WatchError != "" {
+		t.Fatalf("unexpected watch_error: %q", status.WatchError)
+	}
+	if status.LastRebuildAt == "" {
+		t.Fatal("last_rebuild_at is empty after a successful build")
+	}
+	state := projects.ReportProjectState()
+	if !state.Watching || state.WatchDirectories != status.WatchDirectories || state.LastRebuildAt != status.LastRebuildAt {
+		t.Fatalf("report state = watching %v directories %d rebuilt %q, store status = %+v",
+			state.Watching, state.WatchDirectories, state.LastRebuildAt, status)
+	}
+}
+
+func TestServeProjectReportsDisabledWatcher(t *testing.T) {
+	projects, _ := newTestProjects(t)
+	session := projects.Current()
+	if _, err := session.store.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	status := session.store.Status()
+	if status.Watching {
+		t.Fatal("--no-watch project reports watching=true")
+	}
+	if !strings.Contains(status.WatchError, "--no-watch") {
+		t.Fatalf("watch_error = %q", status.WatchError)
+	}
+	if status.LastRebuildAt == "" {
+		t.Fatal("last_rebuild_at is empty after a successful build")
+	}
+	state := projects.ReportProjectState()
+	if state.Watching || state.WatchError != status.WatchError || state.LastRebuildAt != status.LastRebuildAt {
+		t.Fatalf("report state = %+v, store status = %+v", state, status)
+	}
+}
+
+func TestServeProjectReportsWatcherStartupFailure(t *testing.T) {
+	first, _, _ := newTestModule(t)
+	previous := newProjectWatcher
+	newProjectWatcher = func([]string, *slog.Logger, func([]string)) (*watch.Watcher, error) {
+		return nil, errors.New("fs.inotify.max_user_watches exhausted")
+	}
+	t.Cleanup(func() { newProjectWatcher = previous })
+
+	opts := serveOptions{path: first, dbPath: ":memory:", logLevel: "off", port: 0}
+	projects, err := newServeProjects(context.Background(), opts, nil, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("watcher failure should not fail the project: %v", err)
+	}
+	t.Cleanup(projects.Close)
+	session := projects.Current()
+	if session.watcher != nil {
+		t.Fatal("failed watcher was stored as active")
+	}
+	if _, err := session.store.Wait(context.Background()); err != nil {
+		t.Fatalf("index build should still succeed: %v", err)
+	}
+	status := session.store.Status()
+	if status.Watching {
+		t.Fatal("failed watcher reports watching=true")
+	}
+	if !strings.Contains(status.WatchError, "max_user_watches") {
+		t.Fatalf("watch_error = %q", status.WatchError)
+	}
+	state := projects.ReportProjectState()
+	if state.Watching || !strings.Contains(state.WatchError, "max_user_watches") {
+		t.Fatalf("report state = %+v", state)
 	}
 }
 

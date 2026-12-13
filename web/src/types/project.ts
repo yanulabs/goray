@@ -32,6 +32,12 @@ export interface ProjectInfo {
   cache_error?: string;
   cache_failures?: number;
   cache_quarantined?: CacheQuarantineEvent[];
+  watching?: boolean;
+  watch_directories?: number;
+  watch_error?: string;
+  watch_skipped?: string[];
+  // RFC3339 UTC timestamp of the last successful index build.
+  last_rebuild_at?: string;
   switch_enabled: boolean;
   previous_root_dir?: string;
   recent: RecentProject[];

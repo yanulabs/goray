@@ -141,6 +141,41 @@ func TestStoreReleaseArtifactsFallsBackToFullRebuild(t *testing.T) {
 	}
 }
 
+func TestStoreStatusReportsWatchAndLastRebuild(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/watchstatus\n\ngo 1.23\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package watchstatus\n\nfunc A() int { return 1 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(dir, nil)
+	store.SetWatchStatusProvider(func() WatchStatus {
+		return WatchStatus{
+			Watching: true, Directories: 4, Error: "partial watcher",
+			Skipped: []string{"/private: permission denied"},
+		}
+	})
+	store.Start()
+	if _, err := store.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	status := store.Status()
+	if !status.Watching || status.WatchDirectories != 4 {
+		t.Fatalf("watch status = watching %v directories %d", status.Watching, status.WatchDirectories)
+	}
+	if status.WatchError != "partial watcher" || len(status.WatchSkipped) != 1 {
+		t.Fatalf("watch error/skipped = %q %v", status.WatchError, status.WatchSkipped)
+	}
+	if status.LastRebuildAt == "" {
+		t.Fatal("last_rebuild_at is empty after a successful build")
+	}
+	if _, err := time.Parse(time.RFC3339, status.LastRebuildAt); err != nil {
+		t.Fatalf("last_rebuild_at = %q: %v", status.LastRebuildAt, err)
+	}
+}
+
 func TestStoreRebuildContextCanceled(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/cancel\n\ngo 1.23\n"), 0o644); err != nil {

@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `serve` now reports watcher state through `project_info` and `GET /api/project` (`watching`, `watch_error`, `watch_directories`, `watch_skipped`, `last_rebuild_at`) and shows a `not watching` badge in the report header. Unreadable subdirectories are logged and skipped instead of disabling the whole watcher, watch-limit failures include a platform-specific remedy, and a watcher startup failure keeps the index usable with the reason visible to clients.
 - The MCP stdio transport now survives oversized lines by draining and rejecting them with a `-32600` error instead of exiting, negotiates `initialize` protocol versions from the supported `2024-11-05`, `2025-03-26`, and `2025-06-18` revisions, rejects batch arrays with a specific error, and emits `notifications/progress` for tool calls that supply `params._meta.progressToken`.
 
 ## [0.4.0] - 2026-12-09

@@ -1,4 +1,4 @@
-import { Command, GitBranch, Layers3, Moon, Sun } from "lucide-react";
+import { Command, EyeOff, GitBranch, Layers3, Moon, Sun } from "lucide-react";
 
 import type { ReportCounts } from "../lib/derive";
 import { formatPercent } from "../lib/format";
@@ -70,6 +70,7 @@ export function Topbar({
           {modulePath}
         </span>
         <LiveBadge status={liveStatus} />
+        <WatchBadge project={project} />
       </div>
 
       <div className="hidden justify-self-center lg:block">
@@ -126,6 +127,24 @@ export function Topbar({
         </button>
       </div>
     </header>
+  );
+}
+
+function WatchBadge({ project }: { project: ProjectInfo | null }) {
+  if (!project || project.watching !== false) {
+    return null;
+  }
+  const reason = project.watch_error
+    ? `Watcher inactive: ${project.watch_error}`
+    : "File watching is inactive; the index will not refresh automatically";
+  return (
+    <span
+      className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-300 bg-amber-50 px-1.5 py-px font-mono text-[9px] uppercase tracking-wide text-amber-700 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300"
+      title={reason}
+    >
+      <EyeOff size={9} />
+      not watching
+    </span>
   );
 }
 

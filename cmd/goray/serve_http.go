@@ -181,6 +181,11 @@ type reportProjectState struct {
 	CacheError       string                  `json:"cache_error,omitempty"`
 	CacheFailures    int                     `json:"cache_failures,omitempty"`
 	CacheQuarantined []cache.QuarantineEvent `json:"cache_quarantined,omitempty"`
+	Watching         bool                    `json:"watching"`
+	WatchDirectories int                     `json:"watch_directories,omitempty"`
+	WatchError       string                  `json:"watch_error,omitempty"`
+	WatchSkipped     []string                `json:"watch_skipped,omitempty"`
+	LastRebuildAt    string                  `json:"last_rebuild_at,omitempty"`
 	SwitchEnabled    bool                    `json:"switch_enabled"`
 	PreviousRootDir  string                  `json:"previous_root_dir,omitempty"`
 	Recent           []reportRecentProject   `json:"recent"`
@@ -311,7 +316,10 @@ func projectStateFromStore(store *index.Store) reportProjectState {
 		Indexing: status.Indexing, Ready: status.Ready,
 		ModulePath: status.ModulePath, LastError: status.LastError,
 		CacheError: status.CacheError, CacheFailures: status.CacheFailures,
-		Recent: recent,
+		Watching: status.Watching, WatchDirectories: status.WatchDirectories,
+		WatchError: status.WatchError, WatchSkipped: status.WatchSkipped,
+		LastRebuildAt: status.LastRebuildAt,
+		Recent:        recent,
 	}
 }
 

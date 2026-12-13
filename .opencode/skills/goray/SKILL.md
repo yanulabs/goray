@@ -46,7 +46,7 @@ Anti-patterns:
    - `error`: call `get_diagnostics` for structured `package`/`file`/`line`/`col`/`kind`/`message` records, or inspect the legacy `load_error_details`; production errors keep the last healthy snapshot. Test-only errors appear in `test_load_error_details` and are flagged `is_test`.
    - `initializing`: wait, then retry.
 
-`project_info` also reports `last_build_mode` (`full` or `incremental`), `affected_packages`, `build_tags`, `workspace`, `module_paths`, and on partial indexes `partial` plus `excluded_packages`.
+`project_info` also reports `last_build_mode` (`full` or `incremental`), `affected_packages`, `build_tags`, `workspace`, `module_paths`, and on partial indexes `partial` plus `excluded_packages`. Watcher state is additive JSON: `watching` (false for `--no-watch` or startup failure), `watch_error`, `watch_directories`, `watch_skipped`, and `last_rebuild_at` (RFC3339 UTC). When `watching` is false, the index will not refresh automatically; treat `last_rebuild_at` as the freshness boundary and ask the operator to fix or restart the server.
 
 ## Tool catalog
 
@@ -56,12 +56,12 @@ Every registered MCP tool and its critical parameters. All tools emit MCP `annot
 
 Every project-scoped tool (all tools except `switch_project`) also accepts optional `root_dir` and `workspace` parameters for a one-call override. An override resolves or reuses a session for that root without changing the default root reported by `project_info` or shown by the report UI. Omitting `root_dir` keeps the active root; passing `workspace` alone reinterprets the active root as a `go.work` workspace. The server caches up to 8 sessions and closes non-active sessions after 5 minutes idle, or earlier when the cache is full.
 
-The report UI exposes the active root, workspace flag, and index state in its header. Its project selector lists recent roots, accepts a new path, and switches through the local server. Browser switching is enabled by default on loopback binds; non-loopback binds require `--report-switch` (`GORAY_REPORT_SWITCH`). While the new root indexes, the previous graph stays visible and the header reports `initializing` or `rebuilding`.
+The report UI exposes the active root, workspace flag, index state, and a `not watching` badge when file watching is inactive in its header. Its project selector lists recent roots, accepts a new path, and switches through the local server. Browser switching is enabled by default on loopback binds; non-loopback binds require `--report-switch` (`GORAY_REPORT_SWITCH`). While the new root indexes, the previous graph stays visible and the header reports `initializing` or `rebuilding`.
 
 
 | Tool | Parameters |
 |---|---|
-| `project_info` | none. Readiness, counts, load errors, build mode, DB paths, available tool count, and `partial`/`excluded_packages` when packages were omitted. |
+| `project_info` | none. Readiness, counts, load errors, build mode, DB paths, available tool count, watcher state (`watching`, `watch_error`, `watch_directories`, `watch_skipped`, `last_rebuild_at`), and `partial`/`excluded_packages` when packages were omitted. |
 | `switch_project` | `root_dir` (required: module directory, a subdirectory inside it, or a `go.work` root), `workspace` (default `false`; index every module in the active `go.work`). Atomically repoints every tool and the report UI at the new root. Indexing continues in the background; call `project_info` to check readiness. Returns `status`, `root_dir`, `previous_root_dir`, `workspace`, `index_state`, and DB paths. On failure the previous project stays active. |
 | `get_codebase_map` | `format` (`markdown` default, plus registered formats), `detail` (`compact` default, `full`), `summary_only` (default `false`), `top_modules` (default `15`; `0` = all), `sort_by` (`prod_loc` default, `fan_in`, `fan_out`), `tracked_only` (bool). Compact scorecard reports generated file/symbol/LOC rollups, accurate `untracked_files`, cached module summaries (`summary`, `sync_state`, `deps_changed`), plus `truncated`, `total_count`, a fetch hint, and `partial`/`excluded_packages` when the index is incomplete. |
 | `get_module_overview` | `module` (required: module name such as `payments` or `internal/index`, or `mod:` ID), `format`, `detail` (`compact` default, `full`), `include_generated` (default `false`), `tracked_only`. Compact returns package rollups, dependency edges, large files, top hotspots with `generated_omitted`, and the cached module summary when present. |

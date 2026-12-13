@@ -1,9 +1,11 @@
 package watch
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -93,6 +95,80 @@ func waitForUnwatched(t *testing.T, watcher *Watcher, path string) {
 func TestNewRejectsMissingRoot(t *testing.T) {
 	if _, err := New(filepath.Join(t.TempDir(), "missing"), nil, nil); err == nil {
 		t.Fatal("expected an error for a missing watch root")
+	}
+}
+
+func TestWatcherStatusTracksCoverage(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"pkg/nested", "vendor", ".hidden"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	watcher, err := New(root, nil, func([]string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := watcher.Status()
+	if !status.Watching {
+		t.Fatal("new watcher reports watching=false")
+	}
+	if status.Directories != 3 {
+		t.Fatalf("watched directories = %d, want 3 (root, pkg, pkg/nested)", status.Directories)
+	}
+	if len(status.Skipped) != 0 {
+		t.Fatalf("unexpected skipped directories: %v", status.Skipped)
+	}
+
+	if err := watcher.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if status := watcher.Status(); status.Watching {
+		t.Fatal("closed watcher still reports watching=true")
+	}
+}
+
+func TestNewWithRootsToleratesSecondaryMissingRoot(t *testing.T) {
+	base := t.TempDir()
+	primary := filepath.Join(base, "primary")
+	if err := os.MkdirAll(primary, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(base, "missing")
+	watcher, err := NewWithRoots([]string{primary, missing}, nil, func([]string) {})
+	if err != nil {
+		t.Fatalf("secondary missing root disabled the watcher: %v", err)
+	}
+	defer func() { _ = watcher.Close() }()
+
+	status := watcher.Status()
+	if !status.Watching || status.Directories != 1 {
+		t.Fatalf("status = %+v", status)
+	}
+	if len(status.Skipped) != 1 || !strings.Contains(status.Skipped[0], missing) {
+		t.Fatalf("skipped = %v, want %s", status.Skipped, missing)
+	}
+}
+
+func TestWatchLimitRemedy(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		err    error
+		remedy bool
+	}{
+		{name: "inotify limit", err: errors.New("fsnotify.Add: no space left on device"), remedy: true},
+		{name: "file descriptors", err: errors.New("too many open files"), remedy: true},
+		{name: "permission", err: os.ErrPermission},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := watchLimitRemedy(test.err)
+			if test.remedy && got == "" {
+				t.Fatal("expected an OS-specific remedy")
+			}
+			if !test.remedy && got != "" {
+				t.Fatalf("remedy = %q, want empty", got)
+			}
+		})
 	}
 }
 

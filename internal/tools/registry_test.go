@@ -91,6 +91,41 @@ func TestRegistry(t *testing.T) {
 	}
 }
 
+func TestProjectInfoReportsWatchStatus(t *testing.T) {
+	src := staticIndexer{
+		idx: &index.Index{RootDir: "."},
+		status: index.Status{
+			RootDir:       ".",
+			Watching:      false,
+			WatchError:    "file watcher unavailable: inotify watch limit reached",
+			WatchSkipped:  []string{"/private/locked: permission denied"},
+			LastRebuildAt: "2026-12-13T01:02:03Z",
+		},
+	}
+	list := New(src, render.NewRegistry(), nil)
+	text, failed := list[0].Run(context.Background(), nil)
+	if failed {
+		t.Fatalf("project_info failed: %s", text)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(text), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["watching"] != false {
+		t.Fatalf("watching = %v", payload["watching"])
+	}
+	if payload["watch_error"] != "file watcher unavailable: inotify watch limit reached" {
+		t.Fatalf("watch_error = %v", payload["watch_error"])
+	}
+	if payload["last_rebuild_at"] != "2026-12-13T01:02:03Z" {
+		t.Fatalf("last_rebuild_at = %v", payload["last_rebuild_at"])
+	}
+	skipped, ok := payload["watch_skipped"].([]any)
+	if !ok || len(skipped) != 1 || skipped[0] != "/private/locked: permission denied" {
+		t.Fatalf("watch_skipped = %v", payload["watch_skipped"])
+	}
+}
+
 func TestSkillDocCoversAllRegisteredTools(t *testing.T) {
 	path := filepath.Join("..", "..", ".opencode", "skills", "goray", "SKILL.md")
 	data, err := os.ReadFile(path)
