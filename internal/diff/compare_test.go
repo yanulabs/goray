@@ -195,6 +195,8 @@ func TestGateTriggered(t *testing.T) {
 		{name: "removed API", gate: GateBreakingAPI, report: Report{API: API{Removed: []APIChange{{ID: "old"}}}}, want: true},
 		{name: "modified API", gate: GateBreakingAPI, report: Report{API: API{Modified: []APIChange{{ID: "changed"}}}}, want: true},
 		{name: "added API", gate: GateBreakingAPI, report: Report{API: API{Added: []APIChange{{ID: "new"}}}}},
+		{name: "new undocumented API", gate: GateUndocumentedAPI, report: Report{UndocumentedAPI: []APIChange{{ID: "new"}}}, want: true},
+		{name: "pre-existing undocumented API", gate: GateUndocumentedAPI, report: Report{API: API{Added: []APIChange{{ID: "new"}}}}},
 		{name: "hotspot delta", gate: GateUntestedHotspots, report: Report{Hotspots: Hotspots{TopDelta: []Hotspot{{ID: "changed"}}}}, want: true},
 		{name: "unknown gate", gate: "unknown"},
 	}
@@ -231,6 +233,7 @@ func TestNormalizeGatesAcceptsStringsAndArrays(t *testing.T) {
 	}{
 		{name: "comma string", values: []string{"cycles, breaking_api"}, want: []string{GateCycles, GateBreakingAPI}},
 		{name: "space string", values: []string{"dead_code untested_hotspots"}, want: []string{GateDeadCode, GateUntestedHotspots}},
+		{name: "undocumented api", values: []string{"undocumented_api"}, want: []string{GateUndocumentedAPI}},
 		{name: "array with duplicates", values: []string{"cycles", "cycles", "dead_code"}, want: []string{GateCycles, GateDeadCode}},
 		{name: "empty", values: nil},
 		{name: "unknown", values: []string{"cycles,nope"}, wantErr: "unknown fail_on gate"},
@@ -263,8 +266,9 @@ func TestReportJSONFieldNamesStayStable(t *testing.T) {
 		Hotspots: Hotspots{
 			TopDelta: []Hotspot{{ID: "sym:y", DeltaCC: 1}},
 		},
-		Dead:   DeadCode{New: []DeadItem{{ID: "sym:z"}}},
-		Failed: []string{GateCycles},
+		Dead:            DeadCode{New: []DeadItem{{ID: "sym:z"}}},
+		UndocumentedAPI: []APIChange{{ID: "sym:u", Name: "U"}},
+		Failed:          []string{GateCycles},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -274,7 +278,7 @@ func TestReportJSONFieldNamesStayStable(t *testing.T) {
 		`"base_ref"`, `"base_commit"`, `"head_ref"`, `"head"`, `"summary"`,
 		`"breaking_api"`, `"hotspots"`, `"top_delta"`, `"after_complexity"`,
 		`"dead_code"`, `"failed_gates"`, `"packages_base"`, `"untested_hotspots"`,
-		`"new_scc_edges"`, `"truncated"`, `"total_scc_size"`,
+		`"new_scc_edges"`, `"truncated"`, `"total_scc_size"`, `"undocumented_api"`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("report JSON missing %s: %s", want, text)

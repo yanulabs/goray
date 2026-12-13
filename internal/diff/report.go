@@ -14,9 +14,13 @@ type Report struct {
 	Summary    Counters `json:"summary"`
 	Cycles     Cycles   `json:"cycles"`
 	API        API      `json:"breaking_api"`
-	Hotspots   Hotspots `json:"hotspots"`
-	Dead       DeadCode `json:"dead_code"`
-	Failed     []string `json:"failed_gates,omitempty"`
+	// UndocumentedAPI lists exported symbols added by head without a leading
+	// doc comment. Generated and test symbols are excluded; pre-existing
+	// documentation debt never appears here.
+	UndocumentedAPI []APIChange `json:"undocumented_api,omitempty"`
+	Hotspots        Hotspots    `json:"hotspots"`
+	Dead            DeadCode    `json:"dead_code"`
+	Failed          []string    `json:"failed_gates,omitempty"`
 	// Partial marks a comparison where either index omitted packages that
 	// failed to load. ExcludedPackages lists the omitted production packages.
 	Partial          bool     `json:"partial,omitempty"`

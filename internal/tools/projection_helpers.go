@@ -8,7 +8,7 @@ import (
 	"github.com/yanulabs/goray/internal/index"
 )
 
-func compactModuleSummary(mod *index.ModSummary) compactModule {
+func compactModuleSummary(mod *index.ModSummary, idx *index.Index, includeGenerated bool) compactModule {
 	return compactModule{
 		Name: mod.Name, Packages: mod.Packages, Files: mod.Files,
 		GeneratedFiles: mod.GeneratedFiles, GeneratedSymbols: mod.GeneratedSymbols,
@@ -17,7 +17,12 @@ func compactModuleSummary(mod *index.ModSummary) compactModule {
 		AllUntracked: mod.AllUntracked, RootExported: mod.RootExported,
 		PortsCalls: mod.PortsCalls, Goroutines: mod.Goroutines,
 		FanIn: len(mod.InModules), FanOut: len(mod.OutModules),
+		DocCoverage: idx.ModuleDocCoverage(mod.Name, includeGenerated),
 	}
+}
+
+func docCoverageLabel(coverage index.DocCoverage) string {
+	return fmt.Sprintf("%d/%d (%.1f%%)", coverage.Documented, coverage.Exported, coverage.CoveragePercent)
 }
 
 func sortedModuleKeys(m map[string][]string) []string {

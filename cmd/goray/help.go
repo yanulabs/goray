@@ -52,7 +52,7 @@ Examples:
   goray export html -o report.html
   goray export dot | dot -Tsvg > deps.svg
   goray index --json .
-  goray diff main --fail-on cycles,breaking_api
+  goray diff main --fail-on cycles,breaking_api,undocumented_api
   goray diff v0.3.0..v0.4.0
   goray impact main
   goray impact --format json
@@ -261,8 +261,9 @@ func printDiffHelp(w io.Writer) {
 
 Index the working tree and a detached temporary worktree of base-ref, then
 report deterministic architectural deltas: new/resolved cross-module cycles,
-breaking exported API changes, new untested complexity hotspots, new dead code,
-and package/file/LOC/symbol/edge counters. base-ref defaults to HEAD.
+breaking exported API changes, new exported symbols without a doc comment, new
+untested complexity hotspots, new dead code, and package/file/LOC/symbol/edge
+counters. base-ref defaults to HEAD.
 
 Use base..head or --head <ref> to compare two committed revisions without
 touching the working tree. Both revisions are indexed in detached temporary
@@ -271,7 +272,8 @@ worktrees; the temporary worktrees are removed even when indexing fails.
 Flags:
   --format <md|json>  Output format (default: md)
   --fail-on <gates>   Comma-separated gates that exit 1 when triggered:
-                      cycles, dead_code, breaking_api, untested_hotspots
+                      cycles, dead_code, breaking_api, undocumented_api,
+                      untested_hotspots
   --head <ref>        Compare against this revision instead of the working tree
   -o, --out <file>    Write the report to a file with an atomic replace
   --timeout <dur>     Indexing timeout (default: 2m; 0 disables)
@@ -286,7 +288,7 @@ Examples:
   goray diff v0.3.0..v0.4.0
   goray diff v0.3.0 --head v0.4.0
   goray diff origin/main . --format json -o diff.json
-  goray diff main --timeout 5m --fail-on cycles,dead_code,breaking_api,untested_hotspots
+  goray diff main --timeout 5m --fail-on cycles,dead_code,breaking_api,undocumented_api,untested_hotspots
 `)
 }
 

@@ -42,7 +42,7 @@ func parseDiffArgs(args []string) (diffOptions, error) {
 	opts := diffOptions{baseRef: diff.DefaultBaseRef, path: ".", format: "md", timeout: defaultDiffTimeout}
 	fs.StringVar(&opts.format, "format", "md", "output format: md or json")
 	var failOn string
-	fs.StringVar(&failOn, "fail-on", "", "comma-separated gates: cycles, dead_code, breaking_api, untested_hotspots")
+	fs.StringVar(&failOn, "fail-on", "", "comma-separated gates: cycles, dead_code, breaking_api, undocumented_api, untested_hotspots")
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
 	fs.StringVar(&opts.headRef, "head", "", "git revision for the head side (two-commit diff)")
 	fs.StringVar(&opts.out, "o", "", "output file (atomic replace)")

@@ -148,6 +148,7 @@ func TestSkillDocCoversAllRegisteredTools(t *testing.T) {
 		"`test_only`", "`untested_only`", "`sort_by`",
 		"`symbol_id`", "`detail`", "`summary_only`", "`top_modules`",
 		"`include_generated`", "`offset`", "`generated_omitted`",
+		"`documented`", "`doc_coverage`",
 		"`returned`", "`next_offset`", "`symbol_ids`", "`include_doc`",
 		"`root_dir`", "`tests_to_run`",
 	} {

@@ -28,6 +28,12 @@ type Symbol struct {
 	LOC        int    `json:"loc,omitempty"`
 	Cyclomatic int    `json:"cyclomatic,omitempty"`
 
+	// Doc is the normalized leading doc comment, empty when undocumented.
+	// DocStartLine is the first line of that comment. Both are hidden from
+	// default JSON because they are only needed for documentation coverage.
+	Doc          string `json:"-"`
+	DocStartLine int    `json:"-"`
+
 	// Provenance flags. Generated and Untracked are exposed by audit tools;
 	// IsTest and IsHook are used to suppress false positives but hidden from
 	// default JSON output.
@@ -128,6 +134,10 @@ type PkgInfo struct {
 	GeneratedSymbols int `json:"generated_symbols,omitempty"`
 	GeneratedLOC     int `json:"generated_loc,omitempty"`
 	UntrackedFiles   int `json:"untracked_files,omitempty"`
+
+	// DocCoverage counts exported, non-test, non-generated symbols by doc
+	// comment presence. It is recomputed for tracked-only views.
+	DocCoverage DocCoverage `json:"doc_coverage"`
 }
 
 // ModSummary aggregates the packages under modules/<name>.
@@ -149,6 +159,7 @@ type ModSummary struct {
 	OutModules       map[string][]string `json:"out_modules"`
 	InModules        map[string][]string `json:"in_modules"`
 	LargeFiles       []FileMetric        `json:"large_files,omitempty"`
+	DocCoverage      DocCoverage         `json:"doc_coverage"`
 }
 
 // Index is an immutable snapshot after Build returns.

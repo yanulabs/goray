@@ -187,7 +187,7 @@ func TestProjectionOrderingHelpers(t *testing.T) {
 		{sortBy: "fan_in", want: []string{"alpha", "gamma", "beta"}},
 		{sortBy: "fan_out", want: []string{"beta", "gamma", "alpha"}},
 	} {
-		mods := compactModules(idx, test.sortBy)
+		mods := compactModules(idx, test.sortBy, false)
 		got := make([]string, 0, len(mods))
 		for _, mod := range mods {
 			got = append(got, mod.Name)
@@ -218,11 +218,11 @@ func TestProjectionOrderingHelpers(t *testing.T) {
 		"a": {PkgPath: "example.com/a", RelPath: "a", ModuleArea: "alpha"},
 		"b": {PkgPath: "example.com/b", RelPath: "b", ModuleArea: "beta"},
 	}}
-	packages := compactPackageRollups(packageIdx, "alpha")
+	packages := compactPackageRollups(packageIdx, "alpha", false)
 	if len(packages) != 2 || packages[0].RelPath != "a" || packages[1].RelPath != "z" {
 		t.Fatalf("package rollups = %+v", packages)
 	}
-	if empty := compactPackageRollups(packageIdx, "missing"); empty == nil || len(empty) != 0 {
+	if empty := compactPackageRollups(packageIdx, "missing", false); empty == nil || len(empty) != 0 {
 		t.Fatalf("empty package rollups = %#v", empty)
 	}
 }

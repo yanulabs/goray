@@ -563,6 +563,7 @@ func (idx *Index) TrackedView() *Index {
 	applyTrackedSymbolMetrics(&out)
 	aggregateTrackedModules(&out)
 	recomputeTrackedModuleEdges(&out, idx.UntrackedFiles)
+	out.computeDocCoverage()
 	return &out
 }
 

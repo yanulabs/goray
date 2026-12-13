@@ -21,6 +21,7 @@ type apiSurfaceItem struct {
 	XRefs       int             `json:"xrefs"`
 	CanonicalID string          `json:"canonical_id,omitempty"`
 	Generated   bool            `json:"generated,omitempty"`
+	Documented  bool            `json:"documented"`
 	Summary     json.RawMessage `json:"summary,omitempty"`
 	SyncState   string          `json:"sync_state,omitempty"`
 	DepsChanged bool            `json:"deps_changed,omitempty"`
@@ -28,7 +29,7 @@ type apiSurfaceItem struct {
 	sym *index.Symbol
 }
 
-func collectAPISurface(idx *index.Index, pkg string, includeGenerated bool, kindFilter string) ([]apiSurfaceItem, int) {
+func collectAPISurface(idx *index.Index, pkg string, includeGenerated bool, kindFilter string, documented *bool) ([]apiSurfaceItem, int) {
 	items := make([]apiSurfaceItem, 0)
 	generatedOmittedSymbols := 0
 	for _, sym := range idx.Symbols {
@@ -36,6 +37,9 @@ func collectAPISurface(idx *index.Index, pkg string, includeGenerated bool, kind
 			continue
 		}
 		if !apiKindMatches(sym.Kind, kindFilter) {
+			continue
+		}
+		if documented != nil && sym.Documented() != *documented {
 			continue
 		}
 		if sym.Generated && !includeGenerated {
@@ -49,7 +53,7 @@ func collectAPISurface(idx *index.Index, pkg string, includeGenerated bool, kind
 		items = append(items, apiSurfaceItem{
 			ID: sym.ID, Name: name, Kind: sym.Kind, Signature: sym.Signature, CanonicalID: sym.CanonicalID(),
 			LOC: fmt.Sprintf("%s:%d", sym.File, sym.Line), XRefs: len(idx.XRefs[sym.ID]),
-			Generated: sym.Generated, sym: sym,
+			Generated: sym.Generated, Documented: sym.Documented(), sym: sym,
 		})
 	}
 	sort.Slice(items, func(i, j int) bool {
@@ -108,6 +112,7 @@ type apiSurfaceResponse struct {
 	IncludeGenerated bool
 	Total            int
 	GeneratedOmitted int
+	DocCoverage      index.DocCoverage
 	Page             apiSurfacePage
 	IndexState       index.State
 }
@@ -120,16 +125,17 @@ func buildAPISurfaceResponse(response apiSurfaceResponse) map[string]any {
 		grouped[entry.Kind] = append(grouped[entry.Kind], entry)
 	}
 	out := map[string]any{
-		"package":     response.Package,
-		"exported":    response.Info.Exported,
-		"kind_filter": response.KindFilter,
-		"total_count": response.Total,
-		"offset":      page.Offset,
-		"limit":       page.Limit,
-		"returned":    len(page.Items),
-		"truncated":   page.HasNext || generatedOmittedAny,
-		"symbols":     grouped,
-		"index_state": response.IndexState,
+		"package":      response.Package,
+		"exported":     response.Info.Exported,
+		"kind_filter":  response.KindFilter,
+		"total_count":  response.Total,
+		"offset":       page.Offset,
+		"limit":        page.Limit,
+		"returned":     len(page.Items),
+		"truncated":    page.HasNext || generatedOmittedAny,
+		"doc_coverage": response.DocCoverage,
+		"symbols":      grouped,
+		"index_state":  response.IndexState,
 	}
 	addAPISurfaceHints(out, response.Package, response.IncludeGenerated, page, response.Info, response.GeneratedOmitted)
 	return out
@@ -162,10 +168,11 @@ func (t *toolset) apiSurface() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_api_surface",
 		Annotations: readOnlyAnnotations(),
-		Description: "Paginated exported symbols of a package or module root, grouped by kind. Generated symbols are excluded by default and reported as generated_omitted.",
+		Description: "Paginated exported symbols of a package or module root, grouped by kind, with per-symbol documented flags and package doc_coverage. Test symbols are always excluded; generated symbols are excluded by default and reported as generated_omitted.",
 		InputSchema: object(map[string]any{
 			"package":           propString("Relative package path (e.g. modules/payments) or full import path"),
 			"include_generated": propBool("Include symbols from generated files (default: false)"),
+			"documented":        propBool("Only documented symbols when true, only undocumented symbols when false (default: both)"),
 			"limit":             propIntMin("Max symbols per page (default: 100; 0 = unlimited)", 0),
 			"offset":            propIntMin("Pagination offset (default: 0)", 0),
 			"kind":              propEnum("Optional symbol kind filter", "interface", "type", "func", "const", "var"),
@@ -187,8 +194,12 @@ func (t *toolset) apiSurface() mcp.Tool {
 			default:
 				return "invalid kind: " + kindFilter, true
 			}
+			var documented *bool
+			if value, ok := optionalBoolArg(args, "documented"); ok {
+				documented = &value
+			}
 
-			items, generatedOmittedSymbols := collectAPISurface(idx, pkg, includeGenerated, kindFilter)
+			items, generatedOmittedSymbols := collectAPISurface(idx, pkg, includeGenerated, kindFilter, documented)
 			page := paginateAPISurface(
 				items,
 				nonNegativeIntArg(args, "offset", 0),
@@ -198,7 +209,8 @@ func (t *toolset) apiSurface() mcp.Tool {
 			out := buildAPISurfaceResponse(apiSurfaceResponse{
 				Package: pkg, Info: info, KindFilter: kindFilter, IncludeGenerated: includeGenerated,
 				Total: len(items), GeneratedOmitted: generatedOmittedSymbols, Page: page,
-				IndexState: t.src.Status().IndexState,
+				DocCoverage: idx.PackageDocCoverage(pkg, includeGenerated),
+				IndexState:  t.src.Status().IndexState,
 			})
 			return render.JSON(out), false
 		}),
