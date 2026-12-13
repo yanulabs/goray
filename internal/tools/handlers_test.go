@@ -96,6 +96,7 @@ func TestEveryRegisteredToolRuns(t *testing.T) {
 		{"explain_dependency", map[string]any{"from": betaPkg, "to": alphaPkg}},
 		{"get_external_dependencies", nil},
 		{"lookup_symbol", map[string]any{"symbol": "Normal"}},
+		{"search_symbols", map[string]any{"query": "Normal"}},
 		{"inspect_type", map[string]any{"symbol_id": api}},
 		{"get_api_surface", map[string]any{"package": alphaPkg, "format": "json"}},
 		{"get_references", map[string]any{"symbol_id": normal}},

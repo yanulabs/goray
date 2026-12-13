@@ -46,8 +46,8 @@ func TestPolicyReadOnlyFiltersAndReportsRestrictions(t *testing.T) {
 	if names["switch_project"] {
 		t.Fatal("read-only registry still contains switch_project")
 	}
-	if len(list) != 26 {
-		t.Fatalf("tools = %d, want 26", len(list))
+	if len(list) != 27 {
+		t.Fatalf("tools = %d, want 27", len(list))
 	}
 
 	info := toolByName(t, list, "project_info")
@@ -126,7 +126,7 @@ func TestPolicyReadOnlyComposesWithAllowlist(t *testing.T) {
 
 func TestKnownAndDisabledToolNames(t *testing.T) {
 	known := KnownToolNames()
-	if len(known) != 31 || !containsString(known, "switch_project") {
+	if len(known) != 32 || !containsString(known, "switch_project") {
 		t.Fatalf("known tools = %v", known)
 	}
 	registered := NewWithPolicy(fakeIndexer{}, render.NewRegistry(), nil, nil, Policy{})
