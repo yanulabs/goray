@@ -372,9 +372,11 @@ func (b *builder) setEdgeKind(from, to string, edge CallEdge) {
 	b.edgeKinds[key] = edge
 }
 
-// recordInterfaceDispatch expands an in-module interface method call to the
-// concrete implementations known from go/types. Ubiquitous stdlib interfaces
-// are not in b.ifaceOwner, so they are never expanded.
+// recordInterfaceDispatch expands an interface method call to the concrete
+// implementations known from go/types. In-module interfaces resolve through
+// the implementation matrix (IfaceImpls); interfaces declared outside the
+// indexed module (e.g. net/http.Handler) are queued for expansion against
+// the concrete probes in applyDispatchEdges, bounded per method.
 func (b *builder) recordInterfaceDispatch(p *packages.Package, callerID string, call *ast.CallExpr) {
 	sel := selectorExpr(call.Fun)
 	if sel == nil || p.TypesInfo == nil {
@@ -384,7 +386,8 @@ func (b *builder) recordInterfaceDispatch(p *packages.Package, callerID string, 
 	if selection == nil {
 		return
 	}
-	if _, ok := selection.Recv().Underlying().(*types.Interface); !ok {
+	iface, ok := selection.Recv().Underlying().(*types.Interface)
+	if !ok {
 		return
 	}
 	fn, ok := selection.Obj().(*types.Func)
@@ -404,23 +407,71 @@ func (b *builder) recordInterfaceDispatch(p *packages.Package, callerID string, 
 			ifaceIDs = b.ifaceMethod[fn.Pkg().Path()+"."+fn.Name()]
 		}
 	}
-	for _, ifaceID := range ifaceIDs {
-		b.pendingDispatch = append(b.pendingDispatch, dispatchCall{
-			caller: callerID, iface: ifaceID, method: fn.Name(),
-		})
+	if len(ifaceIDs) > 0 {
+		for _, ifaceID := range ifaceIDs {
+			b.pendingDispatch = append(b.pendingDispatch, dispatchCall{
+				caller: callerID, iface: ifaceID, method: fn.Name(),
+			})
+		}
+		return
 	}
+	// External interface (declared outside the indexed module, or an
+	// anonymous interface): expand against concrete probes at apply time.
+	pos := p.Fset.Position(sel.Pos())
+	b.pendingDispatch = append(b.pendingDispatch, dispatchCall{
+		caller:        callerID,
+		method:        fn.Name(),
+		externalIface: iface,
+		via:           types.TypeString(selection.Recv(), func(pkg *types.Package) string { return pkg.Path() }),
+		fromPkg:       p.PkgPath,
+		file:          relFile(b.absRoot, pos.Filename),
+		line:          pos.Line,
+		test:          strings.HasSuffix(pos.Filename, "_test.go"),
+	})
 }
 
 type dispatchCall struct {
 	caller string
 	iface  string
 	method string
+
+	// externalIface is set when the receiver's static type is an interface
+	// declared outside the indexed module (or anonymous); via is its
+	// qualified label for CallEdge.Via. fromPkg/file/line/test carry the
+	// call-site provenance used to record an XRef for the expanded edge.
+	externalIface *types.Interface
+	via           string
+	fromPkg       string
+	file          string
+	line          int
+	test          bool
 }
+
+// maxExternalDispatchImpls bounds fan-out when expanding one external
+// interface method to in-module implementations. Dispatch sites whose
+// interface has more implementations than the bound are not expanded.
+const maxExternalDispatchImpls = 64
 
 // applyDispatchEdges expands interface call sites after the implementation
 // matrix is complete. References are indexed before matchInterfaces runs.
 func (b *builder) applyDispatchEdges() {
+	externalCache := map[string][]string{}
 	for _, call := range b.pendingDispatch {
+		if call.externalIface != nil {
+			key := call.via + "\x00" + call.method
+			impls, computed := externalCache[key]
+			if !computed {
+				impls = b.externalDispatchMethods(call.externalIface, call.method)
+				externalCache[key] = impls
+			}
+			for _, methodID := range impls {
+				addPair(b.callees, call.caller, methodID)
+				addPair(b.callers, methodID, call.caller)
+				b.setEdgeKind(call.caller, methodID, CallEdge{Kind: "interface_dispatch", Via: call.via})
+				b.appendDispatchRef(call, methodID)
+			}
+			continue
+		}
 		for _, match := range b.idx.IfaceImpls[call.iface] {
 			methodID := match.MethodIDs[call.method]
 			if methodID == "" {
@@ -436,6 +487,66 @@ func (b *builder) applyDispatchEdges() {
 			b.setEdgeKind(call.caller, methodID, CallEdge{Kind: "interface_dispatch", Via: call.iface})
 		}
 	}
+}
+
+// externalDispatchMethods returns the in-module method IDs implementing one
+// external interface method, using the same instantiated concrete probes as
+// the in-module implementation matrix. Results over the fan-out bound are
+// reported as none so ubiquitous interfaces cannot flood the call graph.
+func (b *builder) externalDispatchMethods(iface *types.Interface, method string) []string {
+	iface.Complete()
+	var out []string
+	for _, probe := range b.concreteProbes {
+		set := b.externalDispatchSet(probe, iface)
+		if set == nil {
+			continue
+		}
+		for i := 0; i < set.Len(); i++ {
+			fn, ok := set.At(i).Obj().(*types.Func)
+			if !ok || fn.Name() != method {
+				continue
+			}
+			methodID := b.symbolIDFor(fn)
+			if methodID != "" && b.idx.Symbols[methodID] != nil {
+				out = append(out, methodID)
+			}
+			break
+		}
+		if len(out) > maxExternalDispatchImpls {
+			return nil
+		}
+	}
+	return out
+}
+
+// externalDispatchSet returns the probe method set satisfying iface (value
+// set preferred, pointer set otherwise), or nil when neither does.
+func (b *builder) externalDispatchSet(probe concreteProbe, iface *types.Interface) *types.MethodSet {
+	if probe.valueType != nil && probe.valueSet != nil && b.safeImplements(probe.valueType, iface) {
+		return probe.valueSet
+	}
+	if probe.ptrType != nil && probe.ptrSet != nil && b.safeImplements(probe.ptrType, iface) {
+		return probe.ptrSet
+	}
+	return nil
+}
+
+// appendDispatchRef records an XRef for one expanded external dispatch edge
+// so get_references and impact analysis see the concrete call site.
+func (b *builder) appendDispatchRef(call dispatchCall, methodID string) {
+	fromMod := ""
+	if sym := b.idx.Symbols[call.caller]; sym != nil {
+		fromMod = sym.ModuleArea
+	}
+	b.idx.XRefs[methodID] = append(b.idx.XRefs[methodID], XRef{
+		TargetID:   methodID,
+		FromPkg:    call.fromPkg,
+		FromMod:    fromMod,
+		FromFuncID: call.caller,
+		File:       call.file,
+		Line:       call.line,
+		Test:       call.test,
+	})
 }
 
 func selectorExpr(expr ast.Expr) *ast.SelectorExpr {
