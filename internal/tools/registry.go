@@ -197,6 +197,7 @@ func allTools(t *toolset, includeSwitch bool) []mcp.Tool {
 		t.moduleOverview(),
 		t.dependencyGraph(),
 		t.explainDependency(),
+		t.externalDependencies(),
 		t.lookupSymbol(),
 		t.inspectType(),
 		t.apiSurface(),

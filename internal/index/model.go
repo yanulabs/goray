@@ -220,6 +220,10 @@ type Index struct {
 	// ImportSites records every import declaration by source and target
 	// package, including blank and dot imports.
 	ImportSites []ImportSite
+	// ExternalDependencies is the build-time snapshot of go.mod/go.work
+	// requirements, third-party import sites, and exact external symbol uses.
+	// It is nil for indexes constructed directly by tests.
+	ExternalDependencies *ExternalDependencyIndex
 	// CompositeLiterals records construction sites for named in-module types.
 	CompositeLiterals map[string][]CompositeSite
 	// UntrackedFiles holds relative paths reported as untracked by git. The

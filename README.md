@@ -621,6 +621,7 @@ exported symbols.
 | `get_module_overview` | Compact package rollups with per-package `doc_coverage`, dependency edges, large files, top hotspots, and the cached module summary with `include_generated`; `detail=full` for the legacy projection (`md`/`json`) |
 | `get_dependency_graph` | Package BFS dependency graph and fan-in/fan-out ranking (`json`/`mermaid`/`dot`) |
 | `explain_dependency` | Exact imports, `file:line` symbol usages, blank/dot imports, enclosing callers, and counters behind a module/package edge |
+| `get_external_dependencies` | go.mod/go.work direct and indirect requirements with import counts and fan-in, exact `file:line` external symbol usages and enclosing callers, direct/transitive usage and declared-but-unused flags, indirect-imported-directly detection, optional stdlib, pagination, and vulnerable-symbol reachability |
 | `get_architecture_diff` | Deterministic architecture diff against `base_ref` (default `HEAD`) and either the live working tree or an optional `head_ref` commit, including newly added `undocumented_api` exports and optional `fail_on` gates; reuses the live working-tree snapshot unless `head_ref` is set, and returns CLI-identical JSON |
 
 ### Symbols, calls, and impact

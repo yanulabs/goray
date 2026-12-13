@@ -100,7 +100,11 @@ func (b *builder) indexPackageValue(p *packages.Package, callerID string, value 
 
 func (b *builder) recordUse(p *packages.Package, srcMod string, id *ast.Ident, fromFunc string) {
 	obj := p.TypesInfo.Uses[id]
-	if obj == nil || obj.Pkg() == nil || !b.inModule(obj.Pkg().Path()) {
+	if obj == nil || obj.Pkg() == nil {
+		return
+	}
+	if !b.inModule(obj.Pkg().Path()) {
+		b.recordExternalUse(p, srcMod, id, obj, fromFunc)
 		return
 	}
 	targetID := symbolID(obj)
