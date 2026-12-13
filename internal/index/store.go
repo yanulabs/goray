@@ -78,6 +78,9 @@ type Status struct {
 	WatchError       string   `json:"watch_error,omitempty"`
 	WatchSkipped     []string `json:"watch_skipped,omitempty"`
 	LastRebuildAt    string   `json:"last_rebuild_at,omitempty"`
+	// RecoveredPanics lists panics recovered by guarded helpers during the
+	// current build; omitted when the build was clean.
+	RecoveredPanics []RecoveredPanic `json:"recovered_panics,omitempty"`
 }
 
 // WatchStatus is the watcher coverage reported alongside index status. A nil
@@ -565,6 +568,7 @@ func (s *Store) Status() Status {
 		status.Symbols = len(s.idx.Symbols)
 		status.XRefs = s.idx.TotalXRefs()
 		status.BuildMS = s.idx.BuildDuration.Milliseconds()
+		status.RecoveredPanics = append([]RecoveredPanic{}, s.idx.RecoveredPanics...)
 		if !s.idx.BuiltAt.IsZero() {
 			status.LastRebuildAt = s.idx.BuiltAt.UTC().Format(time.RFC3339)
 		}

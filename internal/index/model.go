@@ -178,6 +178,10 @@ type Index struct {
 	// the production failures that caused exclusions. Production errors live on
 	// the Store alongside the last healthy snapshot after a strict failure.
 	Diagnostics []Diagnostic
+	// RecoveredPanics records panics recovered by guarded go/types helpers
+	// during this build (see panics.go). Bounded and deduplicated; empty for
+	// a clean build.
+	RecoveredPanics []RecoveredPanic
 	// Partial reports that the snapshot was built from the packages that
 	// type-checked while production packages failed to load.
 	Partial bool

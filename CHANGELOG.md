@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `project_info` reports the running server's identity (`server_version`, `server_commit`, `server_built_at`) so clients can detect a stale `goray serve` process after the binary on disk was replaced; a stale process previously surfaced only as `Unknown tool` errors for newer tools with no version signal in tool output.
+- Panics recovered by guarded `go/types` helpers during indexing (`safeImplements`, `safeInstantiate`, `matchTypeIface`, `lookupFieldOrMethod`, `typeMethodSet`) are recorded on the snapshot — bounded to 20 distinct site/target/panic triples, each logged once at warn level — and surfaced as `recovered_panics` in `get_diagnostics` (with a `panic` count in `counts_by_kind)`) and in `project_info` via index status. Guarded results are unchanged; clean builds report zero.
+
 ## [0.5.0] - 2026-12-13
 
 ### Added

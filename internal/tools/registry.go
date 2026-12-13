@@ -68,6 +68,12 @@ type toolset struct {
 	enabled      []string
 	disabled     []string
 	allowedRoots []string
+
+	// Server identity is immutable after construction; project_info reports
+	// it so a stale serve process is detectable after a binary upgrade.
+	serverVersion string
+	serverCommit  string
+	serverBuiltAt string
 }
 
 // projectContextKey carries a per-call project resolved from root_dir or
@@ -87,7 +93,8 @@ func (t *toolset) forCall(ctx context.Context) *toolset {
 		src: project.Indexer, summaries: project.Summaries,
 		formats: t.formats, switcher: t.switcher, count: t.count,
 		readOnly: t.readOnly, enabled: t.enabled, disabled: t.disabled,
-		allowedRoots: t.allowedRoots,
+		allowedRoots:  t.allowedRoots,
+		serverVersion: t.serverVersion, serverCommit: t.serverCommit, serverBuiltAt: t.serverBuiltAt,
 	}
 }
 
@@ -143,8 +150,11 @@ func NewWithPolicy(src Indexer, formats *render.Registry, summaries Summaries, s
 	}
 	t := &toolset{
 		src: src, formats: formats, summaries: summaries, switcher: switcher,
-		readOnly:     policy.ReadOnly,
-		allowedRoots: append([]string(nil), policy.AllowedRoots...),
+		readOnly:      policy.ReadOnly,
+		allowedRoots:  append([]string(nil), policy.AllowedRoots...),
+		serverVersion: policy.ServerVersion,
+		serverCommit:  policy.ServerCommit,
+		serverBuiltAt: policy.ServerBuiltAt,
 	}
 	full := allTools(t, switcher != nil)
 	allow := toolNameSet(policy.EnabledTools)
@@ -302,7 +312,7 @@ func (t *toolset) projectInfo() mcp.Tool {
 	return mcp.Tool{
 		Name:        "project_info",
 		Annotations: readOnlyAnnotations(),
-		Description: "Index readiness, module path, package/symbol/xref counts, load errors, partial-index exclusions, watcher status (watching, watch_error, last_rebuild_at), and available tools. A root_dir/workspace override reports that project without changing the active default.",
+		Description: "Index readiness, module path, package/symbol/xref counts, load errors, partial-index exclusions, watcher status (watching, watch_error, last_rebuild_at), available tools, running server version/commit (server_version, server_commit), and recovered indexing panics (recovered_panics). A root_dir/workspace override reports that project without changing the active default.",
 		InputSchema: object(nil),
 		Run: func(ctx context.Context, _ map[string]any) (string, bool) {
 			t := t.forCall(ctx)
@@ -319,11 +329,19 @@ func (t *toolset) projectInfo() mcp.Tool {
 				PromptVersion    string                  `json:"summary_prompt_version,omitempty"`
 				CacheQuarantined []cache.QuarantineEvent `json:"cache_quarantined,omitempty"`
 				LastGC           *cache.GCResult         `json:"last_gc,omitempty"`
+				ServerVersion    string                  `json:"server_version"`
+				ServerCommit     string                  `json:"server_commit,omitempty"`
+				ServerBuiltAt    string                  `json:"server_built_at,omitempty"`
+			}
+			serverVersion := t.serverVersion
+			if serverVersion == "" {
+				serverVersion = "dev"
 			}
 			out := info{
 				Status: t.src.Status(), Tools: t.count, Summaries: t.summaries != nil,
 				ReadOnly: t.readOnly, EnabledTools: t.enabled, DisabledTools: t.disabled,
-				AllowedRoots: t.allowedRoots,
+				AllowedRoots:  t.allowedRoots,
+				ServerVersion: serverVersion, ServerCommit: t.serverCommit, ServerBuiltAt: t.serverBuiltAt,
 			}
 			if t.summaries != nil {
 				out.DBPath = t.summaries.Path()
