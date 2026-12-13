@@ -301,8 +301,12 @@ func (s *Server) handle(ctx context.Context, req Request, sessionID string, sink
 		}
 		s.reply(sink, notification, req.ID, map[string]any{
 			"protocolVersion": protocol,
-			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "goray", "version": s.version},
+			"capabilities": map[string]any{
+				"tools":     map[string]any{},
+				"resources": map[string]any{},
+				"prompts":   map[string]any{},
+			},
+			"serverInfo": map[string]any{"name": "goray", "version": s.version},
 		})
 
 	case "notifications/initialized", "initialized":
@@ -323,6 +327,21 @@ func (s *Server) handle(ctx context.Context, req Request, sessionID string, sink
 
 	case "tools/call":
 		s.callTool(ctx, req, sessionID, notification, sink, wg)
+
+	case "resources/list":
+		s.handleResourcesList(notification, req.ID, sink)
+
+	case "resources/templates/list":
+		s.handleResourceTemplatesList(notification, req.ID, sink)
+
+	case "resources/read":
+		s.handleResourceRead(ctx, req, sessionID, notification, sink, wg)
+
+	case "prompts/list":
+		s.handlePromptsList(notification, req.ID, sink)
+
+	case "prompts/get":
+		s.handlePromptGet(notification, req.ID, req.Params, sink)
 
 	default:
 		if !notification {
@@ -365,8 +384,19 @@ func (s *Server) callTool(ctx context.Context, req Request, sessionID string, no
 		return
 	}
 
+	s.executeTool(ctx, sessionID, req.ID, notification, sink, wg, tool, call.Arguments, progressToken, func(text string, failed bool) {
+		s.reply(sink, false, req.ID, toolResult(text, failed))
+	})
+}
+
+// executeTool runs one tool under the server concurrency and cancellation
+// policy (exclusive write lock or read semaphore, notifications/cancelled
+// tracking, progress notifications, panic recovery via runTool) and
+// delivers its result through reply, which callers shape per method
+// (tools/call results, resources/read contents, ...).
+func (s *Server) executeTool(ctx context.Context, sessionID string, id json.RawMessage, notification bool, sink responseSink, wg *sync.WaitGroup, tool Tool, args map[string]any, progressToken json.RawMessage, reply func(text string, failed bool)) {
 	reqCtx, cancel := context.WithCancel(ctx)
-	key := callKey(sessionID, req.ID)
+	key := callKey(sessionID, id)
 	tracked := !notification && key != ""
 	if tracked {
 		s.callsMu.Lock()
@@ -405,9 +435,9 @@ func (s *Server) callTool(ctx context.Context, req Request, sessionID string, no
 		}
 
 		if progressToken != nil {
-			s.sendProgress(sink, progressToken, 0, 1, "tool "+call.Name+" started")
+			s.sendProgress(sink, progressToken, 0, 1, "tool "+tool.Name+" started")
 		}
-		text, failed := s.runTool(reqCtx, tool, call.Arguments)
+		text, failed := s.runTool(reqCtx, tool, args)
 		if !s.finishCall(tracked, key, reqCtx) {
 			return
 		}
@@ -416,10 +446,10 @@ func (s *Server) callTool(ctx context.Context, req Request, sessionID string, no
 			if failed {
 				status = "failed"
 			}
-			s.sendProgress(sink, progressToken, 1, 1, "tool "+call.Name+" "+status)
+			s.sendProgress(sink, progressToken, 1, 1, "tool "+tool.Name+" "+status)
 		}
 		if !notification {
-			s.reply(sink, false, req.ID, toolResult(text, failed))
+			reply(text, failed)
 		}
 	}()
 }
