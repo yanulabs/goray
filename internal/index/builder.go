@@ -36,9 +36,9 @@ type builder struct {
 	facts           map[string]fileFacts
 	testFiles       map[string]map[string]struct{}
 	testFilesLoaded bool
-	canonicalTypes  map[types.Type]*canonicalTypeState
-	canonicalStack  []types.Type
-	canonicalCycles int
+	// canonical owns canonical type-form computation and its memoization
+	// state (extracted phase, #108; see hash.go).
+	canonical *typeCanonicalizer
 
 	// go/types indirections for the guarded helpers in panics.go; tests
 	// replace a field to inject a panic. Nil means the real go/types entry
@@ -59,7 +59,7 @@ func newBuilder(idx *Index, absRoot string) *builder {
 	// Recovered panics describe this build only, even when an incremental
 	// build reuses a previous snapshot.
 	idx.RecoveredPanics = nil
-	return &builder{
+	b := &builder{
 		implementsFunc:          types.Implements,
 		instantiateFunc:         types.Instantiate,
 		newMethodSetFunc:        types.NewMethodSet,
@@ -85,6 +85,8 @@ func newBuilder(idx *Index, absRoot string) *builder {
 		externalModules:      map[string]externalModuleRef{},
 		externalTransitive:   map[string]bool{},
 	}
+	b.canonical = newTypeCanonicalizer(b.inModule)
+	return b
 }
 
 // symbolIDFor returns the stable ID assigned to an object. Most objects use
