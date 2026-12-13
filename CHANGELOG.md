@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `goray serve --mcp-http <host:port>` adds an optional shared streamable-HTTP MCP transport at `POST /mcp` while stdio remains the default. All HTTP clients dispatch against the same tool registry, index, watcher, project sessions, and SQLite handles. Requests use one JSON-RPC object, return one JSON response (`202` for notifications and canceled calls), reject batches and bodies over 4 MiB, and share the stdio server's concurrency limits and cancellation registry. `initialize` returns a stateless `Mcp-Session-Id` for cancellation isolation. `--mcp-token` enables bearer auth; `--mcp-http-non-loopback` plus a token is required for non-loopback binds.
 - `goray diff base..head` (and `--head <ref>`), plus the `head_ref` argument on `get_architecture_diff`, compare two committed revisions in detached temporary worktrees without reading or modifying the working tree. Reports carry the input labels in `base_ref`/`head_ref` and the resolved commit SHAs in `base_commit`/`head`.
 - `goray diff -o/--out <file>` writes Markdown or JSON through an atomic temp-file rename. `goray index`, `goray export`, and `goray diff` accept `--timeout <duration>`; `0` disables the deadline, and `diff` keeps its 2m default.
 - Partial indexes: `serve` defaults to `--partial=true` so one broken production package no longer leaves the server without an index. Failed packages and their reverse importers are excluded and listed in `excluded_packages` with `index_state: partial`; `project_info`, `get_diagnostics`, `get_dead_code`, `get_impact_analysis`, `get_hotspots`, and `get_codebase_map` carry `partial` plus exclusion details. A later healthy rebuild clears the marker. `index`, `diff`, and `impact` stay strict unless `--partial` is passed.
@@ -21,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - `serve --allowed-roots` canonicalizes symlinks and rejects initial roots, `switch_project` targets, per-call `root_dir` overrides, and report project switches outside the configured trees. `--read-only` removes command execution and state mutation tools from the MCP registry.
-
+- The HTTP MCP transport is loopback-only by default, validates `Host` and same-origin `Origin`, rejects DNS-rebinding hostnames and malformed `Mcp-Session-Id` values, bounds request bodies to 4 MiB, and supports constant-time bearer-token authentication. Non-loopback binds require both `--mcp-http-non-loopback` and `--mcp-token`; the token is never printed.
 - Require Go 1.26.12 and use Go 1.27.5 for CI and release builds so published binaries include the latest standard-library security fixes. `govulncheck` passes with no known vulnerabilities.
 
 ### Fixed

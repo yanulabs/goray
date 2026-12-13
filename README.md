@@ -5,7 +5,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/yanulabs/goray.svg)](https://pkg.go.dev/github.com/yanulabs/goray)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Static semantic indexer, MCP stdio server, and offline architecture reporter for Go modules.
+Static semantic indexer, MCP stdio + streamable-HTTP server, and offline architecture reporter for Go modules.
 
 > **Status:** pre-1.0. The CLI and MCP schemas are usable, but minor releases may add or adjust behavior. Pin a release when integrating into production automation.
 
@@ -170,7 +170,7 @@ goray <command> [flags] [path]
 
 | Command | Description |
 | --- | --- |
-| `goray serve [path]` | Run the MCP stdio server |
+| `goray serve [path]` | Run the MCP stdio server, optional shared HTTP MCP transport, and report UI |
 | `goray export <html|md|dot> [path]` | Export an HTML report, Markdown map, or Graphviz DOT graph |
 | `goray db <info|path|rm|prune|gc|export-summaries|import-summaries> [path]` | Inspect, locate, remove, prune, garbage-collect, or transfer SQLite caches |
 | `goray index [path]` | Build and sync the semantic index once |
@@ -186,9 +186,9 @@ goray serve [path] [--db <path>] [--log-level off|error|info] \
   [--port <n>] [--port-range <n>] [--strict-port] [--host <addr>] \
   [--port-file <path>] [--tags <list>] [--workspace] [--retain-packages] \
   [--partial] [--summary-ttl <duration|never>] [--summary-capacity <n>] \
-  [--open] [--report-switch] [--read-only] \
-  [--enable-tools <list>] [--disable-tools <list>] [--allowed-roots <paths>] \
-  [--no-watch]
+  [--open] [--report-switch] [--no-watch] \
+  [--read-only] [--enable-tools <list>] [--disable-tools <list>] [--allowed-roots <paths>] \
+  [--mcp-http <host:port>] [--mcp-token <token>] [--mcp-http-non-loopback]
 
 ```
 
@@ -212,6 +212,9 @@ goray serve [path] [--db <path>] [--log-level off|error|info] \
 * `--disable-tools <list>` — comma- or space-separated MCP tools to remove. It composes with `--read-only` and cannot be combined with `--enable-tools`.
 * `--allowed-roots <paths>` — comma- or space-separated existing directories. `root_dir`, `switch_project`, and the report project switch may only target a root equal to or beneath one of these trees. Paths are made absolute and symlink-free, so symlinked escapes are rejected. Omit it for the default unrestricted behavior.
 * `--no-watch` — disable `fsnotify` watching and background reindexing. `project_info` and `GET /api/project` report `watching: false` with the reason in `watch_error`.
+* `--mcp-http <host:port>` — additionally serve the same MCP tool registry over streamable HTTP at `http://<host:port>/mcp` (default: off; env `GORAY_MCP_HTTP`). An empty host means `127.0.0.1`. The stdio transport stays enabled, and every HTTP client shares this process's index, watcher, project sessions, and SQLite handles instead of spawning another `goray serve`.
+* `--mcp-token <token>` — require `Authorization: Bearer <token>` on every HTTP MCP request (env `GORAY_MCP_TOKEN`). Optional on loopback and mandatory when the HTTP bind is not loopback.
+* `--mcp-http-non-loopback` — explicit opt-in for a non-loopback `--mcp-http` address (env `GORAY_MCP_HTTP_NON_LOOPBACK`). The CLI also requires `--mcp-token`; neither stdio nor the report UI changes.
 
 `serve` also runs a local read-only report UI and prints a Vite-style banner to **stderr**, keeping stdout reserved for MCP JSON-RPC:
 
@@ -224,12 +227,22 @@ goray serve [path] [--db <path>] [--log-level off|error|info] \
   GORAY_REPORT_URL=http://127.0.0.1:4321/
 ```
 
+With `--mcp-http 127.0.0.1:4331`, the banner also shows
+`➜  MCP:     stdio + http://127.0.0.1:4331/mcp` and stderr adds a
+machine-readable `GORAY_MCP_HTTP_URL=http://127.0.0.1:4331/mcp` line. The report
+URL and MCP URL use independent listeners; `--port`/`--port-range` still apply
+only to the report server, and the MCP address never silently falls back.
+
 When the port moves, stderr also prints `Port 4321 is in use, trying another one...`. The
 machine-readable `GORAY_REPORT_URL=` line stays on stderr so stdout remains a clean MCP
 JSON-RPC channel. All candidate ports busy in non-strict mode is an error listing the tried
 range; non-`EADDRINUSE` bind failures propagate unchanged.
 
 The MCP stdio transport accepts one JSON-RPC object per line and negotiates the `2024-11-05`, `2025-03-26`, and `2025-06-18` protocol revisions. `initialize` echoes a supported client version and falls back to `2025-06-18` for unknown or missing versions. Each message is limited to 4 MiB: oversized lines are drained and answered with a `-32600` error (including size and `tools/call` guidance) without stopping the server. Batch arrays are rejected with a specific `-32600` error. When a `tools/call` supplies `params._meta.progressToken`, the server emits `notifications/progress` at tool start and completion; tool results are unchanged.
+
+The optional streamable-HTTP transport (`POST /mcp`) serves the same registry from the same process. A request must send one JSON-RPC object with `Content-Type: application/json`; batch arrays remain unsupported. Requests return `200` with one JSON-RPC response, notifications and canceled calls return `202 Accepted` with no body, and bodies over 4 MiB return `413`. `Accept` may include `application/json` and/or `text/event-stream`; this implementation always returns JSON and does not emit progress notifications over HTTP. `initialize` returns a random `Mcp-Session-Id` response header. The transport is stateless, but clients that echo that header on later requests get cancellation isolation, so one client's `notifications/cancelled` cannot stop another client's call with the same numeric request ID. Concurrent `tools/call` requests from all HTTP clients share the same concurrency limits as stdio.
+
+HTTP security is deterministic and local by default. The handler validates `Host` against the configured listener authorities (loopback by default), rejects cross-origin `Origin` values and DNS-rebinding hostnames, validates the `Mcp-Session-Id` syntax, and can require a constant-time bearer token. A non-loopback `--mcp-http` address is refused unless `--mcp-http-non-loopback` and a non-empty `--mcp-token` are both supplied. The token is never printed or placed in a URL; pass it as `Authorization: Bearer <token>`. Stdio output remains untouched while HTTP clients are active.
 
 The report reflects the current index snapshot and summary cache. The live page reads `GET /api/report` every five seconds and updates in place, preserving the active view, filters, selection, and graph zoom. Polls send `If-None-Match`; unchanged snapshots return `304 Not Modified` with a stable `generated_at`, so idle pages do not re-encode or re-render the report. The initial index builds in the background. File edits trigger debounced rebuilds; incoming queries wait briefly for an in-flight rebuild or serve the last healthy snapshot while reporting `index_state`. With `--partial=true` (the `serve` default), production parse/type errors publish a partial snapshot for the packages that did load instead of leaving startup with no index; failed packages and their reverse importers are listed as excluded. With `--partial=false`, production errors keep the last good snapshot and surface `error`. Test-only compile errors are surfaced as warnings either way.
 
@@ -643,7 +656,7 @@ internal/index           go/packages + go/types indexer, hashing, eligibility
 internal/diff            architecture diff comparison and git worktree loading
 internal/cache           SQLite schema, working state, summary store, GC
 internal/watch           fsnotify watcher with debounced rebuilds
-internal/mcp             JSON-RPC 2.0 stdio transport
+internal/mcp             JSON-RPC 2.0 stdio + streamable-HTTP transport
 internal/tools           MCP tool registry and handlers
 internal/report          HTML report view-model builder
 internal/render          Markdown/DOT/HTML renderers and embedded web assets

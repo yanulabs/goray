@@ -22,7 +22,44 @@ const (
 	maxMessageSize = 4 << 20
 )
 
-// Server is a JSON-RPC MCP server over a newline-delimited stdio stream.
+// responseSink receives the encoded JSON-RPC messages produced while one
+// inbound message is dispatched. The stdio sink writes every message as a line;
+// the HTTP sink collects responses and drops notifications because one HTTP
+// response body cannot carry a stream of progress events.
+type responseSink interface {
+	response(data []byte)
+	notification(data []byte)
+}
+
+type stdioSink struct{ server *Server }
+
+func (sink stdioSink) response(data []byte)     { sink.server.writeLine(data) }
+func (sink stdioSink) notification(data []byte) { sink.server.writeLine(data) }
+
+type collectSink struct {
+	mu        sync.Mutex
+	responses []Response
+}
+
+func (sink *collectSink) response(data []byte) {
+	var response Response
+	if err := json.Unmarshal(data, &response); err != nil {
+		return
+	}
+	sink.mu.Lock()
+	sink.responses = append(sink.responses, response)
+	sink.mu.Unlock()
+}
+
+func (sink *collectSink) notification([]byte) {}
+
+func (sink *collectSink) collected() []Response {
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	return append([]Response(nil), sink.responses...)
+}
+
+// Server is a JSON-RPC MCP server shared by the stdio and HTTP transports.
 type Server struct {
 	in        io.Reader
 	out       io.Writer
@@ -124,6 +161,7 @@ func (s *Server) Serve(ctx context.Context) (err error) {
 		}
 	}()
 
+	sink := stdioSink{server: s}
 	var wg sync.WaitGroup
 	defer func() {
 		wg.Wait()
@@ -149,32 +187,66 @@ func (s *Server) Serve(ctx context.Context) (err error) {
 				return nil
 			}
 			if msg.tooLarge {
-				s.send(Response{ID: json.RawMessage("null"), Error: &Error{
-					Code: -32600,
-					Message: fmt.Sprintf(
-						"message exceeds maximum size of %d bytes (%d MiB); split large requests into smaller tools/call messages",
-						maxMessageSize, maxMessageSize/(1<<20),
-					),
-				}})
+				s.tooLargeResponse(sink)
 				continue
 			}
-			if msg.line[0] == '[' {
-				s.send(Response{ID: json.RawMessage("null"), Error: &Error{
-					Code:    -32600,
-					Message: "batch requests are not supported; send one JSON-RPC object per line",
-				}})
-				continue
-			}
-			var req Request
-			if err := json.Unmarshal(msg.line, &req); err != nil {
-				s.send(Response{ID: json.RawMessage("null"), Error: &Error{Code: -32700, Message: "invalid JSON"}})
-				continue
-			}
-			if s.handle(ctx, req, &wg) {
+			if s.dispatch(ctx, msg.line, "", sink, &wg) {
 				return nil
 			}
 		}
 	}
+}
+
+// HandleMessage dispatches one raw JSON-RPC message against the shared tool
+// registry and returns every response produced by it. Tool calls block until
+// the handler finishes or is canceled. sessionID scopes cancellation
+// notifications so concurrent HTTP clients do not cancel each other's calls;
+// pass an empty string when the transport has only one client. Notifications
+// produce no responses, including notifications/cancelled, which still stops a
+// matching in-flight call started by another request.
+func (s *Server) HandleMessage(ctx context.Context, raw []byte, sessionID string) []Response {
+	sink := &collectSink{}
+	var wg sync.WaitGroup
+	_ = s.dispatch(ctx, bytes.TrimSpace(raw), sessionID, sink, &wg)
+	wg.Wait()
+	return sink.collected()
+}
+
+// dispatch validates one inbound message and routes it. It reports whether the
+// transport should stop, which only the stdio transport uses for "shutdown".
+func (s *Server) dispatch(ctx context.Context, line []byte, sessionID string, sink responseSink, wg *sync.WaitGroup) (shutdown bool) {
+	if len(line) > maxMessageSize {
+		s.tooLargeResponse(sink)
+		return false
+	}
+	if len(line) == 0 {
+		s.send(sink, Response{ID: json.RawMessage("null"), Error: &Error{Code: -32600, Message: "empty JSON-RPC message"}})
+		return false
+	}
+	if line[0] == '[' {
+		s.send(sink, Response{ID: json.RawMessage("null"), Error: &Error{
+			Code:    -32600,
+			Message: "batch requests are not supported; send one JSON-RPC object per message",
+		}})
+		return false
+	}
+	var req Request
+	if err := json.Unmarshal(line, &req); err != nil {
+		s.send(sink, Response{ID: json.RawMessage("null"), Error: &Error{Code: -32700, Message: "invalid JSON"}})
+		return false
+	}
+	return s.handle(ctx, req, sessionID, sink, wg)
+}
+
+// tooLargeResponse is the shared oversized-message error for both transports.
+func (s *Server) tooLargeResponse(sink responseSink) {
+	s.send(sink, Response{ID: json.RawMessage("null"), Error: &Error{
+		Code: -32600,
+		Message: fmt.Sprintf(
+			"message exceeds maximum size of %d bytes (%d MiB); split large requests into smaller tools/call messages",
+			maxMessageSize, maxMessageSize/(1<<20),
+		),
+	}})
 }
 
 // inboundMessage is one transport event: a trimmed request line or a marker for
@@ -209,7 +281,7 @@ func readMessage(reader *bufio.Reader) (line []byte, tooLarge bool, err error) {
 	}
 }
 
-func (s *Server) handle(ctx context.Context, req Request, wg *sync.WaitGroup) (shutdown bool) {
+func (s *Server) handle(ctx context.Context, req Request, sessionID string, sink responseSink, wg *sync.WaitGroup) (shutdown bool) {
 	notification := isNotification(req)
 
 	switch req.Method {
@@ -221,13 +293,13 @@ func (s *Server) handle(ctx context.Context, req Request, wg *sync.WaitGroup) (s
 			}
 			if err := json.Unmarshal(params, &initParams); err != nil {
 				if !notification {
-					s.send(Response{ID: req.ID, Error: &Error{Code: -32602, Message: "invalid initialize params: " + err.Error()}})
+					s.send(sink, Response{ID: req.ID, Error: &Error{Code: -32602, Message: "invalid initialize params: " + err.Error()}})
 				}
 				break
 			}
 			protocol = negotiateProtocolVersion(initParams.ProtocolVersion)
 		}
-		s.reply(notification, req.ID, map[string]any{
+		s.reply(sink, notification, req.ID, map[string]any{
 			"protocolVersion": protocol,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "goray", "version": s.version},
@@ -237,30 +309,30 @@ func (s *Server) handle(ctx context.Context, req Request, wg *sync.WaitGroup) (s
 		// No response.
 
 	case "notifications/cancelled":
-		s.cancelCall(req.Params)
+		s.cancelCall(sessionID, req.Params)
 
 	case "ping":
-		s.reply(notification, req.ID, map[string]any{})
+		s.reply(sink, notification, req.ID, map[string]any{})
 
 	case "shutdown":
-		s.reply(notification, req.ID, map[string]any{})
+		s.reply(sink, notification, req.ID, map[string]any{})
 		return true
 
 	case "tools/list":
-		s.reply(notification, req.ID, map[string]any{"tools": s.specs})
+		s.reply(sink, notification, req.ID, map[string]any{"tools": s.specs})
 
 	case "tools/call":
-		s.callTool(ctx, req, notification, wg)
+		s.callTool(ctx, req, sessionID, notification, sink, wg)
 
 	default:
 		if !notification {
-			s.send(Response{ID: req.ID, Error: &Error{Code: -32601, Message: "method not found: " + req.Method}})
+			s.send(sink, Response{ID: req.ID, Error: &Error{Code: -32601, Message: "method not found: " + req.Method}})
 		}
 	}
 	return false
 }
 
-func (s *Server) callTool(ctx context.Context, req Request, notification bool, wg *sync.WaitGroup) {
+func (s *Server) callTool(ctx context.Context, req Request, sessionID string, notification bool, sink responseSink, wg *sync.WaitGroup) {
 	var call struct {
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments"`
@@ -270,7 +342,7 @@ func (s *Server) callTool(ctx context.Context, req Request, notification bool, w
 	}
 	if err := json.Unmarshal(req.Params, &call); err != nil {
 		if !notification {
-			s.send(Response{ID: req.ID, Error: &Error{Code: -32602, Message: "invalid tools/call params"}})
+			s.send(sink, Response{ID: req.ID, Error: &Error{Code: -32602, Message: "invalid tools/call params"}})
 		}
 		return
 	}
@@ -282,19 +354,19 @@ func (s *Server) callTool(ctx context.Context, req Request, notification bool, w
 	tool, ok := s.byName[call.Name]
 	if !ok {
 		if s.disabled[call.Name] {
-			s.reply(notification, req.ID, toolResult("tool "+call.Name+" is disabled by server policy", true))
+			s.reply(sink, notification, req.ID, toolResult("tool "+call.Name+" is disabled by server policy", true))
 			return
 		}
-		s.reply(notification, req.ID, toolResult("unknown tool: "+call.Name, true))
+		s.reply(sink, notification, req.ID, toolResult("unknown tool: "+call.Name, true))
 		return
 	}
 	if err := ValidateArguments(tool.InputSchema, call.Arguments); err != nil {
-		s.reply(notification, req.ID, toolResult(fmt.Sprintf("invalid arguments for %s: %v", call.Name, err), true))
+		s.reply(sink, notification, req.ID, toolResult(fmt.Sprintf("invalid arguments for %s: %v", call.Name, err), true))
 		return
 	}
 
 	reqCtx, cancel := context.WithCancel(ctx)
-	key := canonicalRequestID(req.ID)
+	key := callKey(sessionID, req.ID)
 	tracked := !notification && key != ""
 	if tracked {
 		s.callsMu.Lock()
@@ -333,7 +405,7 @@ func (s *Server) callTool(ctx context.Context, req Request, notification bool, w
 		}
 
 		if progressToken != nil {
-			s.sendProgress(progressToken, 0, 1, "tool "+call.Name+" started")
+			s.sendProgress(sink, progressToken, 0, 1, "tool "+call.Name+" started")
 		}
 		text, failed := s.runTool(reqCtx, tool, call.Arguments)
 		if !s.finishCall(tracked, key, reqCtx) {
@@ -344,10 +416,10 @@ func (s *Server) callTool(ctx context.Context, req Request, notification bool, w
 			if failed {
 				status = "failed"
 			}
-			s.sendProgress(progressToken, 1, 1, "tool "+call.Name+" "+status)
+			s.sendProgress(sink, progressToken, 1, 1, "tool "+call.Name+" "+status)
 		}
 		if !notification {
-			s.reply(false, req.ID, toolResult(text, failed))
+			s.reply(sink, false, req.ID, toolResult(text, failed))
 		}
 	}()
 }
@@ -375,15 +447,16 @@ func (s *Server) runTool(ctx context.Context, tool Tool, args map[string]any) (t
 // cancel function runs while callsMu is held so a completion racing with a
 // cancellation either observes the canceled context or removes the entry
 // before the cancellation can arrive; in both cases a canceled request never
-// emits a reply.
-func (s *Server) cancelCall(params json.RawMessage) {
+// emits a reply. The session ID scopes IDs for the shared HTTP transport, where
+// independent clients commonly start their IDs at 1.
+func (s *Server) cancelCall(sessionID string, params json.RawMessage) {
 	var cancelled struct {
 		RequestID json.RawMessage `json:"requestId"`
 	}
 	if json.Unmarshal(params, &cancelled) != nil {
 		return
 	}
-	key := canonicalRequestID(cancelled.RequestID)
+	key := callKey(sessionID, cancelled.RequestID)
 	if key == "" {
 		return
 	}
@@ -392,6 +465,19 @@ func (s *Server) cancelCall(params json.RawMessage) {
 		cancel()
 	}
 	s.callsMu.Unlock()
+}
+
+// callKey scopes one request ID to its transport session. An empty session is
+// the single-client stdio identity.
+func callKey(sessionID string, id json.RawMessage) string {
+	canonical := canonicalRequestID(id)
+	if canonical == "" {
+		return ""
+	}
+	if sessionID == "" {
+		return canonical
+	}
+	return sessionID + "\x00" + canonical
 }
 
 // finishCall stops tracking a request and reports whether it may reply. A
@@ -426,11 +512,11 @@ func canonicalRequestID(id json.RawMessage) string {
 	return string(canonical)
 }
 
-func (s *Server) reply(notification bool, id json.RawMessage, result any) {
+func (s *Server) reply(sink responseSink, notification bool, id json.RawMessage, result any) {
 	if notification {
 		return
 	}
-	s.send(Response{ID: id, Result: result})
+	s.send(sink, Response{ID: id, Result: result})
 }
 
 func (s *Server) pendingWriteError() error {
@@ -442,7 +528,7 @@ func (s *Server) pendingWriteError() error {
 	}
 }
 
-func (s *Server) send(resp Response) {
+func (s *Server) send(sink responseSink, resp Response) {
 	resp.JSONRPC = "2.0"
 	data, err := json.Marshal(resp)
 	if err != nil {
@@ -463,16 +549,16 @@ func (s *Server) send(resp Response) {
 			}
 		}
 	}
-	s.writeLine(data)
+	sink.response(data)
 }
 
-func (s *Server) notify(method string, params any) {
+func (s *Server) notify(sink responseSink, method string, params any) {
 	data, err := json.Marshal(Notification{JSONRPC: "2.0", Method: method, Params: params})
 	if err != nil {
 		s.log.Error("failed to encode notification", "method", method, "error", err)
 		return
 	}
-	s.writeLine(data)
+	sink.notification(data)
 }
 
 func (s *Server) writeLine(data []byte) {
@@ -499,8 +585,8 @@ type progressParams struct {
 	Message       string          `json:"message,omitempty"`
 }
 
-func (s *Server) sendProgress(token json.RawMessage, progress, total int, message string) {
-	s.notify("notifications/progress", progressParams{
+func (s *Server) sendProgress(sink responseSink, token json.RawMessage, progress, total int, message string) {
+	s.notify(sink, "notifications/progress", progressParams{
 		ProgressToken: token,
 		Progress:      progress,
 		Total:         total,
