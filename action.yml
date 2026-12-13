@@ -1,0 +1,98 @@
+name: Goray architecture diff
+description: Run goray diff gates, upload SARIF to code scanning, and optionally comment on the PR.
+
+inputs:
+  base-ref:
+    description: Git base ref to compare against. Empty resolves to the PR base SHA on pull_request events, otherwise the push event's before SHA (falling back to HEAD^1).
+    required: false
+    default: ""
+  fail-on:
+    description: Comma-separated diff gates.
+    required: false
+    default: "cycles,dead_code,breaking_api,undocumented_api,untested_hotspots,layering"
+  goray-version:
+    description: Version passed to `go install github.com/yanulabs/goray/cmd/goray@<version>` (for example v0.6.0, or latest).
+    required: false
+    default: "latest"
+  sarif-file:
+    description: SARIF output path.
+    required: false
+    default: "goray.sarif"
+  comment-pr:
+    description: Post or update a single Markdown report comment on pull requests ("true"/"false").
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v7
+      with:
+        go-version: "1.27.5"
+        cache: false
+
+    - name: Install goray
+      shell: bash
+      run: go install github.com/yanulabs/goray/cmd/goray@${{ inputs.goray-version }}
+
+    - name: Resolve base ref
+      id: base
+      shell: bash
+      env:
+        INPUT_BASE_REF: ${{ inputs.base-ref }}
+        EVENT_BEFORE: ${{ github.event.before }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: |
+        BASE="$INPUT_BASE_REF"
+        if [ -z "$BASE" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            BASE="$PR_BASE_SHA"
+          else
+            BASE="$EVENT_BEFORE"
+          fi
+        fi
+        case "$BASE" in
+          ""|*[!0-9a-f]*|0000000000000000000000000000000000000000) BASE="HEAD^1" ;;
+        esac
+        echo "ref=$BASE" >> "$GITHUB_OUTPUT"
+
+    - name: Run goray diff (SARIF)
+      id: goray
+      continue-on-error: true
+      shell: bash
+      run: goray diff "${{ steps.base.outputs.ref }}" --format sarif --fail-on "${{ inputs.fail-on }}" --out "${{ inputs.sarif-file }}"
+
+    - name: Upload SARIF to code scanning
+      if: ${{ !cancelled() && hashFiles(inputs.sarif-file) != '' }}
+      uses: actions/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+        category: goray
+
+    - name: Comment on pull request
+      if: ${{ inputs.comment-pr == 'true' && github.event_name == 'pull_request' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BASE_REF: ${{ steps.base.outputs.ref }}
+      run: |
+        goray diff "$BASE_REF" --format md --out goray-comment.md || true
+        {
+          echo '<!-- goray-architecture-diff -->'
+          echo '## Goray architecture diff'
+          echo
+          head -c 60000 goray-comment.md
+        } > goray-comment-body.md
+        COMMENT_ID="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${{ github.event.pull_request.number }}/comments" --paginate --jq '[.[] | select(.body | contains("<!-- goray-architecture-diff -->")) | .id] | first // empty' | head -n 1)"
+        if [ -n "$COMMENT_ID" ]; then
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${COMMENT_ID}" -F body=@goray-comment-body.md >/dev/null
+        else
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${{ github.event.pull_request.number }}/comments" -F body=@goray-comment-body.md >/dev/null
+        fi
+
+    - name: Fail if gates triggered
+      if: ${{ steps.goray.outcome == 'failure' }}
+      shell: bash
+      run: |
+        echo "::error::goray diff gates failed: ${{ inputs.fail-on }} (see SARIF report)"
+        exit 1

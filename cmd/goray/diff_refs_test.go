@@ -64,10 +64,19 @@ func TestParseDiffArgsRangeHeadAndOutputFlags(t *testing.T) {
 		{"a...b"},
 		{"--timeout", "-1s"},
 		{"--timeout", "nope"},
+		{"--format", "yaml"},
 	} {
 		if _, err := parseDiffArgs(args); err == nil {
 			t.Fatalf("parseDiffArgs(%v) unexpectedly succeeded", args)
 		}
+	}
+
+	opts, err := parseDiffArgs([]string{"--format", "sarif"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.format != "sarif" {
+		t.Fatalf("format = %q, want sarif", opts.format)
 	}
 }
 

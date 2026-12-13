@@ -295,7 +295,8 @@ touching the working tree. Both revisions are indexed in detached temporary
 worktrees; the temporary worktrees are removed even when indexing fails.
 
 Flags:
-  --format <md|json>  Output format (default: md)
+  --format <md|json|sarif>  Output format (default: md; sarif is SARIF 2.1.0
+                            for GitHub code scanning, one result per finding)
   --fail-on <gates>   Comma-separated gates that exit 1 when triggered:
                       cycles, dead_code, breaking_api, undocumented_api,
                       untested_hotspots, layering

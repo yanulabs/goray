@@ -469,7 +469,7 @@ state, print warnings to stderr, and exit `0` in both modes.
 ### `diff`
 
 ```sh
-goray diff [base-ref|base..head] [path] [--head <ref>] [--format md|json] [--fail-on <gates>] [--config <file>] [-o <file>] [--timeout <duration>] [--tags <list>] [--workspace] [--partial]
+goray diff [base-ref|base..head] [path] [--head <ref>] [--format md|json|sarif] [--fail-on <gates>] [--config <file>] [-o <file>] [--timeout <duration>] [--tags <list>] [--goos <os>] [--goarch <arch>] [--workspace] [--partial]
 ```
 
 Indexes the working tree against a temporary detached git worktree of
@@ -515,6 +515,33 @@ goray diff v0.3.0..v0.4.0 --format json
 goray diff v0.3.0 --head v0.4.0
 goray diff origin/main . --format json -o diff.json
 goray diff main --timeout 5m
+goray diff main --format sarif --fail-on cycles,dead_code,breaking_api,undocumented_api,untested_hotspots,layering -o goray.sarif
+```
+
+With `--format sarif`, the report is emitted as SARIF 2.1.0 (one result per
+finding, stable rule IDs `goray/cycles`, `goray/breaking_api`,
+`goray/undocumented_api`, `goray/dead_code`, `goray/untested_hotspots`,
+`goray/layering`, locations where known) for GitHub code scanning. The
+composite GitHub Action in this repository (`action.yml`) installs a released
+goray, runs the diff with gates against the PR base, uploads the SARIF, and
+optionally maintains a single Markdown PR comment:
+
+```yaml
+jobs:
+  goray:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write   # upload SARIF to code scanning
+      pull-requests: write     # only needed with comment-pr: "true"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0       # goray diff indexes the base ref
+      - uses: yanulabs/goray@main
+        with:
+          goray-version: v0.5.0
+          comment-pr: "true"
 ```
 
 ### `rules`
