@@ -31,6 +31,8 @@ make verify
 
 `make verify` runs formatting checks, `go vet`, the full race-enabled test suite, and `golangci-lint`. Run it before opening a pull request.
 
+CI also runs goray against itself: the "Goray self-check" job builds the branch and runs `make goray-check GORAY_DIFF_BASE=<base>` (layering rules must report 0 violations, and the architecture diff gates — cycles, dead code, breaking API, undocumented API, untested hotspots, layering — must pass against the base ref). Run `make goray-check` locally (defaults to diffing the working tree against `HEAD`) before opening a pull request that touches package boundaries or exported API.
+
 ## Repository layout
 
 | Path | Purpose |

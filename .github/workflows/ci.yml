@@ -38,6 +38,29 @@ jobs:
       - name: Build with exported C LDFLAGS
         run: env LDFLAGS='-L/tmp/llvm/lib' make build
 
+  goray-self-check:
+    name: Goray self-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.5"
+          cache: true
+      - name: Build goray and run architecture gates
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE="${{ github.event.before }}"
+          fi
+          case "$BASE" in
+            ""|*[!0-9a-f]*|0000000000000000000000000000000000000000) BASE="HEAD^1" ;;
+          esac
+          make goray-check GORAY_DIFF_BASE="$BASE"
+
   verify-min:
     name: Verify minimum Go
     runs-on: ubuntu-latest
