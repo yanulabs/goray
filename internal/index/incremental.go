@@ -19,6 +19,7 @@ func BuildIncrementalContext(ctx context.Context, rootDir string, opts BuildOpti
 		return nil, false, 0, err
 	}
 	opts.Tags = NormalizeTags(opts.Tags)
+	opts = normalizeTarget(opts)
 	if !opts.Workspace {
 		opts.Workspace = workspaceRootAt(absRoot)
 	}
@@ -77,7 +78,7 @@ func incrementalDirtyPackages(prev *Index, absRoot string, opts BuildOptions, ch
 		// still broken. Re-evaluate the complete package set instead.
 		return nil, false
 	}
-	if prev.Workspace != opts.Workspace || !sameStrings(prev.BuildTags, opts.Tags) || len(changed) == 0 {
+	if prev.Workspace != opts.Workspace || !sameStrings(prev.BuildTags, opts.Tags) || prev.GOOS != opts.GOOS || prev.GOARCH != opts.GOARCH || len(changed) == 0 {
 		return nil, false
 	}
 	return dirtyPackagesForChanges(prev, absRoot, changed)
@@ -212,6 +213,7 @@ func loadAffectedPackages(ctx context.Context, opts BuildOptions, prev *Index, a
 		Dir:     prev.RootDir,
 		Tests:   true,
 		Mode:    loadMode | packages.NeedForTest,
+		Env:     targetEnv(opts),
 	}
 	if len(opts.Tags) > 0 {
 		config.BuildFlags = []string{"-tags=" + strings.Join(opts.Tags, ",")}

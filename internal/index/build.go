@@ -17,6 +17,7 @@ func BuildWithOptionsContext(ctx context.Context, rootDir string, opts BuildOpti
 		return nil, err
 	}
 	opts.Tags = NormalizeTags(opts.Tags)
+	opts = normalizeTarget(opts)
 	if !opts.Workspace {
 		opts.Workspace = workspaceRootAt(absRoot)
 	}
@@ -64,6 +65,8 @@ func buildFromPackages(ctx context.Context, absRoot string, opts BuildOptions, p
 	}
 	idx := newIndex(absRoot, modPath, modulePaths, untracked)
 	idx.BuildTags = opts.Tags
+	idx.GOOS = opts.GOOS
+	idx.GOARCH = opts.GOARCH
 	idx.Workspace = opts.Workspace
 	if partial != nil && len(partial.excluded) > 0 {
 		idx.Partial = true

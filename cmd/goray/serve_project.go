@@ -38,6 +38,8 @@ type serveProjects struct {
 	ctx            context.Context
 	logger         *slog.Logger
 	tags           []string
+	goos           string
+	goarch         string
 	dbPath         string
 	noWatch        bool
 	retainPackages bool
@@ -99,7 +101,7 @@ func newServeProjects(ctx context.Context, opts serveOptions, tags []string, log
 		return nil, err
 	}
 	projects := &serveProjects{
-		ctx: ctx, logger: logger, tags: tags, dbPath: opts.dbPath,
+		ctx: ctx, logger: logger, tags: tags, goos: opts.goos, goarch: opts.goarch, dbPath: opts.dbPath,
 		noWatch: opts.noWatch, retainPackages: opts.retainPackages,
 		partial:       opts.partial,
 		retention:     opts.retention,
@@ -137,7 +139,7 @@ func (p *serveProjects) sessionKeyFor(root string, workspace bool) sessionKey {
 
 func (p *serveProjects) openSession(ctx context.Context, root string, workspace bool) (*projectSession, error) {
 	dbPath, summaryDBPath, err := cache.ResolvePathsWithOptions(root, p.dbPath, cache.PathOptions{
-		Tags: p.tags, Workspace: workspace,
+		Tags: p.tags, Workspace: workspace, GOOS: p.goos, GOARCH: p.goarch,
 	})
 	if err != nil {
 		return nil, err
@@ -169,6 +171,8 @@ func (p *serveProjects) openSession(ctx context.Context, root string, workspace 
 		Workspace:        workspace,
 		ReleaseArtifacts: !p.retainPackages,
 		Partial:          p.partial,
+		GOOS:             p.goos,
+		GOARCH:           p.goarch,
 	})
 	if summaries != nil {
 		store.SetBuildHook(func(idx *index.Index) error {

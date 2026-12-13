@@ -33,7 +33,11 @@ type Options struct {
 	Path      string
 	Tags      []string
 	Workspace bool
-	FailOn    []string
+	// GOOS and GOARCH select the target platform for both indexed sides;
+	// empty means the host platform.
+	GOOS   string
+	GOARCH string
+	FailOn []string
 	// ConfigPath optionally selects the .goray.yml architecture rules file.
 	// Relative paths resolve against the indexed root; when empty the default
 	// config is searched from the root upward to the repository root.
@@ -72,6 +76,8 @@ func buildOptions(opts Options) index.BuildOptions {
 		Workspace:        opts.Workspace,
 		ReleaseArtifacts: true,
 		Partial:          opts.Partial,
+		GOOS:             opts.GOOS,
+		GOARCH:           opts.GOARCH,
 	}
 }
 

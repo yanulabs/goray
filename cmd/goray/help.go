@@ -88,6 +88,8 @@ Flags:
   --host <addr>        Bind address (default: 127.0.0.1; env GORAY_HOST)
   --port-file <path>   Write chosen URL and PID; removed on shutdown (env GORAY_PORT_FILE)
   --tags <list>        Go build tags (env GORAY_BUILD_TAGS)
+  --goos <os>          Target GOOS for indexing (default: host; env GORAY_GOOS)
+  --goarch <arch>      Target GOARCH for indexing (default: host; env GORAY_GOARCH)
   --summary-ttl <d>    Summary retention TTL or "never" (default: 720h; env GORAY_SUMMARY_TTL)
   --summary-capacity <n>  Unreferenced summary limit; 0 disables (default: 50000; env GORAY_SUMMARY_CAPACITY)
   --workspace          Index all modules in the active go.work
@@ -141,6 +143,8 @@ Flags:
   --db <path>       SQLite cache path for cached HTML/Markdown summaries
                     (default: user cache directory; env GORAY_DB)
   --tags <list>     Go build tags (comma- or space-separated; env GORAY_BUILD_TAGS)
+  --goos <os>       Target GOOS for indexing (default: host; env GORAY_GOOS)
+  --goarch <arch>   Target GOARCH for indexing (default: host; env GORAY_GOARCH)
   --timeout <dur>   Indexing timeout (default: none; 0 disables)
   --workspace       Index all modules in the active go.work
   --open            Open the HTML report in the default browser (HTML only)
@@ -179,6 +183,8 @@ Flags:
   --db <path>   Single-database override for info/path/rm/gc/export-summaries/import-summaries
                 (env GORAY_DB)
   --tags <list> Build tags for working DB selection (env GORAY_BUILD_TAGS)
+  --goos <os>   Target GOOS selecting the working DB (default: host; env GORAY_GOOS)
+  --goarch <a>  Target GOARCH selecting the working DB (default: host; env GORAY_GOARCH)
   --workspace   Resolve paths in the active go.work
   --summaries   With "path" or "rm", target only the shared summary database
   --all         With "rm", remove both working and summary databases;
@@ -242,6 +248,8 @@ Flags:
   --db <path>    Single SQLite database override (default: user cache directory;
                  env GORAY_DB; supports :memory:)
   --tags <list>  Go build tags (comma- or space-separated; env GORAY_BUILD_TAGS)
+  --goos <os>    Target GOOS for indexing (default: host; env GORAY_GOOS)
+  --goarch <arch> Target GOARCH for indexing (default: host; env GORAY_GOARCH)
   --timeout <dur> Indexing timeout (default: none; 0 disables)
   --workspace    Index all modules in the active go.work
   --partial      Index packages that load when others fail (default: false)
@@ -286,6 +294,8 @@ Flags:
   -o, --out <file>    Write the report to a file with an atomic replace
   --timeout <dur>     Indexing timeout (default: 2m; 0 disables)
   --tags <list>       Go build tags (comma- or space-separated)
+  --goos <os>         Target GOOS for indexing both sides (default: host; env GORAY_GOOS)
+  --goarch <arch>     Target GOARCH for indexing both sides (default: host; env GORAY_GOARCH)
   --workspace         Index all modules in the active go.work
   --partial           Compare partial indexes instead of failing on broken packages (default: false)
   -h, --help          Show this help

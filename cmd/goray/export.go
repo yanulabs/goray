@@ -19,7 +19,7 @@ import (
 	"github.com/yanulabs/goray/internal/report"
 )
 
-var exportValueFlags = map[string]bool{"o": true, "out": true, "db": true, "tags": true, "timeout": true}
+var exportValueFlags = map[string]bool{"o": true, "out": true, "db": true, "tags": true, "timeout": true, "goos": true, "goarch": true}
 
 type exportOptions struct {
 	format    string
@@ -27,6 +27,8 @@ type exportOptions struct {
 	out       string
 	dbPath    string
 	tags      string
+	goos      string
+	goarch    string
 	timeout   time.Duration
 	workspace bool
 	open      bool
@@ -52,6 +54,8 @@ func parseExportArgs(args []string) (exportOptions, error) {
 	fs.StringVar(&opts.out, "out", "", "output file")
 	fs.StringVar(&opts.dbPath, "db", "", "SQLite cache path")
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
+	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS for indexing (default: host; env GORAY_GOOS)")
+	fs.StringVar(&opts.goarch, "goarch", os.Getenv("GORAY_GOARCH"), "target GOARCH for indexing (default: host; env GORAY_GOARCH)")
 	fs.DurationVar(&opts.timeout, "timeout", 0, "indexing timeout (0 disables)")
 	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
 	fs.BoolVar(&opts.open, "open", false, "open HTML report")
@@ -115,7 +119,7 @@ func export(ctx context.Context, opts exportOptions, stdout, stderr io.Writer, o
 
 func renderExport(ctx context.Context, root string, opts exportOptions, stderr io.Writer) (string, error) {
 	tags := buildTags(opts.tags)
-	idx, err := index.BuildWithOptionsContext(ctx, root, index.BuildOptions{Tags: tags, Workspace: opts.workspace})
+	idx, err := index.BuildWithOptionsContext(ctx, root, index.BuildOptions{Tags: tags, Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch})
 	if err != nil {
 		return "", err
 	}
@@ -123,7 +127,7 @@ func renderExport(ctx context.Context, root string, opts exportOptions, stderr i
 		return "", err
 	}
 	formats := render.NewRegistry()
-	pathOpts := cache.PathOptions{Tags: tags, Workspace: opts.workspace}
+	pathOpts := cache.PathOptions{Tags: tags, Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch}
 	switch opts.format {
 	case "html":
 		workingPath, summaryPath, err := cache.ResolvePathsWithOptions(root, opts.dbPath, pathOpts)

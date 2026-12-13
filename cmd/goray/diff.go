@@ -19,6 +19,7 @@ import (
 var diffValueFlags = map[string]bool{
 	"format": true, "fail-on": true, "tags": true, "head": true,
 	"o": true, "out": true, "timeout": true, "config": true,
+	"goos": true, "goarch": true,
 }
 
 const defaultDiffTimeout = 2 * time.Minute
@@ -30,6 +31,8 @@ type diffOptions struct {
 	format     string
 	failOn     []string
 	tags       string
+	goos       string
+	goarch     string
 	out        string
 	timeout    time.Duration
 	workspace  bool
@@ -46,6 +49,8 @@ func parseDiffArgs(args []string) (diffOptions, error) {
 	fs.StringVar(&failOn, "fail-on", "", "comma-separated gates: cycles, dead_code, breaking_api, undocumented_api, untested_hotspots, layering")
 	fs.StringVar(&opts.configPath, "config", "", "architecture rules config file (default: .goray.yml)")
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
+	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS for indexing both sides (default: host; env GORAY_GOOS)")
+	fs.StringVar(&opts.goarch, "goarch", os.Getenv("GORAY_GOARCH"), "target GOARCH for indexing both sides (default: host; env GORAY_GOARCH)")
 	fs.StringVar(&opts.headRef, "head", "", "git revision for the head side (two-commit diff)")
 	fs.StringVar(&opts.out, "o", "", "output file (atomic replace)")
 	fs.StringVar(&opts.out, "out", "", "output file (atomic replace)")
@@ -204,6 +209,8 @@ func buildDiffContext(ctx context.Context, opts diffOptions, stderr io.Writer) (
 		HeadRef:    opts.headRef,
 		Path:       opts.path,
 		Tags:       buildTags(opts.tags),
+		GOOS:       opts.goos,
+		GOARCH:     opts.goarch,
 		Workspace:  opts.workspace,
 		FailOn:     opts.failOn,
 		Partial:    opts.partial,

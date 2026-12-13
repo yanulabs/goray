@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,13 +61,16 @@ func parseModuleDirective(data []byte) string {
 	return ""
 }
 
-// PathOptions selects the workspace context and build tags that determine a
-// cache identity. Workspace must be set explicitly: a root can contain both
-// go.mod and go.work, and single-module and workspace indexes must not share a
-// working database.
+// PathOptions selects the workspace context, build tags, and target
+// platform that determine a cache identity. Workspace must be set
+// explicitly: a root can contain both go.mod and go.work, and single-module
+// and workspace indexes must not share a working database. GOOS/GOARCH
+// empty means the host target (and keeps the historical working path).
 type PathOptions struct {
 	Tags      []string
 	Workspace bool
+	GOOS      string
+	GOARCH    string
 }
 
 // DefaultPathWithOptions returns the per-checkout working database path for the
@@ -76,7 +80,7 @@ func DefaultPathWithOptions(projectRoot string, opts PathOptions) (string, error
 	if err != nil {
 		return "", err
 	}
-	return defaultWorktreePath(root, opts.Tags, opts.Workspace)
+	return defaultWorktreePath(root, opts.Tags, opts.Workspace, opts.GOOS, opts.GOARCH)
 }
 
 // DefaultSummaryPathWithOptions returns the shared summary database path for
@@ -89,7 +93,20 @@ func DefaultSummaryPathWithOptions(projectRoot string, opts PathOptions) (string
 	return defaultSummaryPath(root, opts.Workspace)
 }
 
-func defaultWorktreePath(canonicalRoot string, tags []string, workspace bool) (string, error) {
+// normalizeTargetPair fills unset GOOS/GOARCH from the host platform.
+func normalizeTargetPair(goos, goarch string) (string, string) {
+	goos = strings.TrimSpace(goos)
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	goarch = strings.TrimSpace(goarch)
+	if goarch == "" {
+		goarch = runtime.GOARCH
+	}
+	return goos, goarch
+}
+
+func defaultWorktreePath(canonicalRoot string, tags []string, workspace bool, goos, goarch string) (string, error) {
 	base, err := os.UserCacheDir()
 	if err != nil {
 		return "", err
@@ -101,6 +118,12 @@ func defaultWorktreePath(canonicalRoot string, tags []string, workspace bool) (s
 	}
 	if len(tags) > 0 {
 		key += "\x00" + strings.Join(tags, ",")
+	}
+	// Non-host targets get their own working snapshot; the host target
+	// (explicit or defaulted) keeps the historical key.
+	goos, goarch = normalizeTargetPair(goos, goarch)
+	if goos != runtime.GOOS || goarch != runtime.GOARCH {
+		key += "\x00" + goos + "/" + goarch
 	}
 	name := RepoSlug(canonicalRoot) + "-" + shortHash(key) + ".db"
 	return filepath.Join(base, "goray", "worktrees", name), nil
@@ -170,7 +193,7 @@ func ResolvePathsWithOptions(projectRoot, flagPath string, opts PathOptions) (st
 	if err != nil {
 		return "", "", err
 	}
-	working, err := defaultWorktreePath(root, opts.Tags, opts.Workspace)
+	working, err := defaultWorktreePath(root, opts.Tags, opts.Workspace, opts.GOOS, opts.GOARCH)
 	if err != nil {
 		return "", "", err
 	}

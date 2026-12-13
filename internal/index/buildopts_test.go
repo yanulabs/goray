@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -457,5 +459,46 @@ func TestGoWorkOffDisablesWorkspace(t *testing.T) {
 	}
 	if _, err := ResolveProjectRoot(root, true); err == nil {
 		t.Fatal("expected an error resolving a workspace with GOWORK=off")
+	}
+}
+
+func TestBuildGoosGoarchTargets(t *testing.T) {
+	root := t.TempDir()
+	writeTagModule(t, root, "example.com/plat", map[string]string{
+		"plat.go":         "package plat\n\nfunc Common() string { return \"common\" }\n",
+		"plat_windows.go": "package plat\n\nfunc Platform() string { return \"windows\" }\n",
+		"plat_linux.go":   "package plat\n\nfunc Platform() string { return \"linux\" }\n",
+		"plat_darwin.go":  "package plat\n\nfunc Platform() string { return \"darwin\" }\n",
+	})
+
+	for _, target := range []string{"windows", "linux", "darwin"} {
+		idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{GOOS: target})
+		if err != nil {
+			t.Fatalf("GOOS=%s: %v", target, err)
+		}
+		if idx.GOOS != target {
+			t.Fatalf("GOOS=%s: snapshot GOOS = %q", target, idx.GOOS)
+		}
+		if idx.GOARCH != runtime.GOARCH {
+			t.Fatalf("GOOS=%s: snapshot GOARCH = %q, want host %q", target, idx.GOARCH, runtime.GOARCH)
+		}
+		sym := idx.Symbols["example.com/plat.Platform"]
+		if sym == nil {
+			t.Fatalf("GOOS=%s: Platform symbol missing", target)
+		}
+		if want := "_" + target + ".go"; !strings.HasSuffix(sym.File, want) {
+			t.Fatalf("GOOS=%s: Platform defined in %q, want suffix %q", target, sym.File, want)
+		}
+		if idx.Symbols["example.com/plat.Common"] == nil {
+			t.Fatalf("GOOS=%s: Common symbol missing", target)
+		}
+	}
+
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if idx.GOOS != runtime.GOOS || idx.GOARCH != runtime.GOARCH {
+		t.Fatalf("default target = %s/%s, want host %s/%s", idx.GOOS, idx.GOARCH, runtime.GOOS, runtime.GOARCH)
 	}
 }

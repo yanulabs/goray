@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -13,12 +14,14 @@ import (
 	"github.com/yanulabs/goray/internal/index"
 )
 
-var indexValueFlags = map[string]bool{"db": true, "tags": true, "timeout": true}
+var indexValueFlags = map[string]bool{"db": true, "tags": true, "timeout": true, "goos": true, "goarch": true}
 
 type indexOptions struct {
 	path      string
 	dbPath    string
 	tags      string
+	goos      string
+	goarch    string
 	timeout   time.Duration
 	workspace bool
 	partial   bool
@@ -30,6 +33,8 @@ type indexResult struct {
 	ModulePath       string                  `json:"module_path"`
 	ModulePaths      []string                `json:"module_paths,omitempty"`
 	BuildTags        []string                `json:"build_tags,omitempty"`
+	GOOS             string                  `json:"goos,omitempty"`
+	GOARCH           string                  `json:"goarch,omitempty"`
 	Workspace        bool                    `json:"workspace"`
 	Partial          bool                    `json:"partial"`
 	ExcludedPackages []string                `json:"excluded_packages,omitempty"`
@@ -55,6 +60,8 @@ func parseIndexArgs(args []string) (indexOptions, error) {
 	var opts indexOptions
 	fs.StringVar(&opts.dbPath, "db", "", "SQLite cache path")
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
+	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS for indexing (default: host; env GORAY_GOOS)")
+	fs.StringVar(&opts.goarch, "goarch", os.Getenv("GORAY_GOARCH"), "target GOARCH for indexing (default: host; env GORAY_GOARCH)")
 	fs.DurationVar(&opts.timeout, "timeout", 0, "indexing timeout (0 disables)")
 	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
 	fs.BoolVar(&opts.partial, "partial", false, "index the packages that load when others fail")
@@ -92,7 +99,7 @@ func indexOnce(ctx context.Context, opts indexOptions, stdout, stderr io.Writer)
 	tags := buildTags(opts.tags)
 	// Build before opening SQLite. Strict production load errors must leave any
 	// existing healthy working state untouched; --partial publishes what loaded.
-	idx, err := index.BuildWithOptionsContext(ctx, root, index.BuildOptions{Tags: tags, Workspace: opts.workspace, Partial: opts.partial})
+	idx, err := index.BuildWithOptionsContext(ctx, root, index.BuildOptions{Tags: tags, Workspace: opts.workspace, Partial: opts.partial, GOOS: opts.goos, GOARCH: opts.goarch})
 	if err != nil {
 		return err
 	}
@@ -108,7 +115,7 @@ func indexOnce(ctx context.Context, opts indexOptions, stdout, stderr io.Writer)
 	}
 
 	dbPath, summaryDBPath, err := cache.ResolvePathsWithOptions(root, opts.dbPath, cache.PathOptions{
-		Tags: tags, Workspace: opts.workspace,
+		Tags: tags, Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch,
 	})
 	if err != nil {
 		return err
@@ -155,6 +162,8 @@ func indexOnce(ctx context.Context, opts indexOptions, stdout, stderr io.Writer)
 		ModulePath:       idx.ModulePath,
 		ModulePaths:      idx.ModulePaths,
 		BuildTags:        idx.BuildTags,
+		GOOS:             idx.GOOS,
+		GOARCH:           idx.GOARCH,
 		Workspace:        idx.Workspace,
 		Partial:          idx.Partial,
 		ExcludedPackages: idx.ExcludedPackages,
