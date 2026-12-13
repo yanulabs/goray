@@ -59,7 +59,7 @@ func TestGCProtectsSummariesReferencedByOtherWorktrees(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	idxB, err := index.Build(worktreeB)
+	idxB, err := index.BuildWithOptionsContext(context.Background(), worktreeB, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestGCProtectsSummariesReferencedByOtherWorktrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = storeA.Close() }()
-	idxA, err := index.Build(worktreeA)
+	idxA, err := index.BuildWithOptionsContext(context.Background(), worktreeA, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestGCProtectsSummariesReferencedByOtherWorktrees(t *testing.T) {
 	// Changing worktree A makes its old content hash locally unreferenced, but
 	// worktree B still points at the same summary.
 	writeWorktreeModule(t, worktreeA, "int64")
-	idxA2, err := index.Build(worktreeA)
+	idxA2, err := index.BuildWithOptionsContext(context.Background(), worktreeA, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

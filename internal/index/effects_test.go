@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -95,7 +96,7 @@ func Guarded(mu *sync.Mutex) {
 }
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

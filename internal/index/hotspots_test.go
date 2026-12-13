@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"testing"
 )
 
@@ -47,7 +48,7 @@ func GeneratedHuge() {
 }
 `,
 	})
-	idx, err := Build(dir)
+	idx, err := BuildWithOptionsContext(context.Background(), dir, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +174,7 @@ func TestX(t *testing.T) { helper() }
 func helper()           { Target() }
 `,
 	})
-	idx, err := Build(dir)
+	idx, err := BuildWithOptionsContext(context.Background(), dir, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

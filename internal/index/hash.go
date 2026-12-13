@@ -121,12 +121,6 @@ func writeCanonicalString(w io.Writer, text string) {
 	_, _ = io.WriteString(w, text)
 }
 
-func (b *builder) canonicalType(t types.Type) string {
-	var sb strings.Builder
-	b.writeCanonicalType(&sb, t, map[types.Type]int{})
-	return sb.String()
-}
-
 // canonicalSignatureHash hashes the exact historical signature input
 // (printed syntax, newline, canonical type) without materializing the canonical
 // type as a potentially large temporary string.

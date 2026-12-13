@@ -37,7 +37,7 @@ func newTransferFixture(t *testing.T) *transferFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	idx, err := index.Build(root)
+	idx, err := index.BuildWithOptionsContext(context.Background(), root, index.BuildOptions{})
 	if err != nil {
 		_ = store.Close()
 		t.Fatal(err)
@@ -72,7 +72,7 @@ func newTransferFixture(t *testing.T) *transferFixture {
 	}
 	lookups := make(map[string]Cached, len(ids))
 	for _, id := range ids {
-		cached, err := store.Lookup(ctx, id)
+		cached, err := store.lookupForTest(ctx, id)
 		if err != nil {
 			_ = store.Close()
 			t.Fatal(err)
@@ -147,7 +147,7 @@ func TestExportImportRoundTrip(t *testing.T) {
 		t.Fatalf("import summary = %+v", summary)
 	}
 	for _, id := range fixture.ids {
-		got, err := store.Lookup(ctx, id)
+		got, err := store.lookupForTest(ctx, id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -183,7 +183,7 @@ func TestImportSkipsStaleHashesUnlessAll(t *testing.T) {
 		"a/a.go": "package a\n\n" + bigFunc("Work", "int") + "\n" +
 			bigCaller("Caller") + "\n" + stable,
 	})
-	idx, err := index.Build(fixture.rootPath)
+	idx, err := index.BuildWithOptionsContext(context.Background(), fixture.rootPath, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,14 +212,14 @@ func TestImportSkipsStaleHashesUnlessAll(t *testing.T) {
 		t.Fatalf("default import summary = %+v", summary)
 	}
 	stableID := "sym:" + testModule + "/a.Stable"
-	cached, err := store.Lookup(ctx, stableID)
+	cached, err := store.lookupForTest(ctx, stableID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cached.State != StateMissing || cached.Summary != nil {
 		t.Fatalf("stale Stable imported without --all: %+v", cached)
 	}
-	workCached, err := store.Lookup(ctx, "sym:"+testModule+"/a.Work")
+	workCached, err := store.lookupForTest(ctx, "sym:"+testModule+"/a.Work")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestImportSkipsStaleHashesUnlessAll(t *testing.T) {
 	if allSummary.Inserted != len(fixture.ids) || allSummary.Skipped != 0 || allSummary.Failed != 0 {
 		t.Fatalf("--all import summary = %+v", allSummary)
 	}
-	staleCached, err := allStore.Lookup(ctx, stableID)
+	staleCached, err := allStore.lookupForTest(ctx, stableID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +392,7 @@ func TestSummaryValidationAllowsAdditiveSchema(t *testing.T) {
 	if err != nil || results[0].Status != "updated" {
 		t.Fatalf("additive summary upsert = %+v (%v)", results, err)
 	}
-	cached, err := c.Lookup(ctx, id)
+	cached, err := c.lookupForTest(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}

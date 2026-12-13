@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -108,7 +109,7 @@ func (*mockReadCloser) Close() error               { return nil }
 func (*mockReadCloser) Name() string                { return "mock" }
 `,
 	})
-	idx, err := BuildWithOptions(root, opts)
+	idx, err := BuildWithOptionsContext(context.Background(), root, opts)
 	if err != nil {
 		t.Fatal(err)
 	}

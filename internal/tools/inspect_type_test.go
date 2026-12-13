@@ -106,7 +106,7 @@ func (*mockReadCloser) Name() string                { return "mock" }
 			t.Fatal(err)
 		}
 	}
-	idx, err := index.BuildWithOptions(root, index.BuildOptions{ReleaseArtifacts: true})
+	idx, err := index.BuildWithOptionsContext(context.Background(), root, index.BuildOptions{ReleaseArtifacts: true})
 	if err != nil {
 		t.Fatal(err)
 	}

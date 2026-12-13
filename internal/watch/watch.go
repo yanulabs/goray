@@ -48,12 +48,6 @@ type Watcher struct {
 	closeErr  error
 }
 
-// New recursively watches root and invokes onChange with the absolute paths of
-// relevant changes. Callers may debounce and deduplicate the batches.
-func New(root string, logger *slog.Logger, onChange func([]string)) (*Watcher, error) {
-	return NewWithRoots([]string{root}, logger, onChange)
-}
-
 // NewWithRoots watches multiple roots. Workspace mode uses this to include
 // go.work modules outside the workspace directory. Unreadable subdirectories
 // are skipped and reported through Status; startup fails only when a primary

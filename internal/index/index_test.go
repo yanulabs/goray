@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -15,7 +16,7 @@ const (
 )
 
 func TestBuild(t *testing.T) {
-	idx, err := Build("testdata/sample")
+	idx, err := BuildWithOptionsContext(context.Background(), "testdata/sample", BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +81,7 @@ func TestBuild(t *testing.T) {
 }
 
 func TestBuildStandardLayout(t *testing.T) {
-	idx, err := Build("testdata/standard")
+	idx, err := BuildWithOptionsContext(context.Background(), "testdata/standard", BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +110,7 @@ func TestBuildStandardLayout(t *testing.T) {
 }
 
 func TestQueries(t *testing.T) {
-	idx, err := Build("testdata/sample")
+	idx, err := BuildWithOptionsContext(context.Background(), "testdata/sample", BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +136,7 @@ func TestQueries(t *testing.T) {
 		t.Fatal("empty query should fail")
 	}
 
-	callers := idx.CallGraph(sym.ID, "callers", 2, 80)
+	callers := idx.CallGraphWithOptions(sym.ID, "callers", 2, 80, true)
 	if callers.Nodes != 3 || len(callers.Edges) != 2 {
 		t.Fatalf("call graph = %+v", callers)
 	}
@@ -185,7 +186,7 @@ type DTO string
 func NewDTO() DTO { return "" }
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +219,7 @@ func NewDTO() DTO { return "" }
 }
 
 func TestTolerantSymbolResolution(t *testing.T) {
-	idx, err := Build("testdata/sample")
+	idx, err := BuildWithOptionsContext(context.Background(), "testdata/sample", BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +262,7 @@ func TestAmbiguousShorthandAndNotFound(t *testing.T) {
 		"a/a.go": "package a\n\ntype Thing struct{}\n",
 		"b/b.go": "package b\n\ntype Thing struct{}\n",
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

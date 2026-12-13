@@ -69,20 +69,6 @@ type PathOptions struct {
 	Workspace bool
 }
 
-// DefaultPath returns the per-checkout working database path outside the
-// repository. Distinct worktrees of the same module resolve to different
-// files because the canonical checkout root is hashed.
-func DefaultPath(projectRoot string) (string, error) {
-	return DefaultPathWithOptions(projectRoot, PathOptions{})
-}
-
-// DefaultPathWithTags returns the per-checkout working database path for the
-// given build tag set. Non-empty tag sets get a distinct database so an
-// integration-tag index cannot overwrite the default snapshot.
-func DefaultPathWithTags(projectRoot string, tags []string) (string, error) {
-	return DefaultPathWithOptions(projectRoot, PathOptions{Tags: tags})
-}
-
 // DefaultPathWithOptions returns the per-checkout working database path for the
 // given workspace mode and build tags.
 func DefaultPathWithOptions(projectRoot string, opts PathOptions) (string, error) {
@@ -91,18 +77,6 @@ func DefaultPathWithOptions(projectRoot string, opts PathOptions) (string, error
 		return "", err
 	}
 	return defaultWorktreePath(root, opts.Tags, opts.Workspace)
-}
-
-// DefaultSummaryPathWithTags returns the shared summary database path. Build
-// tags do not affect it: summary hashes are content-addressed.
-func DefaultSummaryPathWithTags(projectRoot string, _ []string) (string, error) {
-	return DefaultSummaryPath(projectRoot)
-}
-
-// DefaultSummaryPath returns the content-addressed shared summary database
-// path. Worktrees and clones of the same module path resolve to the same file.
-func DefaultSummaryPath(projectRoot string) (string, error) {
-	return DefaultSummaryPathWithOptions(projectRoot, PathOptions{})
 }
 
 // DefaultSummaryPathWithOptions returns the shared summary database path for
@@ -185,19 +159,6 @@ func projectIdentity(canonicalRoot string, workspace bool) (string, error) {
 	return "workspace:" + strings.Join(modules, ","), nil
 }
 
-// ResolvePaths applies flag, env, and default precedence. An explicit --db or
-// GORAY_DB (including :memory:) puts the store in single-database mode, so both
-// returned paths are identical.
-func ResolvePaths(projectRoot, flagPath string) (string, string, error) {
-	return ResolvePathsWithTags(projectRoot, flagPath, nil)
-}
-
-// ResolvePathsWithTags is ResolvePaths with build-tag-aware working DB
-// selection. The shared summary DB is tag-independent.
-func ResolvePathsWithTags(projectRoot, flagPath string, tags []string) (string, string, error) {
-	return ResolvePathsWithOptions(projectRoot, flagPath, PathOptions{Tags: tags})
-}
-
 // ResolvePathsWithOptions applies flag, env, workspace, and default precedence.
 // An explicit --db or GORAY_DB (including :memory:) puts the store in
 // single-database mode, so both returned paths are identical.
@@ -240,18 +201,6 @@ func resolveRoot(projectRoot string, workspace bool) (string, error) {
 	return "", err
 }
 
-// ResolvePath returns only the working database path without deriving or
-// reading the module path.
-func ResolvePath(projectRoot, flagPath string) (string, error) {
-	return ResolvePathWithTags(projectRoot, flagPath, nil)
-}
-
-// ResolvePathWithTags returns only the working database path with build-tag
-// aware selection.
-func ResolvePathWithTags(projectRoot, flagPath string, tags []string) (string, error) {
-	return ResolvePathWithOptions(projectRoot, flagPath, PathOptions{Tags: tags})
-}
-
 // ResolvePathWithOptions returns only the working database path with workspace
 // and build-tag aware selection.
 func ResolvePathWithOptions(projectRoot, flagPath string, opts PathOptions) (string, error) {
@@ -259,12 +208,6 @@ func ResolvePathWithOptions(projectRoot, flagPath string, opts PathOptions) (str
 		return path, err
 	}
 	return DefaultPathWithOptions(projectRoot, opts)
-}
-
-// ResolveSummaryPath returns only the shared summary database path. Explicit
-// --db / GORAY_DB overrides resolve to that same path.
-func ResolveSummaryPath(projectRoot, flagPath string) (string, error) {
-	return ResolveSummaryPathWithOptions(projectRoot, flagPath, PathOptions{})
 }
 
 // ResolveSummaryPathWithOptions returns only the shared summary database path

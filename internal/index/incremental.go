@@ -11,14 +11,6 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
-// BuildIncremental reloads only packages affected by changed files. The second
-// return value reports whether an incremental path was used; the third is the
-// number of production packages actually reloaded (or indexed by a full
-// fallback).
-func BuildIncremental(rootDir string, opts BuildOptions, prev *Index, changed []string) (*Index, bool, int, error) {
-	return BuildIncrementalContext(context.Background(), rootDir, opts, prev, changed)
-}
-
 // BuildIncrementalContext is BuildIncremental with cancellation.
 func BuildIncrementalContext(ctx context.Context, rootDir string, opts BuildOptions, prev *Index, changed []string) (*Index, bool, int, error) {
 	start := time.Now()

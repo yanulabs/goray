@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -63,7 +64,7 @@ func Unreachable() {}
 		"app/deep.go": callPathDeepSource(),
 		"app/fan.go":  callPathFanSource(),
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

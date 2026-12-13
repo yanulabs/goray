@@ -49,7 +49,7 @@ func Mutate() { Global = 2 }
 			t.Fatal(err)
 		}
 	}
-	idx, err := index.Build(dir)
+	idx, err := index.BuildWithOptionsContext(context.Background(), dir, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestSummaryContextToolEffectGuidance(t *testing.T) {
 	}
 	summaries := &staticSummaryContext{context: summaryContext}
 	run := func() toolFunc {
-		for _, tool := range New(staticIndexer{idx: idx}, render.NewRegistry(), summaries) {
+		for _, tool := range NewWithPolicy(staticIndexer{idx: idx}, render.NewRegistry(), summaries, nil, Policy{}) {
 			if tool.Name == "get_summary_context" {
 				return tool.Run
 			}

@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -107,7 +108,7 @@ func TestBox(t *testing.T) {
 }
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +136,7 @@ func TestValue(t *testing.T) { if Value() != 1 { t.Fatal("bad") } }
 `,
 	})
 	opts := BuildOptions{ReleaseArtifacts: true}
-	prev, err := BuildWithOptions(root, opts)
+	prev, err := BuildWithOptionsContext(context.Background(), root, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +151,7 @@ func TestValue(t *testing.T) { if Value() != 1 { t.Fatal("bad") } }
 	if err := os.WriteFile(file, []byte("package release\n\nfunc Value() int { return 2 }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	next, used, _, err := BuildIncremental(root, opts, prev, []string{file})
+	next, used, _, err := BuildIncrementalContext(context.Background(), root, opts, prev, []string{file})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +192,7 @@ func TestIntegration(t *testing.T) { integrationOnly() }
 `,
 	})
 
-	plain, err := Build(root)
+	plain, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +205,7 @@ func TestIntegration(t *testing.T) { integrationOnly() }
 		t.Fatalf("integration-only function covered without tags: %v", plain.TestCovered)
 	}
 
-	tagged, err := BuildWithOptions(root, BuildOptions{Tags: []string{"integration"}})
+	tagged, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{Tags: []string{"integration"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +244,7 @@ use (
 		t.Fatal(err)
 	}
 
-	idx, err := BuildWithOptions(root, BuildOptions{Workspace: true})
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{Workspace: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +305,7 @@ use (
 		t.Fatal(err)
 	}
 
-	prev, err := BuildWithOptions(root, BuildOptions{Workspace: true})
+	prev, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{Workspace: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +313,7 @@ use (
 	if err := os.WriteFile(bFile, []byte("package b\n\nfunc Value() int { return 2 }\n\nfunc Extra() int { return 3 }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	next, used, _, err := BuildIncremental(root, BuildOptions{Workspace: true}, prev, []string{bFile})
+	next, used, _, err := BuildIncrementalContext(context.Background(), root, BuildOptions{Workspace: true}, prev, []string{bFile})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,7 +341,7 @@ import "testing"
 func TestGate(t *testing.T) {}
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -119,7 +119,7 @@ func assertSnapshotsEqual(t *testing.T, want, got *Index) {
 
 func TestIncrementalEquivalence(t *testing.T) {
 	root, leafFile := writeIncrementalModule(t)
-	prev, err := Build(root)
+	prev, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestIncrementalEquivalence(t *testing.T) {
 	incrementalLoadHook = func(paths []string) { loaded = append([]string{}, paths...) }
 	defer func() { incrementalLoadHook = nil }()
 
-	incremental, usedIncremental, _, err := BuildIncremental(root, BuildOptions{}, prev, []string{leafFile})
+	incremental, usedIncremental, _, err := BuildIncrementalContext(context.Background(), root, BuildOptions{}, prev, []string{leafFile})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestIncrementalEquivalence(t *testing.T) {
 		t.Fatalf("loaded packages = %v, want %v", loaded, wantLoaded)
 	}
 
-	full, err := Build(root)
+	full, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestIncrementalEquivalence(t *testing.T) {
 
 func TestIncrementalFallsBackForModuleAndPackageChanges(t *testing.T) {
 	root, leafFile := writeIncrementalModule(t)
-	prev, err := Build(root)
+	prev, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,11 +164,11 @@ func TestIncrementalFallsBackForModuleAndPackageChanges(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/inc\n\ngo 1.23\n\n// touched\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, used, _, err := BuildIncremental(root, BuildOptions{}, prev, []string{filepath.Join(root, "go.mod")}); err != nil || used {
+	if _, used, _, err := BuildIncrementalContext(context.Background(), root, BuildOptions{}, prev, []string{filepath.Join(root, "go.mod")}); err != nil || used {
 		t.Fatalf("go.mod change: used=%v err=%v", used, err)
 	}
 
-	fresh, err := Build(root)
+	fresh, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestIncrementalFallsBackForModuleAndPackageChanges(t *testing.T) {
 	if err := os.WriteFile(newFile, []byte("package newpkg\n\nfunc New() {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, used, _, err := BuildIncremental(root, BuildOptions{}, fresh, []string{newFile}); err != nil || used {
+	if _, used, _, err := BuildIncrementalContext(context.Background(), root, BuildOptions{}, fresh, []string{newFile}); err != nil || used {
 		t.Fatalf("new package: used=%v err=%v", used, err)
 	}
 	_ = leafFile
@@ -187,8 +187,8 @@ func TestIncrementalFallsBackForModuleAndPackageChanges(t *testing.T) {
 
 func TestIncrementalSyntaxErrorKeepsStoreHealthy(t *testing.T) {
 	root, leafFile := writeIncrementalModule(t)
-	store := NewStore(root, nil)
-	store.Start()
+	store := NewStoreWithOptions(root, nil, BuildOptions{})
+	store.StartContext(context.Background())
 	before, err := store.Wait(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -196,7 +196,7 @@ func TestIncrementalSyntaxErrorKeepsStoreHealthy(t *testing.T) {
 	if err := os.WriteFile(leafFile, []byte("package leaf\n\nfunc Value() int { return 1 \n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err = store.Rebuild()
+	err = store.RebuildContext(context.Background())
 	if err == nil {
 		t.Fatal("expected a rebuild error for a syntax error")
 	}
@@ -232,7 +232,7 @@ func TestIncrementalSyntaxErrorKeepsStoreHealthy(t *testing.T) {
 	if status := store.Status(); status.LastBuildMode != "incremental" {
 		t.Fatalf("last_build_mode = %q, want incremental", status.LastBuildMode)
 	}
-	if err := store.Rebuild(); err != nil {
+	if err := store.RebuildContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if status := store.Status(); status.LastBuildMode != "full" {

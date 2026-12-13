@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"slices"
 	"testing"
 )
@@ -29,7 +30,7 @@ import "example.com/alias/billing"
 func Read(p billing.Plan) int { return p.Price }
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +47,7 @@ func Read(p billing.Plan) int { return p.Price }
 	}) {
 		t.Fatalf("alias field usage attributed to the wrong symbol: %+v", refs)
 	}
-	if cycles := idx.ModuleCycles(); len(cycles) != 0 {
+	if cycles := idx.ModuleCycleReport().Cycles; len(cycles) != 0 {
 		t.Fatalf("alias created false module cycles: %v", cycles)
 	}
 	if mod := idx.Modules["billing"]; mod == nil || len(mod.OutModules["contracts"]) == 0 {
@@ -76,7 +77,7 @@ import (
 func TestCross(t *testing.T) { _ = alpha.Value() }
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func TestCross(t *testing.T) { _ = alpha.Value() }
 	if len(beta.OutModules["alpha"]) != 0 {
 		t.Fatalf("test-only dependency leaked into architecture edges: %+v", beta.OutModules)
 	}
-	if cycles := idx.ModuleCycles(); len(cycles) != 0 {
+	if cycles := idx.ModuleCycleReport().Cycles; len(cycles) != 0 {
 		t.Fatalf("test-only imports created cycles: %v", cycles)
 	}
 	refs := idx.XRefs["example.com/testedges/alpha.Value"]

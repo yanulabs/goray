@@ -127,11 +127,6 @@ type Store struct {
 	watchStatus func() WatchStatus
 }
 
-// NewStore creates a store using the default build options.
-func NewStore(root string, logger *slog.Logger) *Store {
-	return NewStoreWithOptions(root, logger, BuildOptions{})
-}
-
 // NewStoreWithOptions creates a store that loads with the given build tags and
 // workspace mode.
 func NewStoreWithOptions(root string, logger *slog.Logger, opts BuildOptions) *Store {
@@ -172,11 +167,6 @@ func (s *Store) SetCacheError(err error) {
 	if err != nil {
 		s.cacheFailures++
 	}
-}
-
-// Start builds the index in the background.
-func (s *Store) Start() {
-	s.StartContext(context.Background())
 }
 
 // StartContext builds the index in the background with cancellation.
@@ -306,11 +296,6 @@ func (s *Store) AutoRebuild(ctx context.Context) {
 // WaitForBuild blocks until any active rebuild completes.
 func (s *Store) WaitForBuild() {
 	s.buildWG.Wait()
-}
-
-// Rebuild performs a clean full rebuild. Builds are serialized.
-func (s *Store) Rebuild() error {
-	return s.RebuildContext(context.Background())
 }
 
 // RebuildContext is Rebuild with cancellation.

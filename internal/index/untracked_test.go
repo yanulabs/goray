@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,7 +42,7 @@ func TestDetectUntracked(t *testing.T) {
 	}
 	gitRun(t, root, "add", "nested/go.mod", "nested/tracked.go")
 
-	got := detectUntracked(nested)
+	got := detectUntrackedContext(context.Background(), nested)
 	for _, want := range []string{"untracked.go", "with space.go"} {
 		if !got[want] {
 			t.Fatalf("%q should be untracked; got %v", want, got)
@@ -54,8 +55,8 @@ func TestDetectUntracked(t *testing.T) {
 	}
 
 	outside := t.TempDir()
-	if len(detectUntracked(outside)) != 0 {
-		t.Fatalf("outside git repo should yield no untracked files: %v", detectUntracked(outside))
+	if len(detectUntrackedContext(context.Background(), outside)) != 0 {
+		t.Fatalf("outside git repo should yield no untracked files: %v", detectUntrackedContext(context.Background(), outside))
 	}
 }
 
@@ -114,7 +115,7 @@ func TestBuildTagsUntrackedFiles(t *testing.T) {
 	}
 	gitRun(t, root, "add", "app/go.mod", "app/tracked.go")
 
-	idx, err := Build(mod)
+	idx, err := BuildWithOptionsContext(context.Background(), mod, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

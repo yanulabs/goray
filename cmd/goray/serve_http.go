@@ -114,16 +114,6 @@ func listenerPort(ln net.Listener) int {
 	return 0
 }
 
-// listenLocal keeps the legacy behavior used by tests: try the requested port
-// and the following 20 candidates, with no ephemeral fallback.
-func listenLocal(port int) (net.Listener, error) {
-	result, err := listenConfigured(listenConfig{port: port, portRange: 21, host: defaultServeHost})
-	if err != nil {
-		return nil, err
-	}
-	return result.listener, nil
-}
-
 func localURL(ln net.Listener) string {
 	addr := ln.Addr().String()
 	if tcp, ok := ln.Addr().(*net.TCPAddr); ok && tcp.Port == 0 {
@@ -327,11 +317,6 @@ func projectStateFromStore(store *index.Store) reportProjectState {
 		LastRebuildAt: status.LastRebuildAt,
 		Recent:        recent,
 	}
-}
-
-// reportHandler is the single-project form used by tests and embedders.
-func reportHandler(store *index.Store, summaries *cache.Cache, logger *slog.Logger) http.Handler {
-	return reportHandlerFromSource(staticReportProjectSource{store: store, summaries: summaries}, logger, reportHandlerOptions{})
 }
 
 func reportHandlerFromSource(source reportProjectSource, logger *slog.Logger, options reportHandlerOptions) http.Handler {

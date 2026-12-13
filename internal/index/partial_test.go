@@ -40,7 +40,7 @@ func TestPartialBuildExcludesBrokenPackagesAndReverseImporters(t *testing.T) {
 	files := partialFixtureFiles()
 	writeTagModule(t, root, "example.com/partial", files)
 
-	_, err := BuildWithOptions(root, BuildOptions{})
+	_, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	var loadErr *LoadError
 	if !errors.As(err, &loadErr) {
 		t.Fatalf("strict build error = %v, want *LoadError", err)
@@ -49,7 +49,7 @@ func TestPartialBuildExcludesBrokenPackagesAndReverseImporters(t *testing.T) {
 		t.Fatal("strict build did not report diagnostics")
 	}
 
-	idx, err := BuildWithOptions(root, BuildOptions{Partial: true})
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{Partial: true})
 	if err != nil {
 		t.Fatalf("partial build: %v", err)
 	}
@@ -143,7 +143,7 @@ func TestPartialBuildFailsWhenEveryProductionPackageIsBroken(t *testing.T) {
 	writeTagModule(t, root, "example.com/allbroken", map[string]string{
 		"a/a.go": "package a\n\nfunc Broken( {\n",
 	})
-	_, err := BuildWithOptions(root, BuildOptions{Partial: true})
+	_, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{Partial: true})
 	var loadErr *LoadError
 	if !errors.As(err, &loadErr) {
 		t.Fatalf("all-broken partial build error = %v, want *LoadError", err)
@@ -156,7 +156,7 @@ func TestStoreTransitionsBetweenPartialAndReady(t *testing.T) {
 	writeTagModule(t, root, "example.com/partial", files)
 
 	store := NewStoreWithOptions(root, nil, BuildOptions{Partial: true})
-	store.Start()
+	store.StartContext(context.Background())
 	idx, err := store.Wait(context.Background())
 	if err != nil {
 		t.Fatalf("partial store wait: %v", err)
@@ -191,7 +191,7 @@ func TestStoreTransitionsBetweenPartialAndReady(t *testing.T) {
 		"good/good.go":     "package good\n\nfunc Good() int { return 2 }\n",
 		"broken/broken.go": "package broken\n\nfunc Broken() int { return 2 }\n",
 	})
-	if err := store.Rebuild(); err != nil {
+	if err := store.RebuildContext(context.Background()); err != nil {
 		t.Fatalf("healthy rebuild: %v", err)
 	}
 	ready, err := store.Wait(context.Background())

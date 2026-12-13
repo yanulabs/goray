@@ -84,22 +84,6 @@ type gcRow struct {
 	bytes         int64
 }
 
-// RunGC evicts locally unreferenced cache rows and prunes orphaned history
-// pointers using the legacy arguments. A zero ttl or capacity keeps the old
-// "delete everything unreferenced" behavior. Summaries referenced by another
-// known worktree database are protected. New callers should use
-// RunGCWithOptions, which treats zero as "disabled" and reports the pass.
-func (c *Cache) RunGC(ctx context.Context, now time.Time, ttl time.Duration, capacity int) error {
-	if capacity < 0 {
-		capacity = 0
-	}
-	_, err := c.runGCOptions(ctx, now, gcParams{
-		ttl: ttl, ttlEnabled: true,
-		capacity: capacity, capacityEnabled: true,
-	})
-	return err
-}
-
 // RunGCWithOptions evicts unreferenced cache rows and prunes orphaned history
 // pointers. It writes only summary tables. Summaries referenced by any scanned
 // worktree database are treated as live and never evicted by TTL or capacity.

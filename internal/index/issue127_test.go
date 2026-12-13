@@ -17,14 +17,14 @@ func TestStoreKeepsBuiltIndexWhenCacheHookFails(t *testing.T) {
 	var failing atomic.Bool
 	failing.Store(true)
 
-	store := NewStore(dir, nil)
+	store := NewStoreWithOptions(dir, nil, BuildOptions{})
 	store.SetBuildHook(func(*Index) error {
 		if failing.Load() {
 			return cacheErr
 		}
 		return nil
 	})
-	store.Start()
+	store.StartContext(context.Background())
 	idx, err := store.Wait(context.Background())
 	if err != nil {
 		t.Fatalf("Wait after cache hook failure: %v", err)
@@ -48,7 +48,7 @@ func TestStoreKeepsBuiltIndexWhenCacheHookFails(t *testing.T) {
 
 	// A later successful sync clears the active error but keeps the counter.
 	failing.Store(false)
-	if err := store.Rebuild(); err != nil {
+	if err := store.RebuildContext(context.Background()); err != nil {
 		t.Fatalf("rebuild after cache recovered: %v", err)
 	}
 	status = store.Status()
@@ -62,9 +62,9 @@ func TestStoreOpenCacheErrorDoesNotBlockAnalysis(t *testing.T) {
 	writeTagModule(t, dir, "example.com/openfailure", map[string]string{
 		"a.go": "package openfailure\n\nfunc Value() int { return 2 }\n",
 	})
-	store := NewStore(dir, nil)
+	store := NewStoreWithOptions(dir, nil, BuildOptions{})
 	store.SetCacheError(errors.New("open summary database /cache/summary.db: permission denied"))
-	store.Start()
+	store.StartContext(context.Background())
 	idx, err := store.Wait(context.Background())
 	if err != nil {
 		t.Fatalf("Wait after cache open failure: %v", err)
@@ -86,9 +86,9 @@ func TestStoreBuildErrorIsStillFatal(t *testing.T) {
 	writeTagModule(t, dir, "example.com/buildfailure", map[string]string{
 		"a.go": "package buildfailure\n\nfunc Broken( {\n",
 	})
-	store := NewStore(dir, nil)
+	store := NewStoreWithOptions(dir, nil, BuildOptions{})
 	store.SetBuildHook(func(*Index) error { return nil })
-	if err := store.Rebuild(); err == nil {
+	if err := store.RebuildContext(context.Background()); err == nil {
 		t.Fatal("broken production package should fail the build")
 	}
 	if state := store.State(); state != StateError {

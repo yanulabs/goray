@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,7 +42,7 @@ func (File) Read() []byte { return nil }
 			t.Fatal(err)
 		}
 	}
-	idx, err := index.Build(root)
+	idx, err := index.BuildWithOptionsContext(context.Background(), root, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

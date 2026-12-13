@@ -89,7 +89,7 @@ func TestBuildFromCacheUsesBulkSummaryLookup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	idx, err := index.Build(dir)
+	idx, err := index.BuildWithOptionsContext(context.Background(), dir, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

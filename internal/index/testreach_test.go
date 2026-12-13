@@ -1,13 +1,14 @@
 package index
 
 import (
+	"context"
 	"reflect"
 	"slices"
 	"testing"
 )
 
 func TestReachingTestsFindsEntriesThroughDirectAndTransitiveEdges(t *testing.T) {
-	idx, err := Build("testdata/sample")
+	idx, err := BuildWithOptionsContext(context.Background(), "testdata/sample", BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +51,7 @@ func TestReachingTestsFindsEntriesThroughDirectAndTransitiveEdges(t *testing.T) 
 }
 
 func TestInterfaceImpactUsesResolvedMethodIDs(t *testing.T) {
-	idx, err := Build("testdata/sample")
+	idx, err := BuildWithOptionsContext(context.Background(), "testdata/sample", BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

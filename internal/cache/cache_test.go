@@ -44,7 +44,7 @@ func buildSync(t *testing.T, c *Cache, dir string, files map[string]string) *ind
 	if files != nil {
 		writeCacheModule(t, dir, files)
 	}
-	idx, err := index.Build(dir)
+	idx, err := index.BuildWithOptionsContext(context.Background(), dir, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func trivial() {}
 	}
 
 	leafID := "sym:" + testModule + "/a.Leaf"
-	state, err := c.StateOf(context.Background(), leafID)
+	state, err := c.stateOfForTest(context.Background(), leafID)
 	if err != nil || state != StateMissing {
 		t.Fatalf("leaf state = %s (%v)", state, err)
 	}
@@ -152,7 +152,7 @@ func trivial() {}
 	if result.Status != "updated" {
 		t.Fatalf("upsert = %+v", result)
 	}
-	state, _ = c.StateOf(context.Background(), leafID)
+	state, _ = c.stateOfForTest(context.Background(), leafID)
 	if state != StateSynced {
 		t.Fatalf("state = %s", state)
 	}
@@ -431,7 +431,7 @@ func Leaf() int {
 				t.Fatalf("summary_cache rows = %d", rowCount)
 			}
 
-			readBack, err := c.Lookup(ctx, tc.id)
+			readBack, err := c.lookupForTest(ctx, tc.id)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -466,15 +466,15 @@ func Keep() int { return 1 }
 	}
 
 	buildSync(t, c, dir, map[string]string{"a/a.go": "package a\n\nfunc Keep() int { return 1 }\n"})
-	if _, err := c.StateOf(ctx, id); err == nil {
+	if _, err := c.stateOfForTest(ctx, id); err == nil {
 		t.Fatal("removed symbol should be absent from working state")
 	}
 	idx = buildSync(t, c, dir, map[string]string{"a/a.go": base})
-	state, err := c.StateOf(ctx, id)
+	state, err := c.stateOfForTest(ctx, id)
 	if err != nil || state != StateSynced {
 		t.Fatalf("restored state = %s (%v)", state, err)
 	}
-	if _, err := c.StateOf(ctx, id); err != nil {
+	if _, err := c.stateOfForTest(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 	_ = idx
@@ -525,7 +525,7 @@ func Leaf() int {
 }
 `
 	buildSync(t, c, dir, files)
-	if err := c.RunGC(ctx, time.Now().UTC().Add(time.Hour), 0, 0); err != nil {
+	if err := c.runGCForTest(ctx, time.Now().UTC().Add(time.Hour), 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	var count int
@@ -545,7 +545,7 @@ func Leaf() int {
 	// A referenced entry survives.
 	if result := upsertSummary(t, c, idx, id, testFuncSummary("replacement")); result.Status != "updated" {
 		// The old index snapshot is intentionally stale; use a fresh context.
-		idx2, err := index.Build(dir)
+		idx2, err := index.BuildWithOptionsContext(context.Background(), dir, index.BuildOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -556,7 +556,7 @@ func Leaf() int {
 			t.Fatalf("%+v", result)
 		}
 	}
-	if err := c.RunGC(ctx, time.Now().UTC().Add(2*time.Hour), 0, 0); err != nil {
+	if err := c.runGCForTest(ctx, time.Now().UTC().Add(2*time.Hour), 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.db.QueryRow("SELECT COUNT(*) FROM summary_cache").Scan(&count); err != nil {
@@ -571,7 +571,7 @@ func TestResolvePath(t *testing.T) {
 	isolateCacheHome(t)
 	project := t.TempDir()
 	writeCacheModule(t, project, map[string]string{})
-	path, err := ResolvePath(project, "")
+	path, err := ResolvePathWithOptions(project, "", PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -580,11 +580,11 @@ func TestResolvePath(t *testing.T) {
 	}
 
 	t.Setenv("GORAY_DB", ":memory:")
-	if path, err := ResolvePath(project, ""); err != nil || path != ":memory:" {
+	if path, err := ResolvePathWithOptions(project, "", PathOptions{}); err != nil || path != ":memory:" {
 		t.Fatalf("env path = %q (%v)", path, err)
 	}
 	flagPath := filepath.Join(t.TempDir(), "custom.db")
-	if path, err := ResolvePath(project, flagPath); err != nil || path != flagPath {
+	if path, err := ResolvePathWithOptions(project, flagPath, PathOptions{}); err != nil || path != flagPath {
 		t.Fatalf("flag path = %q (%v), want %q", path, err, flagPath)
 	}
 }
@@ -635,7 +635,7 @@ func TestRenameAndMoveKeepsCacheHit(t *testing.T) {
 		"b/b.go": "package a\n\n" + strings.Replace(body, "Standalone", "Renamed", 1),
 	})
 	newID := "sym:" + testModule + "/b.Renamed"
-	state, err := c.StateOf(ctx, newID)
+	state, err := c.stateOfForTest(ctx, newID)
 	if err != nil || state != StateSynced {
 		t.Fatalf("renamed state = %s (%v)", state, err)
 	}
@@ -685,10 +685,10 @@ func Leaf() int {
 `}
 	writeCacheModule(t, dir, files)
 	c := openTestCache(t)
-	store := index.NewStore(dir, nil)
+	store := index.NewStoreWithOptions(dir, nil, index.BuildOptions{})
 	ctx := context.Background()
 	store.SetBuildHook(func(idx *index.Index) error { return c.Sync(ctx, idx) })
-	store.Start()
+	store.StartContext(context.Background())
 	idx, err := store.Wait(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -704,7 +704,7 @@ func Leaf() int {
 	}
 
 	writeCacheModule(t, dir, map[string]string{"a/a.go": "package a\n\nfunc Leaf() int { if\n"})
-	if err := store.Rebuild(); err == nil {
+	if err := store.RebuildContext(context.Background()); err == nil {
 		t.Fatal("syntax error rebuild should fail")
 	}
 	if store.State() != index.StateError {
@@ -729,7 +729,7 @@ func Leaf() int {
 	}
 
 	writeCacheModule(t, dir, files)
-	if err := store.Rebuild(); err != nil {
+	if err := store.RebuildContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if store.State() != index.StateReady {
@@ -864,7 +864,7 @@ func Pay(id OrderID) {
 	if after.ContentHash == before.ContentHash {
 		t.Fatal("cross-file named type edit did not invalidate Pay")
 	}
-	state, err := c.StateOf(ctx, id)
+	state, err := c.stateOfForTest(ctx, id)
 	if err != nil || state != StateHardStale {
 		t.Fatalf("Pay state = %s (%v)", state, err)
 	}
@@ -923,18 +923,18 @@ func TestDefaultPathResolvesSymlinks(t *testing.T) {
 	if err := os.Symlink(realDir, link); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	realPath, err := DefaultPath(realDir)
+	realPath, err := DefaultPathWithOptions(realDir, PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	linkPath, err := DefaultPath(link)
+	linkPath, err := DefaultPathWithOptions(link, PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if realPath != linkPath {
 		t.Fatalf("symlink path differs: %s != %s", realPath, linkPath)
 	}
-	if _, err := DefaultPath(filepath.Join(root, "not-created-yet")); err == nil {
+	if _, err := DefaultPathWithOptions(filepath.Join(root, "not-created-yet"), PathOptions{}); err == nil {
 		t.Fatal("non-existent path should fail instead of falling back")
 	}
 }
@@ -948,7 +948,7 @@ func TestDefaultPathReadableName(t *testing.T) {
 	}
 	writeCacheModule(t, root, map[string]string{})
 
-	path, err := DefaultPath(root)
+	path, err := DefaultPathWithOptions(root, PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -968,7 +968,7 @@ func TestDefaultPathReadableName(t *testing.T) {
 		t.Fatalf("DefaultPath created a file: %v", err)
 	}
 
-	summaryPath, err := DefaultSummaryPath(root)
+	summaryPath, err := DefaultSummaryPathWithOptions(root, PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1034,7 +1034,7 @@ func TestEditingTestFileKeepsPackageSynced(t *testing.T) {
 	if after.ContentHash != before.ContentHash {
 		t.Fatal("test edit changed production package content hash")
 	}
-	state, err := c.StateOf(ctx, pkgID)
+	state, err := c.stateOfForTest(ctx, pkgID)
 	if err != nil || state != StateSynced {
 		t.Fatalf("package state = %s (%v)", state, err)
 	}
@@ -1049,10 +1049,10 @@ func TestTestFileLoadErrorsDoNotAbortProduction(t *testing.T) {
 	}
 	writeCacheModule(t, dir, files)
 	c := openTestCache(t)
-	store := index.NewStore(dir, nil)
+	store := index.NewStoreWithOptions(dir, nil, index.BuildOptions{})
 	ctx := context.Background()
 	store.SetBuildHook(func(idx *index.Index) error { return c.Sync(ctx, idx) })
-	store.Start()
+	store.StartContext(context.Background())
 	if _, err := store.Wait(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -1061,7 +1061,7 @@ func TestTestFileLoadErrorsDoNotAbortProduction(t *testing.T) {
 	files["a/a.go"] = "package a\n\n" + big + "\nfunc Added() int { return 7 }\n"
 	files["a/a_test.go"] = "package a\n\nfunc TestBroken() { missingName() }\n"
 	writeCacheModule(t, dir, files)
-	if err := store.Rebuild(); err != nil {
+	if err := store.RebuildContext(context.Background()); err != nil {
 		t.Fatalf("production rebuild should survive test errors: %v", err)
 	}
 	if store.State() != index.StateReady {
@@ -1099,17 +1099,17 @@ func TestDefaultPathUsesResolvedModuleRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fromRoot, err := DefaultPath(root)
+	fromRoot, err := DefaultPathWithOptions(root, PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, input := range []string{deep, file} {
-		got, err := DefaultPath(input)
+		got, err := DefaultPathWithOptions(input, PathOptions{})
 		if err != nil {
-			t.Fatalf("DefaultPath(%q): %v", input, err)
+			t.Fatalf("DefaultPathWithOptions(%q, PathOptions{}): %v", input, err)
 		}
 		if got != fromRoot {
-			t.Fatalf("DefaultPath(%q) = %q, want %q", input, got, fromRoot)
+			t.Fatalf("DefaultPathWithOptions(%q, PathOptions{}) = %q, want %q", input, got, fromRoot)
 		}
 	}
 
@@ -1122,12 +1122,12 @@ func TestDefaultPathUsesResolvedModuleRoot(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	for _, input := range []string{rootLink, deepLink} {
-		got, err := DefaultPath(input)
+		got, err := DefaultPathWithOptions(input, PathOptions{})
 		if err != nil {
-			t.Fatalf("DefaultPath(%q): %v", input, err)
+			t.Fatalf("DefaultPathWithOptions(%q, PathOptions{}): %v", input, err)
 		}
 		if got != fromRoot {
-			t.Fatalf("DefaultPath(%q) = %q, want %q", input, got, fromRoot)
+			t.Fatalf("DefaultPathWithOptions(%q, PathOptions{}) = %q, want %q", input, got, fromRoot)
 		}
 	}
 }
@@ -1145,11 +1145,11 @@ func TestDefaultPathNestedModule(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	parentPath, err := DefaultPath(parent)
+	parentPath, err := DefaultPathWithOptions(parent, PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	subPath, err := DefaultPath(deep)
+	subPath, err := DefaultPathWithOptions(deep, PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1235,7 +1235,7 @@ func Leaf() int {
 	}
 	states := map[SyncState]int{}
 	for _, sym := range idx.Summary.Symbols {
-		want, err := c.Lookup(ctx, sym.ID)
+		want, err := c.lookupForTest(ctx, sym.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1254,7 +1254,7 @@ func Leaf() int {
 
 	before = c.QueryCount()
 	for _, sym := range idx.Summary.Symbols {
-		if _, err := c.Lookup(ctx, sym.ID); err != nil {
+		if _, err := c.lookupForTest(ctx, sym.ID); err != nil {
 			t.Fatal(err)
 		}
 	}

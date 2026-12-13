@@ -131,7 +131,7 @@ func schemaPropertyNames(properties map[string]any) []string {
 }
 
 func TestRegisteredToolsRejectWrongArgumentTypesAndEnums(t *testing.T) {
-	list := NewWithSwitcher(fakeIndexer{}, render.NewRegistry(), nil, &fakeSwitcher{project: Project{Indexer: fakeIndexer{}}})
+	list := NewWithPolicy(fakeIndexer{}, render.NewRegistry(), nil, &fakeSwitcher{project: Project{Indexer: fakeIndexer{}}}, Policy{})
 	enumTools := 0
 	for _, tool := range list {
 		t.Run(tool.Name, func(t *testing.T) {
@@ -181,7 +181,7 @@ func TestRegisteredToolsRejectWrongArgumentTypesAndEnums(t *testing.T) {
 }
 
 func TestRegisteredToolsAcceptLegacyAliases(t *testing.T) {
-	list := NewWithSwitcher(fakeIndexer{}, render.NewRegistry(), nil, &fakeSwitcher{project: Project{Indexer: fakeIndexer{}}})
+	list := NewWithPolicy(fakeIndexer{}, render.NewRegistry(), nil, &fakeSwitcher{project: Project{Indexer: fakeIndexer{}}}, Policy{})
 	cases := []struct {
 		property string
 		alias    string

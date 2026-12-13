@@ -29,7 +29,7 @@ func TestToolsReturnStructuredIndexingState(t *testing.T) {
 		"list_stale_summaries": true,
 		"upsert_summaries":     true, "get_summary_coverage": true,
 	}
-	for _, tool := range New(indexingIndexer{}, nil, fakeSummaries{}) {
+	for _, tool := range NewWithPolicy(indexingIndexer{}, nil, fakeSummaries{}, nil, Policy{}) {
 		if localOnly[tool.Name] {
 			continue // these tools never wait on the index
 		}

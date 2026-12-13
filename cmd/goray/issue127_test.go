@@ -224,7 +224,7 @@ func TestServeProjectsSurfacesSyncFailureWithoutBlockingAnalysis(t *testing.T) {
 	session.store.SetBuildHook(func(*index.Index) error {
 		return context.Canceled
 	})
-	if err := session.store.Rebuild(); err != nil {
+	if err := session.store.RebuildContext(context.Background()); err != nil {
 		t.Fatalf("rebuild with failing sync hook: %v", err)
 	}
 	idx, err := session.store.Wait(context.Background())

@@ -128,18 +128,6 @@ func (t *toolset) withRootOverride(tool mcp.Tool) mcp.Tool {
 	return tool
 }
 
-// New returns all tools in stable order.
-func New(src Indexer, formats *render.Registry, summaries Summaries) []mcp.Tool {
-	return NewWithSwitcher(src, formats, summaries, nil)
-}
-
-// NewWithSwitcher returns all tools, including switch_project when a switcher
-// is available. Every tool except switch_project holds a read lock for the
-// duration of its call, so a project switch is atomic for concurrent tools.
-func NewWithSwitcher(src Indexer, formats *render.Registry, summaries Summaries, switcher Switcher) []mcp.Tool {
-	return NewWithPolicy(src, formats, summaries, switcher, Policy{})
-}
-
 // NewWithPolicy returns the tools allowed by policy in stable order. Tool
 // filtering happens before the read guard, so removed tools are absent from
 // tools/list and cannot run. switch_project is only registered when a switcher
