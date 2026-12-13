@@ -60,13 +60,10 @@ func NormalizeGates(values []string) ([]string, error) {
 	return out, nil
 }
 
-// Compare computes every architectural delta between base and head. The
+// compare computes every architectural delta between base and head. The
 // returned Report has no ref metadata; BuildContext fills it in. The Dead
-// section uses default unreferenced dead-code semantics.
-func Compare(base, head *index.Index) Report {
-	return compare(base, head, "")
-}
-
+// section uses the dead-code mode selected by deadMode (empty =
+// unreferenced).
 func compare(base, head *index.Index, deadMode string) Report {
 	return Report{
 		Summary: Counters{
@@ -85,16 +82,11 @@ func compare(base, head *index.Index, deadMode string) Report {
 	}
 }
 
-// CompareWithLayering compares indexes and evaluates architecture rules against
-// both sides with the same config. Rules are validated against the head index;
-// the base side may legitimately lack packages that a new layer targets.
-func CompareWithLayering(base, head *index.Index, cfg layering.Config, configPath string, configured bool) (Report, error) {
-	return CompareWithLayeringMode(base, head, cfg, configPath, configured, "")
-}
-
-// CompareWithLayeringMode is CompareWithLayering with an explicit dead-code
-// mode (index.DeadCodeUnreferenced or index.DeadCodeUnreachable) for the
-// Dead section.
+// CompareWithLayeringMode compares indexes and evaluates architecture rules
+// against both sides with the same config, using the given dead-code mode
+// (index.DeadCodeUnreferenced or index.DeadCodeUnreachable) for the Dead
+// section. Rules are validated against the head index; the base side may
+// legitimately lack packages that a new layer targets.
 func CompareWithLayeringMode(base, head *index.Index, cfg layering.Config, configPath string, configured bool, deadMode string) (Report, error) {
 	report := compare(base, head, deadMode)
 	analyzer, err := layering.New(cfg, configPath, configured)
