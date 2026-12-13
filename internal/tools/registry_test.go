@@ -24,8 +24,8 @@ func (fakeIndexer) RebuildContext(context.Context) error       { return nil }
 
 func TestRegistry(t *testing.T) {
 	list := New(fakeIndexer{}, render.NewRegistry(), nil)
-	if len(list) != 29 {
-		t.Fatalf("tools = %d, want 29", len(list))
+	if len(list) != 30 {
+		t.Fatalf("tools = %d, want 30", len(list))
 	}
 
 	// 25 of the 29 registered tools are strictly read-only queries.
@@ -43,7 +43,8 @@ func TestRegistry(t *testing.T) {
 		"get_tests_for": true, "get_dead_code": true,
 		"get_hotspots": true, "get_function_body": true, "list_stale_summaries": true,
 		"get_summary_context": true, "get_summary_coverage": true,
-		"get_diagnostics": true, "get_architecture_diff": true, "get_change_impact": true,
+		"get_diagnostics": true, "get_architecture_diff": true, "get_architecture_rules": true,
+		"get_change_impact": true,
 	}
 	exec := map[string]bool{"run_tests": true, "run_lint": true}
 

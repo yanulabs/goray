@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/yanulabs/goray/internal/index"
+	"github.com/yanulabs/goray/internal/layering"
 )
 
 const maxDiffHotspotDeltas = 10
@@ -17,10 +18,11 @@ const (
 	GateBreakingAPI      = "breaking_api"
 	GateUndocumentedAPI  = "undocumented_api"
 	GateUntestedHotspots = "untested_hotspots"
+	GateLayering         = "layering"
 )
 
 // GateNames lists every supported gate in canonical order.
-var GateNames = []string{GateCycles, GateDeadCode, GateBreakingAPI, GateUndocumentedAPI, GateUntestedHotspots}
+var GateNames = []string{GateCycles, GateDeadCode, GateBreakingAPI, GateUndocumentedAPI, GateUntestedHotspots, GateLayering}
 
 // ValidGate reports whether gate is a supported fail-on gate.
 func ValidGate(gate string) bool {
@@ -73,6 +75,27 @@ func Compare(base, head *index.Index) Report {
 		Hotspots:        compareHotspots(base, head),
 		Dead:            compareDeadCode(base, head),
 	}
+}
+
+// CompareWithLayering compares indexes and evaluates architecture rules against
+// both sides with the same config. Rules are validated against the head index;
+// the base side may legitimately lack packages that a new layer targets.
+func CompareWithLayering(base, head *index.Index, cfg layering.Config, configPath string, configured bool) (Report, error) {
+	report := Compare(base, head)
+	analyzer, err := layering.New(cfg, configPath, configured)
+	if err != nil {
+		return Report{}, err
+	}
+	baseReport, err := analyzer.Evaluate(base, false)
+	if err != nil {
+		return Report{}, err
+	}
+	headReport, err := analyzer.Evaluate(head, true)
+	if err != nil {
+		return Report{}, err
+	}
+	report.Layering = layering.Compare(baseReport, headReport)
+	return report, nil
 }
 
 func compareCycles(base, head *index.Index) Cycles {
@@ -420,6 +443,8 @@ func GateTriggered(report Report, gate string) bool {
 		return len(report.UndocumentedAPI) > 0
 	case GateUntestedHotspots:
 		return len(report.Hotspots.New) > 0 || len(report.Hotspots.TopDelta) > 0
+	case GateLayering:
+		return len(report.Layering.New) > 0
 	}
 	return false
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/yanulabs/goray/internal/cache"
 	"github.com/yanulabs/goray/internal/index"
+	"github.com/yanulabs/goray/internal/layering"
 )
 
 // MarkdownSummaries appends cached summary coverage and intents to a Markdown
@@ -43,6 +44,10 @@ func MarkdownSummaries(ctx context.Context, idx *index.Index, store *cache.Cache
 	}
 	if rows == 0 {
 		b.WriteString("No cached summaries.\n")
+	}
+	if data.Layering.Configured {
+		b.WriteString("\n")
+		b.WriteString(layering.Markdown(data.Layering))
 	}
 	return b.String(), nil
 }

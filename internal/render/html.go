@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/yanulabs/goray/internal/index"
+	"github.com/yanulabs/goray/internal/layering"
 )
 
 // reportHTML is the Vite single-file build committed at dist/report.html.
@@ -45,6 +46,9 @@ type HTMLReport struct {
 	Truncated             bool                         `json:"truncated"`
 	TotalSCCSize          int                          `json:"total_scc_size"`
 	ModuleCycleComponents []index.ModuleCycleComponent `json:"module_cycle_components,omitempty"`
+	// Layering carries .goray.yml architecture-rule violations for the report
+	// view. Configured is false when the project has no rules config.
+	Layering layering.Report `json:"layering"`
 }
 
 // HTMLMetrics is the report header rollup.

@@ -9,6 +9,7 @@ import (
 
 	"github.com/yanulabs/goray/internal/cache"
 	"github.com/yanulabs/goray/internal/index"
+	"github.com/yanulabs/goray/internal/layering"
 	"github.com/yanulabs/goray/internal/render"
 )
 
@@ -49,6 +50,10 @@ func build(ctx context.Context, idx *index.Index, store *cache.Cache, syncIndex 
 	if cycles == nil {
 		cycles = [][]string{}
 	}
+	rules, err := buildLayering(idx)
+	if err != nil {
+		return render.HTMLReport{}, err
+	}
 
 	return render.HTMLReport{
 		Repo: idx.RootDir, ModulePath: idx.ModulePath,
@@ -70,5 +75,24 @@ func build(ctx context.Context, idx *index.Index, store *cache.Cache, syncIndex 
 		Truncated:             cycleReport.Truncated,
 		TotalSCCSize:          cycleReport.TotalSCCSize,
 		ModuleCycleComponents: cycleReport.Components,
+		Layering:              rules,
 	}, nil
+}
+
+func buildLayering(idx *index.Index) (layering.Report, error) {
+	if idx.RootDir == "" {
+		return layering.Report{Violations: []layering.Violation{}}, nil
+	}
+	cfg, configPath, configured, err := layering.Load(idx.RootDir, "")
+	if err != nil {
+		return layering.Report{}, err
+	}
+	analyzer, err := layering.New(cfg, configPath, configured)
+	if err != nil {
+		return layering.Report{}, err
+	}
+	// Reports may render a subdirectory or a synthetic index whose package set
+	// does not cover every configured layer, so matching is best-effort here;
+	// the rules and diff commands enforce glob coverage.
+	return analyzer.Evaluate(idx, false)
 }

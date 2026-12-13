@@ -179,6 +179,42 @@ export interface ReportTreeNode {
   children?: ReportTreeNode[];
 }
 
+export interface ReportLayeringRule {
+  name: string;
+  from: string;
+  to: string;
+  message?: string;
+  include_tests?: boolean;
+}
+
+export interface ReportLayeringViolation {
+  rule: string;
+  from_layer?: string;
+  to_layer?: string;
+  from: string;
+  to: string;
+  file: string;
+  line: number;
+  test?: boolean;
+  message: string;
+}
+
+export interface ReportLayering {
+  configured: boolean;
+  config_path?: string;
+  rules: {
+    layers: Record<string, string[]>;
+    deny?: ReportLayeringRule[];
+    allow?: ReportLayeringRule[];
+    no_test_only_imports?: boolean;
+  };
+  violations: ReportLayeringViolation[];
+  new?: ReportLayeringViolation[];
+  resolved?: ReportLayeringViolation[];
+  total: number;
+  truncated?: boolean;
+}
+
 export interface Report {
   repo: string;
   module_path: string;
@@ -197,6 +233,7 @@ export interface Report {
   graphs: ReportGraphs;
   tree: ReportTreeNode[];
   module_cycles: string[][];
+  layering?: ReportLayering;
 }
 
 export type ViewMode = "graph" | "hotspots" | "interfaces" | "explorer";

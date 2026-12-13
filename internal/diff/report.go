@@ -2,7 +2,10 @@
 // architectural deltas for the CLI and MCP server.
 package diff
 
-import "github.com/yanulabs/goray/internal/index"
+import (
+	"github.com/yanulabs/goray/internal/index"
+	"github.com/yanulabs/goray/internal/layering"
+)
 
 // Report is the JSON/markdown diff payload. Field names and tags are part of
 // the public CLI contract and must stay stable.
@@ -20,7 +23,10 @@ type Report struct {
 	UndocumentedAPI []APIChange `json:"undocumented_api,omitempty"`
 	Hotspots        Hotspots    `json:"hotspots"`
 	Dead            DeadCode    `json:"dead_code"`
-	Failed          []string    `json:"failed_gates,omitempty"`
+	// Layering holds .goray.yml architecture-rule violations and the base/head
+	// delta. Configured is false when no rules config was found.
+	Layering layering.Report `json:"layering"`
+	Failed   []string        `json:"failed_gates,omitempty"`
 	// Partial marks a comparison where either index omitted packages that
 	// failed to load. ExcludedPackages lists the omitted production packages.
 	Partial          bool     `json:"partial,omitempty"`

@@ -175,6 +175,7 @@ goray <command> [flags] [path]
 | `goray db <info|path|rm|prune|gc|export-summaries|import-summaries> [path]` | Inspect, locate, remove, prune, garbage-collect, or transfer SQLite caches |
 | `goray index [path]` | Build and sync the semantic index once |
 | `goray diff [base-ref|base..head] [path]` | Deterministic architectural delta vs a git ref or between two refs, with CI gates |
+| `goray rules [path]` | Evaluate `.goray.yml` architecture layering rules and report file:line violations |
 | `goray impact [base-ref] [path]` | Changed symbols, callers, exported API, and tests for a git ref or working tree |
 | `goray version` | Print version (`-v` / `--version` also accepted) |
 | `goray help [command]` | Show help for root or a specific command |
@@ -455,7 +456,7 @@ state, print warnings to stderr, and exit `0` in both modes.
 ### `diff`
 
 ```sh
-goray diff [base-ref|base..head] [path] [--head <ref>] [--format md|json] [--fail-on <gates>] [-o <file>] [--timeout <duration>] [--tags <list>] [--workspace] [--partial]
+goray diff [base-ref|base..head] [path] [--head <ref>] [--format md|json] [--fail-on <gates>] [--config <file>] [-o <file>] [--timeout <duration>] [--tags <list>] [--workspace] [--partial]
 ```
 
 Indexes the working tree against a temporary detached git worktree of
@@ -468,6 +469,8 @@ Indexes the working tree against a temporary detached git worktree of
 * new untested production functions with cyclomatic complexity >= 10, plus the
   largest complexity/LOC deltas;
 * newly introduced and newly removed dead symbols;
+* new and resolved `.goray.yml` architecture layering violations, each with the
+  exact importing `file:line`;
 * package, file, LOC, symbol, cross-module edge, and untested-hotspot counters.
 
 `base..head` (or `base-ref --head <ref>`) compares two committed revisions.
@@ -477,24 +480,90 @@ tree is never read or modified. JSON reports the input labels in `base_ref` and
 shows both refs and commits.
 
 `--fail-on` accepts `cycles`, `dead_code`, `breaking_api`, `undocumented_api`,
-and `untested_hotspots` (comma-separated). `undocumented_api` fails only when
-head adds an exported symbol that has no leading doc comment; documentation
-debt that already existed in `base-ref`, generated files, and test files never
-trigger it. Triggered gates exit `1`; success exits `0`. A missing git
-repository or unresolvable ref exits `2`. Temporary worktrees are always
-removed, including on error. `-o, --out <file>` writes the report through a
-temp file and atomic rename, and `--timeout <duration>` bounds the run (default
-`2m`; `0` disables it). Diff gates stay strict unless `--partial` is passed;
-partial comparisons add `partial: true` and `excluded_packages` to JSON
-reports. JSON also adds `undocumented_api` with the new undocumented exports.
+`untested_hotspots`, and `layering` (comma-separated). `undocumented_api` fails
+only when head adds an exported symbol that has no leading doc comment;
+documentation debt that already existed in `base-ref`, generated files, and test
+files never trigger it. The `layering` gate reads `.goray.yml` once (or
+`--config <file>`) and evaluates both sides with the same rules, so it fails
+only when head introduces a violation that is absent from base. Invalid rules
+exit `2` with the config path and validation error. Triggered gates exit `1`;
+success exits `0`. A missing git repository or unresolvable ref exits `2`.
+Temporary worktrees are always removed, including on error. `-o, --out <file>`
+writes the report through a temp file and atomic rename, and `--timeout
+<duration>` bounds the run (default `2m`; `0` disables it). Diff gates stay
+strict unless `--partial` is passed; partial comparisons add `partial: true` and
+`excluded_packages` to JSON reports. JSON also adds `undocumented_api` and
+`layering`.
 
 ```sh
 goray diff main --fail-on cycles,breaking_api,undocumented_api
+goray diff main --fail-on layering
 goray diff v0.3.0..v0.4.0 --format json
 goray diff v0.3.0 --head v0.4.0
 goray diff origin/main . --format json -o diff.json
 goray diff main --timeout 5m
 ```
+
+### `rules`
+
+```sh
+goray rules [path] [--config <file>] [--format md|json] [--tags <list>] [--workspace] [--timeout <duration>]
+```
+
+Indexes the project and evaluates the declarative rules in `.goray.yml`
+(searched from the indexed root upward to the enclosing git root) or the file
+passed with `--config` (relative paths resolve against the indexed root). Output
+lists every violation with its rule, source and
+target package, message, and exact importing `file:line`. The command exits `0`
+when the config is valid even if it finds violations, exits `2` for an
+unreadable config or an invalid layer/glob/direction, and exits `1` for an
+indexing failure. Use `goray diff --fail-on layering` to fail CI only on newly
+introduced violations.
+
+```yaml
+rules:
+  layers:
+    cmd: ["cmd/**"]
+    render: ["internal/render", "internal/render/**"]
+    cache: ["internal/cache", "internal/cache/**"]
+    index: ["internal/index", "internal/index/**"]
+  deny:
+    - name: render-no-cache
+      from: render
+      to: cache
+      message: internal/render must not depend on the cache
+    - name: nothing-imports-cmd
+      from: "*"
+      to: cmd
+  allow:
+    - name: cmd-internal
+      from: cmd
+      to: cmd
+  no_test_only_imports: true
+```
+
+Schema and semantics:
+
+* `layers` maps a layer name to package or module globs. A package matches when
+  any glob matches its full import path, its module-relative path, its module
+  name, or `mod:<module>`. `*` matches within one path segment, `**` crosses
+  segments, and `dir/**` also matches `dir` itself. A glob that matches no
+  package is a config error.
+* `deny` rules forbid dependency edges from `from` to `to`. `from`/`to` name a
+  layer, or `*` for any package. `include_tests` defaults to `true`; set it to
+  `false` to ignore `*_test.go` imports. `name` and `message` are optional;
+  names default to `from->to` and must be unique.
+* `allow` rules suppress matching deny rules (and the test-only-import check)
+  for their `from`/`to` layers. This is the escape hatch for intentional
+  exceptions; `include_tests` follows the same default.
+* `no_test_only_imports: true` rejects production imports whose target package
+  has only test files (for example an internal test-support package).
+* Unknown YAML keys, unknown layer references, duplicate rule names, invalid
+  globs, and globs that match no package are rejected. Layer matching and
+  violation ordering are deterministic.
+
+The repository ships its own [`.goray.yml`](.goray.yml) example: `internal/render`
+must not import `internal/cache`, and nothing may import `cmd/*`.
 
 ### `impact`
 
@@ -622,7 +691,8 @@ exported symbols.
 | `get_dependency_graph` | Package BFS dependency graph and fan-in/fan-out ranking (`json`/`mermaid`/`dot`) |
 | `explain_dependency` | Exact imports, `file:line` symbol usages, blank/dot imports, enclosing callers, and counters behind a module/package edge |
 | `get_external_dependencies` | go.mod/go.work direct and indirect requirements with import counts and fan-in, exact `file:line` external symbol usages and enclosing callers, direct/transitive usage and declared-but-unused flags, indirect-imported-directly detection, optional stdlib, pagination, and vulnerable-symbol reachability |
-| `get_architecture_diff` | Deterministic architecture diff against `base_ref` (default `HEAD`) and either the live working tree or an optional `head_ref` commit, including newly added `undocumented_api` exports and optional `fail_on` gates; reuses the live working-tree snapshot unless `head_ref` is set, and returns CLI-identical JSON |
+| `get_architecture_diff` | Deterministic architecture diff against `base_ref` (default `HEAD`) and either the live working tree or an optional `head_ref` commit, including newly added `undocumented_api` exports and optional `fail_on` gates including `layering` and `config`; reuses the live working-tree snapshot unless `head_ref` is set, and returns CLI-identical JSON |
+| `get_architecture_rules` | Validates and evaluates `.goray.yml` layering rules: named package/module layers, deny/allow dependency edges, and optional test-only-import rejection; returns every current violation with exact importing `file:line` (`format`, `config`, plus per-call `root_dir`/`workspace`) |
 
 ### Symbols, calls, and impact
 
@@ -667,6 +737,7 @@ Test reachability is retained at build time as a per-test symbol set behind `tes
 ```text
 cmd/goray                CLI entrypoint, subcommand routing, versioning
 internal/index           go/packages + go/types indexer, hashing, eligibility
+internal/layering        .goray.yml rules config, glob matching, and evaluation
 internal/diff            architecture diff comparison and git worktree loading
 internal/cache           SQLite schema, working state, summary store, GC
 internal/watch           fsnotify watcher with debounced rebuilds

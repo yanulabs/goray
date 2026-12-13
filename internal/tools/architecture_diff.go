@@ -14,11 +14,12 @@ func (t *toolset) architectureDiff() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_architecture_diff",
 		Annotations: readOnlyAnnotations(),
-		Description: "Deterministic architecture diff between a git base ref and either the live working-tree snapshot or an optional head_ref commit: new module cycles, breaking exported API, new undocumented exports, newly dead code, and untested complexity regressions. Without head_ref only the base ref is indexed and the working tree reuses the in-memory index; with head_ref both revisions are indexed in temporary worktrees. JSON matches 'goray diff --format json'. Triggered fail_on gates are returned in failed_gates on a successful query, not as a tool error.",
+		Description: "Deterministic architecture diff between a git base ref and either the live working-tree snapshot or an optional head_ref commit: new module cycles, breaking exported API, new undocumented exports, newly dead code, untested complexity regressions, and new .goray.yml layering violations. Without head_ref only the base ref is indexed and the working tree reuses the in-memory index; with head_ref both revisions are indexed in temporary worktrees. JSON matches 'goray diff --format json'. Triggered fail_on gates are returned in failed_gates on a successful query, not as a tool error.",
 		InputSchema: object(map[string]any{
 			"base_ref": propString("Git revision to compare against (default: HEAD)"),
 			"head_ref": propString("Optional git revision for the head side (two-commit diff); omit to compare against the live working tree"),
-			"fail_on":  propStringOrArray("Optional gate(s): cycles, dead_code, breaking_api, undocumented_api, untested_hotspots"),
+			"fail_on":  propStringOrArray("Optional gate(s): cycles, dead_code, breaking_api, undocumented_api, untested_hotspots, layering"),
+			"config":   propString("Optional architecture rules config path relative to the project root (default: .goray.yml)"),
 		}),
 		Run: func(ctx context.Context, args map[string]any) (string, bool) {
 			t := t.forCall(ctx)
@@ -34,12 +35,13 @@ func (t *toolset) architectureDiff() mcp.Tool {
 				return err.Error(), true
 			}
 			report, err := diff.BuildWithHeadContext(ctx, diff.Options{
-				BaseRef:   strArg(args, "base_ref", diff.DefaultBaseRef),
-				HeadRef:   strArg(args, "head_ref", ""),
-				Path:      t.src.Root(),
-				Tags:      head.BuildTags,
-				Workspace: head.Workspace,
-				FailOn:    gates,
+				BaseRef:    strArg(args, "base_ref", diff.DefaultBaseRef),
+				HeadRef:    strArg(args, "head_ref", ""),
+				Path:       t.src.Root(),
+				Tags:       head.BuildTags,
+				Workspace:  head.Workspace,
+				FailOn:     gates,
+				ConfigPath: strArg(args, "config", ""),
 			}, head)
 			if err != nil {
 				return render.JSON(map[string]any{

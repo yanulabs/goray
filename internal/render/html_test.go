@@ -37,7 +37,7 @@ func TestHTMLReportJSONContract(t *testing.T) {
 	slices.Sort(keys)
 	want := []string{
 		"build_tags", "coupled_packages", "coverage", "generated_at", "graphs",
-		"hotspots", "interfaces", "metrics", "module_cycle_components", "module_cycles",
+		"hotspots", "interfaces", "layering", "metrics", "module_cycle_components", "module_cycles",
 		"module_path", "module_paths", "modules", "packages", "repo", "symbols",
 		"total_scc_size", "tree", "truncated", "workspace",
 	}
