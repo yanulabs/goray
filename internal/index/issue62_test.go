@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,7 +32,7 @@ func Build() model.Box[int] {
 }
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +97,7 @@ type Reader interface{ Read() Doc }
 		t.Fatal(err)
 	}
 
-	idx, err := BuildWithOptions(root, BuildOptions{Workspace: true})
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{Workspace: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +139,7 @@ func Read(b model.Box) int { return b.Number }
 func Value() int { return 1 }
 `,
 	})
-	prev, err := Build(root)
+	prev, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +155,7 @@ func Build() model.Box { return model.Box{Number: 2} }
 		t.Fatal(err)
 	}
 
-	next, used, _, err := BuildIncremental(root, BuildOptions{}, prev, []string{useFile})
+	next, used, _, err := BuildIncrementalContext(context.Background(), root, BuildOptions{}, prev, []string{useFile})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +169,7 @@ func Build() model.Box { return model.Box{Number: 2} }
 		}
 	}
 
-	full, err := Build(root)
+	full, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +205,7 @@ func Use(r ports.Runner) int { return r.Run() }
 func Elsewhere()             { Wrapper{}.Other() }
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -21,7 +21,7 @@ func TestSummaryToolsReportUnavailableCacheWhileAnalysisWorks(t *testing.T) {
 			CacheFailures: 1,
 		},
 	}
-	list := New(src, render.NewRegistry(), nil)
+	list := NewWithPolicy(src, render.NewRegistry(), nil, nil, Policy{})
 	byName := map[string]int{}
 	for i, tool := range list {
 		byName[tool.Name] = i
@@ -83,8 +83,8 @@ func (quarantiningSummaries) Quarantined() []cache.QuarantineEvent {
 
 func TestProjectInfoReportsQuarantinedCache(t *testing.T) {
 	idx := buildToolFixture(t)
-	list := New(staticIndexer{idx: idx, status: index.Status{RootDir: idx.RootDir, IndexState: index.StateReady}},
-		render.NewRegistry(), quarantiningSummaries{fakeSummaries{path: "/tmp/work.db", summaryPath: "/tmp/summary.db"}})
+	list := NewWithPolicy(staticIndexer{idx: idx, status: index.Status{RootDir: idx.RootDir, IndexState: index.StateReady}},
+		render.NewRegistry(), quarantiningSummaries{fakeSummaries{path: "/tmp/work.db", summaryPath: "/tmp/summary.db"}}, nil, Policy{})
 	info := list[0]
 	for _, tool := range list {
 		if tool.Name == "project_info" {

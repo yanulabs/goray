@@ -8,20 +8,40 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
-func (b *builder) indexReferences(pkgs []*packages.Package, testOnly bool) {
-	for _, p := range pkgs {
-		pi, ok := b.pkgInfoFor(p)
-		if !ok || p.TypesInfo == nil || p.Fset == nil {
-			continue
-		}
-		b.indexPackageReferences(p, pi, testOnly)
+// refIndexer owns reference indexing: XRef/call-edge recording, field
+// ownership collection, and interface-dispatch expansion. It was extracted
+// from builder (#108, second slice) so the reference phase carries its own
+// cohesive state; shared builder state is reached through r.b.
+type refIndexer struct {
+	b *builder
+
+	pendingDispatch []dispatchCall
+	fieldOwners     map[*ast.Ident]string
+	fieldVarOwner   map[*types.Var]string
+}
+
+func newRefIndexer(b *builder) *refIndexer {
+	return &refIndexer{
+		b:             b,
+		fieldOwners:   make(map[*ast.Ident]string),
+		fieldVarOwner: make(map[*types.Var]string),
 	}
 }
 
-func (b *builder) indexPackageReferences(p *packages.Package, pi *PkgInfo, testOnly bool) {
+func (r *refIndexer) indexReferences(pkgs []*packages.Package, testOnly bool) {
+	for _, p := range pkgs {
+		pi, ok := r.b.pkgInfoFor(p)
+		if !ok || p.TypesInfo == nil || p.Fset == nil {
+			continue
+		}
+		r.indexPackageReferences(p, pi, testOnly)
+	}
+}
+
+func (r *refIndexer) indexPackageReferences(p *packages.Package, pi *PkgInfo, testOnly bool) {
 	srcMod := pi.ModuleArea
 	recordUse := func(id *ast.Ident, fromFunc string) {
-		b.recordUse(p, srcMod, id, fromFunc)
+		r.recordUse(p, srcMod, id, fromFunc)
 	}
 
 	for _, file := range p.Syntax {
@@ -32,13 +52,13 @@ func (b *builder) indexPackageReferences(p *packages.Package, pi *PkgInfo, testO
 		if testOnly && !isTest {
 			continue
 		}
-		b.collectFieldOwners(p, file)
+		r.collectFieldOwners(p, file)
 		for _, decl := range file.Decls {
 			switch d := decl.(type) {
 			case *ast.FuncDecl:
-				b.indexFuncBody(p, pi, d, recordUse)
+				r.indexFuncBody(p, pi, d, recordUse)
 			case *ast.GenDecl:
-				b.indexGenDecl(p, d, recordUse)
+				r.indexGenDecl(p, d, recordUse)
 			}
 		}
 	}
@@ -48,18 +68,28 @@ func (b *builder) indexPackageReferences(p *packages.Package, pi *PkgInfo, testO
 // Initializer calls, composite literals, and function values are attributed to
 // the declared variable (or the package init ID when the declaration is blank)
 // so call graphs and impact analysis see package initialization work.
-func (b *builder) indexGenDecl(p *packages.Package, decl *ast.GenDecl, recordUse func(*ast.Ident, string)) {
+func (r *refIndexer) indexGenDecl(p *packages.Package, decl *ast.GenDecl, recordUse func(*ast.Ident, string)) {
 	for _, spec := range decl.Specs {
 		switch s := spec.(type) {
 		case *ast.TypeSpec:
-			inspectIdents(s, func(id *ast.Ident) { recordUse(id, "") })
-		case *ast.ValueSpec:
-			if s.Type != nil {
-				inspectIdents(s.Type, func(id *ast.Ident) { recordUse(id, "") })
+			// Attribute declaration references (field types, embedded
+			// interfaces, constraints) to the declared type itself so
+			// reference edges between types exist for reachability and
+			// symbol-cycle analysis.
+			ownerID := ""
+			if obj := p.TypesInfo.Defs[s.Name]; obj != nil {
+				if id := r.b.symbolIDFor(obj); id != "" && r.b.idx.Symbols[id] != nil {
+					ownerID = id
+				}
 			}
-			callerID := b.valueSpecOwner(p, s)
+			inspectIdents(s, func(id *ast.Ident) { recordUse(id, ownerID) })
+		case *ast.ValueSpec:
+			callerID := r.valueSpecOwner(p, s)
+			if s.Type != nil {
+				inspectIdents(s.Type, func(id *ast.Ident) { recordUse(id, callerID) })
+			}
 			for _, value := range s.Values {
-				b.indexPackageValue(p, callerID, value, recordUse)
+				r.indexPackageValue(p, callerID, value, recordUse)
 			}
 		default:
 			inspectIdents(spec, func(id *ast.Ident) { recordUse(id, "") })
@@ -67,20 +97,20 @@ func (b *builder) indexGenDecl(p *packages.Package, decl *ast.GenDecl, recordUse
 	}
 }
 
-func (b *builder) valueSpecOwner(p *packages.Package, spec *ast.ValueSpec) string {
+func (r *refIndexer) valueSpecOwner(p *packages.Package, spec *ast.ValueSpec) string {
 	for _, name := range spec.Names {
 		obj := p.TypesInfo.Defs[name]
 		if obj == nil || obj.Pkg() == nil || obj.Parent() != p.Types.Scope() {
 			continue
 		}
-		if id := b.symbolIDFor(obj); id != "" && b.idx.Symbols[id] != nil {
+		if id := r.b.symbolIDFor(obj); id != "" && r.b.idx.Symbols[id] != nil {
 			return id
 		}
 	}
 	return p.PkgPath + ".init"
 }
 
-func (b *builder) indexPackageValue(p *packages.Package, callerID string, value ast.Expr, recordUse func(*ast.Ident, string)) {
+func (r *refIndexer) indexPackageValue(p *packages.Package, callerID string, value ast.Expr, recordUse func(*ast.Ident, string)) {
 	if value == nil {
 		return
 	}
@@ -88,45 +118,45 @@ func (b *builder) indexPackageValue(p *packages.Package, callerID string, value 
 		switch x := node.(type) {
 		case *ast.Ident:
 			recordUse(x, callerID)
-			b.recordFuncValue(p, callerID, x)
+			r.recordFuncValue(p, callerID, x)
 		case *ast.CompositeLit:
-			b.recordComposite(p, callerID, x)
+			r.recordComposite(p, callerID, x)
 		case *ast.CallExpr:
-			b.recordCall(p, callerID, x)
+			r.recordCall(p, callerID, x)
 		}
 		return true
 	})
 }
 
-func (b *builder) recordUse(p *packages.Package, srcMod string, id *ast.Ident, fromFunc string) {
+func (r *refIndexer) recordUse(p *packages.Package, srcMod string, id *ast.Ident, fromFunc string) {
 	obj := p.TypesInfo.Uses[id]
 	if obj == nil || obj.Pkg() == nil {
 		return
 	}
-	if !b.inModule(obj.Pkg().Path()) {
-		b.recordExternalUse(p, srcMod, id, obj, fromFunc)
+	if !r.b.inModule(obj.Pkg().Path()) {
+		r.b.recordExternalUse(p, srcMod, id, obj, fromFunc)
 		return
 	}
 	targetID := symbolID(obj)
 	if field, ok := obj.(*types.Var); ok && field.IsField() {
-		owner := b.fieldOwners[id]
+		owner := r.fieldOwners[id]
 		if owner == "" {
 			return
 		}
 		targetID = owner + "." + field.Name()
 	}
-	target, ok := b.idx.Symbols[targetID]
+	target, ok := r.b.idx.Symbols[targetID]
 	if !ok {
 		return
 	}
 	pos := p.Fset.Position(id.Pos())
 	test := strings.HasSuffix(pos.Filename, "_test.go")
-	b.idx.XRefs[target.ID] = append(b.idx.XRefs[target.ID], XRef{
+	r.b.idx.XRefs[target.ID] = append(r.b.idx.XRefs[target.ID], XRef{
 		TargetID:   target.ID,
 		FromPkg:    p.PkgPath,
 		FromMod:    srcMod,
 		FromFuncID: fromFunc,
-		File:       relFile(b.absRoot, pos.Filename),
+		File:       relFile(r.b.absRoot, pos.Filename),
 		Line:       pos.Line,
 		Test:       test,
 	})
@@ -136,15 +166,15 @@ func (b *builder) recordUse(p *packages.Package, srcMod string, id *ast.Ident, f
 	// through XRefs, impact analysis, explain_dependency(include_tests=true),
 	// and test coverage.
 	if !test && srcMod != "" && target.ModuleArea != "" && srcMod != target.ModuleArea {
-		addNested(b.modOut, srcMod, target.ModuleArea, target.Name)
-		addNested(b.modIn, target.ModuleArea, srcMod, target.Name)
+		addNested(r.b.modOut, srcMod, target.ModuleArea, target.Name)
+		addNested(r.b.modIn, target.ModuleArea, srcMod, target.Name)
 	}
 }
 
 // collectFieldOwners maps each selector/key identifier to the named struct
 // that declares the referenced field. Doing it in one pass keeps recordUse
 // linear instead of rescanning every file for every identifier.
-func (b *builder) collectFieldOwners(p *packages.Package, file *ast.File) {
+func (r *refIndexer) collectFieldOwners(p *packages.Package, file *ast.File) {
 	if p.TypesInfo == nil {
 		return
 	}
@@ -153,8 +183,8 @@ func (b *builder) collectFieldOwners(p *packages.Package, file *ast.File) {
 		case *ast.SelectorExpr:
 			if sel := p.TypesInfo.Selections[x]; sel != nil {
 				if field, ok := sel.Obj().(*types.Var); ok && field.IsField() {
-					if owner := b.fieldOwnerFor(sel.Recv(), field); owner != "" {
-						b.fieldOwners[x.Sel] = owner
+					if owner := r.fieldOwnerFor(sel.Recv(), field); owner != "" {
+						r.fieldOwners[x.Sel] = owner
 					}
 				}
 			}
@@ -170,8 +200,8 @@ func (b *builder) collectFieldOwners(p *packages.Package, file *ast.File) {
 					continue
 				}
 				if field, ok := p.TypesInfo.Uses[key].(*types.Var); ok && field.IsField() {
-					if owner := b.fieldOwnerFor(litType, field); owner != "" {
-						b.fieldOwners[key] = owner
+					if owner := r.fieldOwnerFor(litType, field); owner != "" {
+						r.fieldOwners[key] = owner
 					}
 				}
 			}
@@ -185,11 +215,11 @@ func (b *builder) collectFieldOwners(p *packages.Package, file *ast.File) {
 // and packages loaded in separate passes (workspaces and incremental merges)
 // expose distinct *types.Var objects for the same field. Origin normalization
 // covers generics; the structural lookup covers export-data boundaries.
-func (b *builder) fieldOwnerFor(recv types.Type, field *types.Var) string {
+func (r *refIndexer) fieldOwnerFor(recv types.Type, field *types.Var) string {
 	if field == nil {
 		return ""
 	}
-	if owner := b.fieldVarOwner[field.Origin()]; owner != "" {
+	if owner := r.fieldVarOwner[field.Origin()]; owner != "" {
 		return owner
 	}
 	if recv == nil {
@@ -255,7 +285,7 @@ func namedTypeID(t types.Type) string {
 	return ""
 }
 
-func (b *builder) indexFuncBody(
+func (r *refIndexer) indexFuncBody(
 	p *packages.Package,
 	pi *PkgInfo,
 	d *ast.FuncDecl,
@@ -263,7 +293,7 @@ func (b *builder) indexFuncBody(
 ) {
 	callerID := ""
 	if obj := p.TypesInfo.Defs[d.Name]; obj != nil {
-		callerID = b.symbolIDFor(obj)
+		callerID = r.b.symbolIDFor(obj)
 	}
 	if d.Type != nil {
 		inspectIdents(d.Type, func(id *ast.Ident) { recordUse(id, callerID) })
@@ -271,34 +301,30 @@ func (b *builder) indexFuncBody(
 	if d.Body == nil {
 		return
 	}
-	b.collectFuncEffects(p, d, callerID)
+	r.b.collectFuncEffects(p, d, callerID)
 
 	ast.Inspect(d.Body, func(node ast.Node) bool {
 		switch x := node.(type) {
 		case *ast.GoStmt:
-			b.countGoroutine(pi)
-		case *ast.SelectorExpr:
-			if x.Sel.Name == "Ports" {
-				b.countPorts(pi)
-			}
+			r.countGoroutine(pi)
 		case *ast.Ident:
 			recordUse(x, callerID)
-			b.recordFuncValue(p, callerID, x)
+			r.recordFuncValue(p, callerID, x)
 		case *ast.CompositeLit:
-			b.recordComposite(p, callerID, x)
+			r.recordComposite(p, callerID, x)
 		case *ast.CallExpr:
-			b.recordCall(p, callerID, x)
+			r.recordCall(p, callerID, x)
 		}
 		return true
 	})
 }
 
-func (b *builder) recordComposite(p *packages.Package, callerID string, lit *ast.CompositeLit) {
+func (r *refIndexer) recordComposite(p *packages.Package, callerID string, lit *ast.CompositeLit) {
 	if p.TypesInfo == nil || p.Fset == nil {
 		return
 	}
 	typeID := namedTypeID(p.TypesInfo.TypeOf(lit))
-	if typeID == "" || b.idx.Symbols[typeID] == nil {
+	if typeID == "" || r.b.idx.Symbols[typeID] == nil {
 		return
 	}
 	pos := p.Fset.Position(lit.Pos())
@@ -309,19 +335,19 @@ func (b *builder) recordComposite(p *packages.Package, callerID string, lit *ast
 			break
 		}
 	}
-	b.idx.CompositeLiterals[typeID] = append(b.idx.CompositeLiterals[typeID], CompositeSite{
+	r.b.idx.CompositeLiterals[typeID] = append(r.b.idx.CompositeLiterals[typeID], CompositeSite{
 		TypeID:   typeID,
 		FromPkg:  p.PkgPath,
-		FromMod:  b.pkgModule(p.PkgPath),
+		FromMod:  r.pkgModule(p.PkgPath),
 		FromFunc: callerID,
-		File:     relFile(b.absRoot, pos.Filename),
+		File:     relFile(r.b.absRoot, pos.Filename),
 		Line:     pos.Line,
 		Unkeyed:  unkeyed,
 		Test:     strings.HasSuffix(pos.Filename, "_test.go"),
 	})
 }
 
-func (b *builder) recordCall(p *packages.Package, callerID string, call *ast.CallExpr) {
+func (r *refIndexer) recordCall(p *packages.Package, callerID string, call *ast.CallExpr) {
 	if callerID == "" {
 		return
 	}
@@ -329,53 +355,55 @@ func (b *builder) recordCall(p *packages.Package, callerID string, call *ast.Cal
 	if id == nil {
 		return
 	}
-	b.recordInterfaceDispatch(p, callerID, call)
+	r.recordInterfaceDispatch(p, callerID, call)
 	fn, ok := p.TypesInfo.Uses[id].(*types.Func)
-	if !ok || fn.Pkg() == nil || !b.inModule(fn.Pkg().Path()) {
+	if !ok || fn.Pkg() == nil || !r.b.inModule(fn.Pkg().Path()) {
 		return
 	}
-	calleeID := b.symbolIDFor(fn)
-	if b.idx.Symbols[calleeID] == nil {
+	calleeID := r.b.symbolIDFor(fn)
+	if r.b.idx.Symbols[calleeID] == nil {
 		return
 	}
-	addPair(b.callees, callerID, calleeID)
-	addPair(b.callers, calleeID, callerID)
-	b.setEdgeKind(callerID, calleeID, CallEdge{Kind: "direct"})
+	addPair(r.b.callees, callerID, calleeID)
+	addPair(r.b.callers, calleeID, callerID)
+	r.setEdgeKind(callerID, calleeID, CallEdge{Kind: "direct"})
 }
 
 // recordFuncValue records a function or method referenced as a value rather
 // than called: callbacks, handler registrations, sort comparators, conversion
 // arguments, and dispatch-table entries. The func_value edge keeps call graphs
 // and static test reachability complete without inventing a call site.
-func (b *builder) recordFuncValue(p *packages.Package, callerID string, id *ast.Ident) {
+func (r *refIndexer) recordFuncValue(p *packages.Package, callerID string, id *ast.Ident) {
 	if callerID == "" || p.TypesInfo == nil || id == nil {
 		return
 	}
 	fn, ok := p.TypesInfo.Uses[id].(*types.Func)
-	if !ok || fn == nil || fn.Pkg() == nil || !b.inModule(fn.Pkg().Path()) {
+	if !ok || fn == nil || fn.Pkg() == nil || !r.b.inModule(fn.Pkg().Path()) {
 		return
 	}
-	calleeID := b.symbolIDFor(fn)
-	if calleeID == "" || b.idx.Symbols[calleeID] == nil {
+	calleeID := r.b.symbolIDFor(fn)
+	if calleeID == "" || r.b.idx.Symbols[calleeID] == nil {
 		return
 	}
-	addPair(b.callees, callerID, calleeID)
-	addPair(b.callers, calleeID, callerID)
-	b.setEdgeKind(callerID, calleeID, CallEdge{Kind: "func_value"})
+	addPair(r.b.callees, callerID, calleeID)
+	addPair(r.b.callers, calleeID, callerID)
+	r.setEdgeKind(callerID, calleeID, CallEdge{Kind: "func_value"})
 }
 
-func (b *builder) setEdgeKind(from, to string, edge CallEdge) {
+func (r *refIndexer) setEdgeKind(from, to string, edge CallEdge) {
 	key := from + "\x00" + to
-	if existing, ok := b.edgeKinds[key]; ok && existing.Kind == "direct" {
+	if existing, ok := r.b.edgeKinds[key]; ok && existing.Kind == "direct" {
 		return
 	}
-	b.edgeKinds[key] = edge
+	r.b.edgeKinds[key] = edge
 }
 
-// recordInterfaceDispatch expands an in-module interface method call to the
-// concrete implementations known from go/types. Ubiquitous stdlib interfaces
-// are not in b.ifaceOwner, so they are never expanded.
-func (b *builder) recordInterfaceDispatch(p *packages.Package, callerID string, call *ast.CallExpr) {
+// recordInterfaceDispatch expands an interface method call to the concrete
+// implementations known from go/types. In-module interfaces resolve through
+// the implementation matrix (IfaceImpls); interfaces declared outside the
+// indexed module (e.g. net/http.Handler) are queued for expansion against
+// the concrete probes in applyDispatchEdges, bounded per method.
+func (r *refIndexer) recordInterfaceDispatch(p *packages.Package, callerID string, call *ast.CallExpr) {
 	sel := selectorExpr(call.Fun)
 	if sel == nil || p.TypesInfo == nil {
 		return
@@ -384,7 +412,8 @@ func (b *builder) recordInterfaceDispatch(p *packages.Package, callerID string, 
 	if selection == nil {
 		return
 	}
-	if _, ok := selection.Recv().Underlying().(*types.Interface); !ok {
+	iface, ok := selection.Recv().Underlying().(*types.Interface)
+	if !ok {
 		return
 	}
 	fn, ok := selection.Obj().(*types.Func)
@@ -393,49 +422,157 @@ func (b *builder) recordInterfaceDispatch(p *packages.Package, callerID string, 
 	}
 	var ifaceIDs []string
 	if id := namedTypeID(selection.Recv()); id != "" {
-		if sym := b.idx.Symbols[id]; sym != nil && sym.Kind == "interface" {
+		if sym := r.b.idx.Symbols[id]; sym != nil && sym.Kind == "interface" {
 			ifaceIDs = []string{id}
 		}
 	}
 	if len(ifaceIDs) == 0 {
-		if id := b.ifaceOwner[fn]; id != "" {
+		if id := r.b.ifaceOwner[fn]; id != "" {
 			ifaceIDs = []string{id}
 		} else if fn.Pkg() != nil {
-			ifaceIDs = b.ifaceMethod[fn.Pkg().Path()+"."+fn.Name()]
+			ifaceIDs = r.b.ifaceMethod[fn.Pkg().Path()+"."+fn.Name()]
 		}
 	}
-	for _, ifaceID := range ifaceIDs {
-		b.pendingDispatch = append(b.pendingDispatch, dispatchCall{
-			caller: callerID, iface: ifaceID, method: fn.Name(),
-		})
+	if len(ifaceIDs) > 0 {
+		for _, ifaceID := range ifaceIDs {
+			r.pendingDispatch = append(r.pendingDispatch, dispatchCall{
+				caller: callerID, iface: ifaceID, method: fn.Name(),
+			})
+		}
+		return
 	}
+	// External interface (declared outside the indexed module, or an
+	// anonymous interface): expand against concrete probes at apply time.
+	pos := p.Fset.Position(sel.Pos())
+	r.pendingDispatch = append(r.pendingDispatch, dispatchCall{
+		caller:        callerID,
+		method:        fn.Name(),
+		externalIface: iface,
+		via:           types.TypeString(selection.Recv(), func(pkg *types.Package) string { return pkg.Path() }),
+		fromPkg:       p.PkgPath,
+		file:          relFile(r.b.absRoot, pos.Filename),
+		line:          pos.Line,
+		test:          strings.HasSuffix(pos.Filename, "_test.go"),
+	})
 }
 
 type dispatchCall struct {
 	caller string
 	iface  string
 	method string
+
+	// externalIface is set when the receiver's static type is an interface
+	// declared outside the indexed module (or anonymous); via is its
+	// qualified label for CallEdge.Via. fromPkg/file/line/test carry the
+	// call-site provenance used to record an XRef for the expanded edge.
+	externalIface *types.Interface
+	via           string
+	fromPkg       string
+	file          string
+	line          int
+	test          bool
 }
+
+// maxExternalDispatchImpls bounds fan-out when expanding one external
+// interface method to in-module implementations. Dispatch sites whose
+// interface has more implementations than the bound are not expanded.
+const maxExternalDispatchImpls = 64
 
 // applyDispatchEdges expands interface call sites after the implementation
 // matrix is complete. References are indexed before matchInterfaces runs.
-func (b *builder) applyDispatchEdges() {
-	for _, call := range b.pendingDispatch {
-		for _, match := range b.idx.IfaceImpls[call.iface] {
+func (r *refIndexer) applyDispatchEdges() {
+	externalCache := map[string][]string{}
+	for _, call := range r.pendingDispatch {
+		if call.externalIface != nil {
+			key := call.via + "\x00" + call.method
+			impls, computed := externalCache[key]
+			if !computed {
+				impls = r.externalDispatchMethods(call.externalIface, call.method)
+				externalCache[key] = impls
+			}
+			for _, methodID := range impls {
+				addPair(r.b.callees, call.caller, methodID)
+				addPair(r.b.callers, methodID, call.caller)
+				r.setEdgeKind(call.caller, methodID, CallEdge{Kind: "interface_dispatch", Via: call.via})
+				r.appendDispatchRef(call, methodID)
+			}
+			continue
+		}
+		for _, match := range r.b.idx.IfaceImpls[call.iface] {
 			methodID := match.MethodIDs[call.method]
 			if methodID == "" {
 				// Compatibility for indexes built before exact method maps
 				// existed: fall back to the concrete receiver's method ID.
 				methodID = match.TypeID + "." + call.method
 			}
-			if b.idx.Symbols[methodID] == nil {
+			if r.b.idx.Symbols[methodID] == nil {
 				continue
 			}
-			addPair(b.callees, call.caller, methodID)
-			addPair(b.callers, methodID, call.caller)
-			b.setEdgeKind(call.caller, methodID, CallEdge{Kind: "interface_dispatch", Via: call.iface})
+			addPair(r.b.callees, call.caller, methodID)
+			addPair(r.b.callers, methodID, call.caller)
+			r.setEdgeKind(call.caller, methodID, CallEdge{Kind: "interface_dispatch", Via: call.iface})
 		}
 	}
+}
+
+// externalDispatchMethods returns the in-module method IDs implementing one
+// external interface method, using the same instantiated concrete probes as
+// the in-module implementation matrix. Results over the fan-out bound are
+// reported as none so ubiquitous interfaces cannot flood the call graph.
+func (r *refIndexer) externalDispatchMethods(iface *types.Interface, method string) []string {
+	iface.Complete()
+	var out []string
+	for _, probe := range r.b.concreteProbes {
+		set := r.externalDispatchSet(probe, iface)
+		if set == nil {
+			continue
+		}
+		for i := 0; i < set.Len(); i++ {
+			fn, ok := set.At(i).Obj().(*types.Func)
+			if !ok || fn.Name() != method {
+				continue
+			}
+			methodID := r.b.symbolIDFor(fn)
+			if methodID != "" && r.b.idx.Symbols[methodID] != nil {
+				out = append(out, methodID)
+			}
+			break
+		}
+		if len(out) > maxExternalDispatchImpls {
+			return nil
+		}
+	}
+	return out
+}
+
+// externalDispatchSet returns the probe method set satisfying iface (value
+// set preferred, pointer set otherwise), or nil when neither does.
+func (r *refIndexer) externalDispatchSet(probe concreteProbe, iface *types.Interface) *types.MethodSet {
+	if probe.valueType != nil && probe.valueSet != nil && r.b.safeImplements(probe.valueType, iface) {
+		return probe.valueSet
+	}
+	if probe.ptrType != nil && probe.ptrSet != nil && r.b.safeImplements(probe.ptrType, iface) {
+		return probe.ptrSet
+	}
+	return nil
+}
+
+// appendDispatchRef records an XRef for one expanded external dispatch edge
+// so get_references and impact analysis see the concrete call site.
+func (r *refIndexer) appendDispatchRef(call dispatchCall, methodID string) {
+	fromMod := ""
+	if sym := r.b.idx.Symbols[call.caller]; sym != nil {
+		fromMod = sym.ModuleArea
+	}
+	r.b.idx.XRefs[methodID] = append(r.b.idx.XRefs[methodID], XRef{
+		TargetID:   methodID,
+		FromPkg:    call.fromPkg,
+		FromMod:    fromMod,
+		FromFuncID: call.caller,
+		File:       call.file,
+		Line:       call.line,
+		Test:       call.test,
+	})
 }
 
 func selectorExpr(expr ast.Expr) *ast.SelectorExpr {
@@ -457,7 +594,7 @@ func selectorExpr(expr ast.Expr) *ast.SelectorExpr {
 
 // collectImportSites records every import declaration, including blank and dot
 // imports. It runs for production and test packages.
-func (b *builder) collectImportSites(pkgs []*packages.Package, testOnly bool) {
+func (r *refIndexer) collectImportSites(pkgs []*packages.Package, testOnly bool) {
 	for _, p := range pkgs {
 		if p.Fset == nil {
 			continue
@@ -473,14 +610,14 @@ func (b *builder) collectImportSites(pkgs []*packages.Package, testOnly bool) {
 			}
 			for _, spec := range file.Imports {
 				toPkg := strings.Trim(spec.Path.Value, `"`)
-				if !b.inModule(toPkg) {
+				if !r.b.inModule(toPkg) {
 					continue
 				}
 				pos := p.Fset.Position(spec.Pos())
 				site := ImportSite{
 					FromPkg: p.PkgPath,
 					ToPkg:   toPkg,
-					File:    relFile(b.absRoot, pos.Filename),
+					File:    relFile(r.b.absRoot, pos.Filename),
 					Line:    pos.Line,
 					Test:    isTest,
 				}
@@ -495,28 +632,21 @@ func (b *builder) collectImportSites(pkgs []*packages.Package, testOnly bool) {
 						site.Alias = spec.Name.Name
 					}
 				}
-				b.idx.ImportSites = append(b.idx.ImportSites, site)
+				r.b.idx.ImportSites = append(r.b.idx.ImportSites, site)
 			}
 		}
 	}
 }
 
-func (b *builder) countGoroutine(pi *PkgInfo) {
+func (r *refIndexer) countGoroutine(pi *PkgInfo) {
 	pi.Goroutines++
 	if pi.ModuleArea != "" {
-		b.module(pi.ModuleArea).Goroutines++
+		r.b.module(pi.ModuleArea).Goroutines++
 	}
 }
 
-func (b *builder) countPorts(pi *PkgInfo) {
-	pi.PortsCalls++
-	if pi.ModuleArea != "" {
-		b.module(pi.ModuleArea).PortsCalls++
-	}
-}
-
-func (b *builder) pkgModule(pkgPath string) string {
-	if pi := b.idx.Packages[pkgPath]; pi != nil {
+func (r *refIndexer) pkgModule(pkgPath string) string {
+	if pi := r.b.idx.Packages[pkgPath]; pi != nil {
 		return pi.ModuleArea
 	}
 	return ""

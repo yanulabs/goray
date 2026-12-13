@@ -33,7 +33,11 @@ type Options struct {
 	Path      string
 	Tags      []string
 	Workspace bool
-	FailOn    []string
+	// GOOS and GOARCH select the target platform for both indexed sides;
+	// empty means the host platform.
+	GOOS   string
+	GOARCH string
+	FailOn []string
 	// ConfigPath optionally selects the .goray.yml architecture rules file.
 	// Relative paths resolve against the indexed root; when empty the default
 	// config is searched from the root upward to the repository root.
@@ -64,6 +68,18 @@ func normalizeOptions(opts Options) Options {
 	return opts
 }
 
+// deadCodeModeFor selects reachability dead-code semantics when the
+// dead_code_unreachable gate was requested; the Dead section of the report
+// then uses unreachable mode.
+func deadCodeModeFor(opts Options) string {
+	for _, gate := range opts.FailOn {
+		if gate == GateDeadCodeUnreachable {
+			return index.DeadCodeUnreachable
+		}
+	}
+	return ""
+}
+
 func buildOptions(opts Options) index.BuildOptions {
 	// Release artifacts after each build: a diff only needs the derived index,
 	// and retaining both type graphs at once doubles peak memory.
@@ -72,6 +88,8 @@ func buildOptions(opts Options) index.BuildOptions {
 		Workspace:        opts.Workspace,
 		ReleaseArtifacts: true,
 		Partial:          opts.Partial,
+		GOOS:             opts.GOOS,
+		GOARCH:           opts.GOARCH,
 	}
 }
 
@@ -264,7 +282,7 @@ func addRefWorktree(ctx context.Context, opts Options, repo, commit, rel, label 
 }
 
 func finishWorkingTreeReport(ctx context.Context, opts Options, repo, baseCommit string, rules layering.Config, rulesPath string, rulesConfigured bool, base, head *index.Index) (Report, error) {
-	report, err := CompareWithLayering(base, head, rules, rulesPath, rulesConfigured)
+	report, err := CompareWithLayeringMode(base, head, rules, rulesPath, rulesConfigured, deadCodeModeFor(opts))
 	if err != nil {
 		return Report{}, layeringUsageError(err)
 	}
@@ -281,7 +299,7 @@ func finishWorkingTreeReport(ctx context.Context, opts Options, repo, baseCommit
 }
 
 func finishRefReport(opts Options, baseCommit, headCommit string, rules layering.Config, rulesPath string, rulesConfigured bool, base, head *index.Index) (Report, error) {
-	report, err := CompareWithLayering(base, head, rules, rulesPath, rulesConfigured)
+	report, err := CompareWithLayeringMode(base, head, rules, rulesPath, rulesConfigured, deadCodeModeFor(opts))
 	if err != nil {
 		return Report{}, layeringUsageError(err)
 	}

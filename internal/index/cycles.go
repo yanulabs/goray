@@ -68,17 +68,6 @@ type moduleCycleCache struct {
 // itself is a pointer so copying Index values never copies a lock.
 var moduleCycleCacheInit sync.Mutex
 
-// ModuleCycles returns cross-module dependency cycles as node sequences whose
-// first and last element are identical (for example a -> b -> a). Go forbids
-// package cycles, so module-group cycles are a high-signal architectural smell.
-// Cycles are enumerated with Johnson's algorithm over the SCC decomposition so
-// no elementary cycle is lost, and the output order is canonical. Enumeration
-// is bounded by MaxModuleCycles and a time budget; callers that need the
-// truncation marker should use ModuleCycleReport.
-func (idx *Index) ModuleCycles() [][]string {
-	return idx.moduleCycleReport().Cycles
-}
-
 // ModuleCycleReport returns the memoized cycle analysis for this snapshot.
 // The returned value and its slices must be treated as read-only; repeated
 // calls reuse one computation for the lifetime of the index.
@@ -555,6 +544,9 @@ func (idx *Index) TrackedView() *Index {
 	out.effectsCache = nil
 	effectReportCacheInit.Unlock()
 	moduleCycleCacheInit.Unlock()
+	symbolLookupInit.Lock()
+	out.lookupCache = nil
+	symbolLookupInit.Unlock()
 	out.Symbols, out.SymbolsByName, out.CanonicalSymbols = trackedSymbols(idx)
 	out.LargeFiles = trackedLargeFiles(idx.LargeFiles)
 	fileStats, haveFileStats := idx.trackedFileStats()

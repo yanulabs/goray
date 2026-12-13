@@ -65,9 +65,9 @@ func TestSwitchProjectUpdatesActiveProject(t *testing.T) {
 		},
 		Summaries: fakeSummaries{path: "/tmp/work.db", summaryPath: "/tmp/summary.db"},
 	}}
-	list := NewWithSwitcher(fakeIndexer{}, render.NewRegistry(), fakeSummaries{path: "/tmp/old.db"}, switcher)
-	if len(list) != 31 {
-		t.Fatalf("tools = %d, want 31", len(list))
+	list := NewWithPolicy(fakeIndexer{}, render.NewRegistry(), fakeSummaries{path: "/tmp/old.db"}, switcher, Policy{})
+	if len(list) != 33 {
+		t.Fatalf("tools = %d, want 33", len(list))
 	}
 
 	tool := switchTool(t, list)
@@ -118,7 +118,7 @@ func TestSwitchProjectUpdatesActiveProject(t *testing.T) {
 
 func TestSwitchProjectFailureKeepsPreviousProject(t *testing.T) {
 	switcher := &fakeSwitcher{err: errors.New("invalid root")}
-	list := NewWithSwitcher(fakeIndexer{}, render.NewRegistry(), fakeSummaries{path: "/tmp/old.db"}, switcher)
+	list := NewWithPolicy(fakeIndexer{}, render.NewRegistry(), fakeSummaries{path: "/tmp/old.db"}, switcher, Policy{})
 	tool := switchTool(t, list)
 
 	text, failed := tool.Run(context.Background(), map[string]any{"root_dir": "/tmp/missing"})
@@ -151,7 +151,7 @@ func TestRootOverrideRoutesCallAndKeepsDefault(t *testing.T) {
 	switcher := &fakeSwitcher{projects: map[string]Project{
 		altRoot: {Indexer: alt, Summaries: fakeSummaries{path: "/tmp/alt.db"}},
 	}}
-	list := NewWithSwitcher(fakeIndexer{}, render.NewRegistry(), fakeSummaries{path: "/tmp/default.db"}, switcher)
+	list := NewWithPolicy(fakeIndexer{}, render.NewRegistry(), fakeSummaries{path: "/tmp/default.db"}, switcher, Policy{})
 	info := list[0]
 	properties, _ := info.InputSchema["properties"].(map[string]any)
 	if _, ok := properties["root_dir"]; !ok {
@@ -195,7 +195,7 @@ func TestWorkspaceOnlyOverrideTargetsActiveRoot(t *testing.T) {
 	switcher := &fakeSwitcher{projects: map[string]Project{
 		"": {Indexer: staticIndexer{idx: &index.Index{RootDir: "."}}, Summaries: fakeSummaries{path: "/tmp/workspace.db"}},
 	}}
-	list := NewWithSwitcher(fakeIndexer{}, render.NewRegistry(), fakeSummaries{path: "/tmp/default.db"}, switcher)
+	list := NewWithPolicy(fakeIndexer{}, render.NewRegistry(), fakeSummaries{path: "/tmp/default.db"}, switcher, Policy{})
 
 	text, failed := list[0].Run(context.Background(), map[string]any{"workspace": true})
 	if failed {

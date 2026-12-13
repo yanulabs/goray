@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"fmt"
 	"go/token"
 	"go/types"
@@ -9,6 +10,18 @@ import (
 
 	"golang.org/x/tools/go/packages"
 )
+
+// canonicalTypeForTest renders the canonical form of t through the
+// builder's type writer. It replaces the former production
+// builder.canonicalType helper, which only tests called (#140).
+func canonicalTypeForTest(b *builder, t types.Type) string {
+	if b.canonical == nil {
+		b.canonical = newTypeCanonicalizer(b.inModule)
+	}
+	var sb strings.Builder
+	b.canonical.writeCanonicalType(&sb, t, map[types.Type]int{})
+	return sb.String()
+}
 
 func TestCanonicalAnonymousCompositeTypes(t *testing.T) {
 	files := map[string]string{"a/a.go": `package a
@@ -71,7 +84,7 @@ type Defined Named
 		before[id] = sym.ContentHash
 	}
 
-	idx2, err := Build(dir)
+	idx2, err := BuildWithOptionsContext(context.Background(), dir, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,9 +107,9 @@ type Defined Named
 		t.Fatal("S is not a struct")
 	}
 	b := &builder{modPath: "example.com/sig"}
-	closer := b.canonicalType(sType.Field(0).Type())
-	reader := b.canonicalType(sType.Field(1).Type())
-	duplicate := b.canonicalType(sType.Field(2).Type())
+	closer := canonicalTypeForTest(b, sType.Field(0).Type())
+	reader := canonicalTypeForTest(b, sType.Field(1).Type())
+	duplicate := canonicalTypeForTest(b, sType.Field(2).Type())
 	if closer != duplicate {
 		t.Fatalf("equal anonymous interfaces differ:\n%s\n%s", closer, duplicate)
 	}
@@ -106,7 +119,7 @@ type Defined Named
 	if !strings.Contains(reader, "interface{") || !strings.Contains(reader, "Reset") || strings.Contains(reader, "recv(") {
 		t.Fatalf("embedded anonymous interface canonical form = %q", reader)
 	}
-	if got := b.canonicalType(sType.Field(0).Type()); got != closer {
+	if got := canonicalTypeForTest(b, sType.Field(0).Type()); got != closer {
 		t.Fatalf("canonical form is not repeatable: %q != %q", got, closer)
 	}
 
@@ -114,13 +127,13 @@ type Defined Named
 	if !ok {
 		t.Fatal("Use is not a function")
 	}
-	useForm := b.canonicalType(use)
+	useForm := canonicalTypeForTest(b, use)
 	if !strings.Contains(useForm, "interface{Read") || !strings.Contains(useForm, "interface{Close") {
 		t.Fatalf("function anonymous interfaces = %q", useForm)
 	}
 
 	for _, name := range []string{"A", "B", "Comparable", "I"} {
-		form := b.canonicalType(scope.Lookup(name).Type())
+		form := canonicalTypeForTest(b, scope.Lookup(name).Type())
 		if form == "" || len(form) > 4096 {
 			t.Fatalf("%s canonical form suspicious: %d bytes", name, len(form))
 		}
@@ -128,22 +141,22 @@ type Defined Named
 			t.Fatalf("%s serialized a synthetic receiver: %q", name, form)
 		}
 	}
-	aForm := b.canonicalType(scope.Lookup("A").Type())
+	aForm := canonicalTypeForTest(b, scope.Lookup("A").Type())
 	if !strings.Contains(aForm, "cycle(") {
 		t.Fatalf("mutually recursive interface lacks cycle marker: %q", aForm)
 	}
-	comparable := b.canonicalType(scope.Lookup("Comparable").Type())
+	comparable := canonicalTypeForTest(b, scope.Lookup("Comparable").Type())
 	if !strings.Contains(comparable, "cycle(") {
 		t.Fatalf("recursive generic constraint lacks cycle marker: %q", comparable)
 	}
-	if alias := b.canonicalType(scope.Lookup("MyAlias").Type()); alias == "" {
+	if alias := canonicalTypeForTest(b, scope.Lookup("MyAlias").Type()); alias == "" {
 		t.Fatal("alias canonical form is empty")
 	}
 
 	for _, typ := range []types.Type{use, sType, scope.Lookup("A").Type(), scope.Lookup("Comparable").Type()} {
 		const printed = "func(int) error"
-		want := hashText(printed + "\n" + b.canonicalType(typ))
-		if got := b.canonicalSignatureHash(printed, typ); got != want {
+		want := hashText(printed + "\n" + canonicalTypeForTest(b, typ))
+		if got := b.canonical.canonicalSignatureHash(printed, typ); got != want {
 			t.Fatalf("streamed signature hash changed: got %s want %s", got, want)
 		}
 	}
@@ -181,19 +194,19 @@ func TestCanonicalTypeDiamondDAGIsLinear(t *testing.T) {
 	const levels, width = 12, 2
 	root := buildDiamondDAG(levels, width)
 	b := &builder{modPath: diamondModule}
-	form := b.canonicalType(root)
+	form := canonicalTypeForTest(b, root)
 	reachable := levels*width - (width - 1)
-	if len(b.canonicalTypes) != reachable {
-		t.Fatalf("memoized types = %d, want %d", len(b.canonicalTypes), reachable)
+	if len(b.canonical.canonicalTypes) != reachable {
+		t.Fatalf("memoized types = %d, want %d", len(b.canonical.canonicalTypes), reachable)
 	}
 	if len(form) > 2048 {
 		t.Fatalf("root canonical form grew with the DAG: %d bytes", len(form))
 	}
-	if b.canonicalCycles != 0 {
-		t.Fatalf("acyclic diamond reported %d cycles", b.canonicalCycles)
+	if b.canonical.canonicalCycles != 0 {
+		t.Fatalf("acyclic diamond reported %d cycles", b.canonical.canonicalCycles)
 	}
 
-	again := (&builder{modPath: diamondModule}).canonicalType(root)
+	again := canonicalTypeForTest(&builder{modPath: diamondModule}, root)
 	if again != form {
 		t.Fatalf("canonical form is not deterministic:\n%s\n%s", form, again)
 	}
@@ -203,7 +216,7 @@ func TestCanonicalTypeDiamondDAGIsLinear(t *testing.T) {
 	leaf.SetUnderlying(types.NewStruct([]*types.Var{
 		types.NewField(token.NoPos, leafObj.Pkg(), "Changed", types.Typ[types.String], false),
 	}, nil))
-	changed := (&builder{modPath: diamondModule}).canonicalType(root)
+	changed := canonicalTypeForTest(&builder{modPath: diamondModule}, root)
 	if changed == form {
 		t.Fatal("nested definition change did not change the root canonical form")
 	}
@@ -214,7 +227,7 @@ func BenchmarkCanonicalTypeDiamondDAG12(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		builder := &builder{modPath: diamondModule}
-		if form := builder.canonicalType(root); form == "" {
+		if form := canonicalTypeForTest(builder, root); form == "" {
 			b.Fatal("empty canonical form")
 		}
 	}

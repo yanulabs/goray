@@ -23,7 +23,7 @@ func TestStoreWaitReturnsIndexingErrorWhileBuilding(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	store := NewStore(dir, nil)
+	store := NewStoreWithOptions(dir, nil, BuildOptions{})
 	release := make(chan struct{})
 	entered := make(chan struct{})
 	var once sync.Once
@@ -32,7 +32,7 @@ func TestStoreWaitReturnsIndexingErrorWhileBuilding(t *testing.T) {
 		<-release
 		return nil
 	})
-	store.Start()
+	store.StartContext(context.Background())
 
 	select {
 	case <-entered:
@@ -68,8 +68,8 @@ func TestStoreWaitServesSnapshotDuringLongRebuild(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package rebuild\n\nfunc A() {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	store := NewStore(dir, nil)
-	store.Start()
+	store := NewStoreWithOptions(dir, nil, BuildOptions{})
+	store.StartContext(context.Background())
 	store.WaitForBuild()
 
 	release := make(chan struct{})
@@ -82,7 +82,7 @@ func TestStoreWaitServesSnapshotDuringLongRebuild(t *testing.T) {
 		<-release
 		return nil
 	})
-	go func() { _ = store.Rebuild() }()
+	go func() { _ = store.RebuildContext(context.Background()) }()
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):

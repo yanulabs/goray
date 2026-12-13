@@ -19,6 +19,10 @@ func (c *Cache) queryContext(ctx context.Context, query string, args ...any) (*s
 }
 
 // QueryCount returns the number of SQL statements issued by summary lookups.
+//
+// It is intentionally exported as test instrumentation (report assembly
+// tests assert bulk lookups stay O(1)) and is not used by production paths;
+// kept as a documented exception to the test-only-helper cleanup (#140).
 func (c *Cache) QueryCount() uint64 {
 	return c.sqlQueries.Load()
 }

@@ -31,11 +31,6 @@ type graphStep struct {
 	edge      func(cur, next string) Edge
 }
 
-// CallGraph walks callers/callees breadth-first from rootID.
-func (idx *Index) CallGraph(rootID, direction string, depth, limit int) Graph {
-	return idx.CallGraphWithOptions(rootID, direction, depth, limit, true)
-}
-
 // CallGraphWithOptions optionally includes interface_dispatch edges.
 func (idx *Index) CallGraphWithOptions(rootID, direction string, depth, limit int, includeInterfaceDispatch bool) Graph {
 	steps := make([]graphStep, 0, 2)

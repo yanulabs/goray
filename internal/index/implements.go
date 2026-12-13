@@ -106,26 +106,37 @@ func (b *builder) collectImportedInterfaces(pkgs []*packages.Package) {
 }
 
 // safeImplements guards against types.Implements panics on uninstantiated
-// generic or otherwise incomplete types.
-func safeImplements(t types.Type, iface *types.Interface) (ok bool) {
+// generic or otherwise incomplete types. A recovered panic is recorded on
+// the snapshot (see panics.go) and reported as "does not implement".
+func (b *builder) safeImplements(t types.Type, iface *types.Interface) (ok bool) {
 	defer func() {
-		if recover() != nil {
+		if recovered := recover(); recovered != nil {
+			b.recordRecoveredPanic("safeImplements", panicTarget(t), recovered)
 			ok = false
 		}
 	}()
-	return types.Implements(t, iface)
+	implements := b.implementsFunc
+	if implements == nil {
+		implements = types.Implements
+	}
+	return implements(t, iface)
 }
 
 // safeInstantiate instantiates orig and reports whether the operation
 // succeeded. go/types panics for non-generic or otherwise malformed origins;
 // generic matching treats those declarations as non-implementable instead.
-func safeInstantiate(orig types.Type, targs []types.Type, validate bool) (inst types.Type, ok bool) {
+func (b *builder) safeInstantiate(orig types.Type, targs []types.Type, validate bool) (inst types.Type, ok bool) {
 	defer func() {
-		if recover() != nil {
+		if recovered := recover(); recovered != nil {
+			b.recordRecoveredPanic("safeInstantiate", panicTarget(orig), recovered)
 			inst, ok = nil, false
 		}
 	}()
-	inst, err := types.Instantiate(nil, orig, targs, validate)
+	instantiate := b.instantiateFunc
+	if instantiate == nil {
+		instantiate = types.Instantiate
+	}
+	inst, err := instantiate(nil, orig, targs, validate)
 	if err != nil || inst == nil {
 		return nil, false
 	}
@@ -156,7 +167,7 @@ type concreteProbe struct {
 	ptrSet    *types.MethodSet
 }
 
-func newConcreteProbe(typ concreteType) concreteProbe {
+func (b *builder) newConcreteProbe(typ concreteType) concreteProbe {
 	probe := concreteProbe{typ: typ, valueSet: typ.value, ptrSet: typ.ptr}
 	if typ.named == nil {
 		return probe
@@ -172,7 +183,7 @@ func newConcreteProbe(typ concreteType) concreteProbe {
 	// compared with instantiated interfaces. Validation is unnecessary (and
 	// can be fragile for self-referential constraints); interface constraints
 	// are checked when the interface is instantiated instead.
-	if inst, ok := safeInstantiate(typ.named, typeParamsSlice(params), false); ok {
+	if inst, ok := b.safeInstantiate(typ.named, typeParamsSlice(params), false); ok {
 		probe.valueType = inst
 		probe.ptrType = types.NewPointer(inst)
 		probe.valueSet = types.NewMethodSet(inst)
@@ -195,9 +206,14 @@ type ifaceMatch struct {
 // unifying the interface and concrete method signatures; constrained type
 // arguments are validated by types.Instantiate. Any go/types panic is treated
 // as "does not implement" so indexing never crashes on malformed generics.
-func matchTypeIface(probe concreteProbe, iface ifaceType) (match ifaceMatch, ok bool) {
+func (b *builder) matchTypeIface(probe concreteProbe, iface ifaceType) (match ifaceMatch, ok bool) {
 	defer func() {
-		if recover() != nil {
+		if recovered := recover(); recovered != nil {
+			target := panicTarget(probe.valueType)
+			if target == "" {
+				target = panicTarget(iface.origin)
+			}
+			b.recordRecoveredPanic("matchTypeIface", target, recovered)
 			match, ok = ifaceMatch{}, false
 		}
 	}()
@@ -210,10 +226,10 @@ func matchTypeIface(probe concreteProbe, iface ifaceType) (match ifaceMatch, ok 
 	}
 
 	if iface.params == nil || iface.params.Len() == 0 {
-		if probe.valueSet.Len() >= required && safeImplements(probe.valueType, iface.iface) {
+		if probe.valueSet.Len() >= required && b.safeImplements(probe.valueType, iface.iface) {
 			return ifaceMatch{iface: iface.iface, methods: probe.valueSet}, true
 		}
-		if safeImplements(probe.ptrType, iface.iface) {
+		if b.safeImplements(probe.ptrType, iface.iface) {
 			return ifaceMatch{iface: iface.iface, methods: probe.ptrSet, viaPtr: true}, true
 		}
 		return ifaceMatch{}, false
@@ -225,7 +241,7 @@ func matchTypeIface(probe concreteProbe, iface ifaceType) (match ifaceMatch, ok 
 		return ifaceMatch{}, false
 	}
 	for _, args := range ifaceArgCandidates(probe, iface) {
-		inst, instantiated := safeInstantiate(iface.origin, args, true)
+		inst, instantiated := b.safeInstantiate(iface.origin, args, true)
 		if !instantiated {
 			continue
 		}
@@ -233,10 +249,10 @@ func matchTypeIface(probe concreteProbe, iface ifaceType) (match ifaceMatch, ok 
 		if !isIface || !instIface.IsMethodSet() {
 			continue
 		}
-		if probe.valueSet.Len() >= required && safeImplements(probe.valueType, instIface) {
+		if probe.valueSet.Len() >= required && b.safeImplements(probe.valueType, instIface) {
 			return ifaceMatch{iface: instIface, methods: probe.valueSet}, true
 		}
-		if safeImplements(probe.ptrType, instIface) {
+		if b.safeImplements(probe.ptrType, instIface) {
 			return ifaceMatch{iface: instIface, methods: probe.ptrSet, viaPtr: true}, true
 		}
 	}
@@ -551,13 +567,14 @@ func markInterfaceMethod(methods *types.MethodSet, iface *types.Interface, idx *
 func (b *builder) matchInterfaces() {
 	probes := make([]concreteProbe, 0, len(b.concrete))
 	for _, typ := range b.concrete {
-		probes = append(probes, newConcreteProbe(typ))
+		probes = append(probes, b.newConcreteProbe(typ))
 	}
+	b.concreteProbes = probes
 
 	for _, iface := range b.ifaces {
 		for i := range probes {
 			probe := probes[i]
-			match, ok := matchTypeIface(probe, iface)
+			match, ok := b.matchTypeIface(probe, iface)
 			if !ok {
 				continue
 			}
@@ -579,7 +596,7 @@ func (b *builder) matchInterfaces() {
 	for i := range probes {
 		probe := probes[i]
 		for _, iface := range b.visibleIfaces {
-			match, ok := matchTypeIface(probe, iface)
+			match, ok := b.matchTypeIface(probe, iface)
 			if !ok {
 				continue
 			}

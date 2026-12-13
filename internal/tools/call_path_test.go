@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -55,7 +56,7 @@ func Register() { _ = Callback }
 			t.Fatal(err)
 		}
 	}
-	idx, err := index.Build(dir)
+	idx, err := index.BuildWithOptionsContext(context.Background(), dir, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +65,7 @@ func Register() { _ = Callback }
 
 func callPathTool(t *testing.T, idx *index.Index) mcp.Tool {
 	t.Helper()
-	for _, tool := range New(staticIndexer{idx: idx}, render.NewRegistry(), nil) {
+	for _, tool := range NewWithPolicy(staticIndexer{idx: idx}, render.NewRegistry(), nil, nil, Policy{}) {
 		if tool.Name == "find_call_path" {
 			return tool
 		}

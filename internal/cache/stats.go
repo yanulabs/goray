@@ -52,6 +52,33 @@ func (c *Cache) Stats(ctx context.Context) (Stats, error) {
 		return Stats{}, err
 	}
 	stats.SchemaVersion = version
+	if err := c.fillTableCounts(ctx, &stats); err != nil {
+		return Stats{}, err
+	}
+	if err := c.fillWorkingSymbolCounts(ctx, &stats); err != nil {
+		return Stats{}, err
+	}
+	if err := scanCounts(ctx, c, "SELECT kind, COUNT(*) FROM "+c.summaryTable("summary_cache")+" GROUP BY kind", stats.CachedSummariesByKind); err != nil {
+		return Stats{}, err
+	}
+
+	if err := c.fillSummaryStates(ctx, &stats); err != nil {
+		return Stats{}, err
+	}
+	if err := c.fillRecentSummaries(ctx, &stats); err != nil {
+		return Stats{}, err
+	}
+	lastGC, err := c.LastGC(ctx)
+	if err != nil {
+		return Stats{}, err
+	}
+	stats.LastGC = lastGC
+	return stats, nil
+}
+
+// fillTableCounts fills the per-table row counts (root-scoped for working
+// tables) and mirrors the headline counts into dedicated fields.
+func (c *Cache) fillTableCounts(ctx context.Context, stats *Stats) error {
 	for _, table := range []struct {
 		name string
 		ref  string
@@ -71,14 +98,19 @@ func (c *Cache) Stats(ctx context.Context) (Stats, error) {
 			}
 		}
 		if err := c.db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
-			return Stats{}, err
+			return err
 		}
 		stats.Tables[table.name] = count
 	}
 	stats.WorkingEdges = stats.Tables["working_edges"]
 	stats.CachedSummaries = stats.Tables["summary_cache"]
 	stats.SymbolHistory = stats.Tables["symbol_history"]
+	return nil
+}
 
+// fillWorkingSymbolCounts fills the by-kind/by-module rollups plus the
+// eligible and dead totals, all scoped to the active root.
+func (c *Cache) fillWorkingSymbolCounts(ctx context.Context, stats *Stats) error {
 	for _, group := range []struct {
 		column string
 		target map[string]int
@@ -93,7 +125,7 @@ func (c *Cache) Stats(ctx context.Context) (Stats, error) {
 			args = rootArgs
 		}
 		if err := scanCounts(ctx, c, query+" GROUP BY "+group.column, group.target, args...); err != nil {
-			return Stats{}, err
+			return err
 		}
 	}
 	workingWhere, workingArgs := c.rootCondition("")
@@ -104,15 +136,17 @@ func (c *Cache) Stats(ctx context.Context) (Stats, error) {
 		deadQuery += " AND " + workingWhere
 	}
 	if err := c.db.QueryRowContext(ctx, eligibleQuery, workingArgs...).Scan(&stats.EligibleSymbols); err != nil {
-		return Stats{}, err
+		return err
 	}
 	if err := c.db.QueryRowContext(ctx, deadQuery, workingArgs...).Scan(&stats.DeadSymbols); err != nil {
-		return Stats{}, err
+		return err
 	}
-	if err := scanCounts(ctx, c, "SELECT kind, COUNT(*) FROM "+c.summaryTable("summary_cache")+" GROUP BY kind", stats.CachedSummariesByKind); err != nil {
-		return Stats{}, err
-	}
+	return nil
+}
 
+// fillSummaryStates fills the eligible-symbol counts per sync state.
+func (c *Cache) fillSummaryStates(ctx context.Context, stats *Stats) error {
+	workingWhere, workingArgs := c.rootCondition("")
 	stateQuery := "SELECT state, COUNT(*) FROM (SELECT " + c.stateExpr() + " AS state FROM working_symbols w WHERE w.is_eligible = 1"
 	stateArgs := []any{PromptVersion, PromptVersion, PromptVersion, PromptVersion}
 	if workingWhere != "" {
@@ -122,52 +156,51 @@ func (c *Cache) Stats(ctx context.Context) (Stats, error) {
 	stateQuery += ") GROUP BY state"
 	rows, err := c.db.QueryContext(ctx, stateQuery, stateArgs...)
 	if err != nil {
-		return Stats{}, err
+		return err
 	}
 	for rows.Next() {
 		var state string
 		var count int
 		if err := rows.Scan(&state, &count); err != nil {
 			_ = rows.Close()
-			return Stats{}, err
+			return err
 		}
 		stats.SummaryStates[state] = count
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return Stats{}, err
+		return err
 	}
 	if err := rows.Close(); err != nil {
-		return Stats{}, err
+		return err
 	}
+	return nil
+}
 
-	rows, err = c.db.QueryContext(ctx, `
+// fillRecentSummaries fills the ten most recently accessed cached summaries.
+func (c *Cache) fillRecentSummaries(ctx context.Context, stats *Stats) error {
+	rows, err := c.db.QueryContext(ctx, `
 SELECT content_hash, kind, model_id, summary_json, created_at, last_accessed_at
 FROM `+c.summaryTable("summary_cache")+` ORDER BY last_accessed_at DESC LIMIT 10`)
 	if err != nil {
-		return Stats{}, err
+		return err
 	}
 	for rows.Next() {
 		var row SummaryRow
 		if err := rows.Scan(&row.ContentHash, &row.Kind, &row.ModelID, &row.SummaryJSON, &row.CreatedAt, &row.LastAccessedAt); err != nil {
 			_ = rows.Close()
-			return Stats{}, err
+			return err
 		}
 		stats.RecentSummaries = append(stats.RecentSummaries, row)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return Stats{}, err
+		return err
 	}
 	if err := rows.Close(); err != nil {
-		return Stats{}, err
+		return err
 	}
-	lastGC, err := c.LastGC(ctx)
-	if err != nil {
-		return Stats{}, err
-	}
-	stats.LastGC = lastGC
-	return stats, nil
+	return nil
 }
 
 func (c *Cache) schemaVersion(ctx context.Context) (int, error) {

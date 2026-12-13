@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"slices"
 	"testing"
 )
@@ -113,7 +114,7 @@ func UseReader[T any](r ports.Reader[T]) T { return r.Read() }
 func UseConstraint[T ports.Reader[int]](r T) int { return r.Read() }
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

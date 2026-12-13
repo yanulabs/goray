@@ -137,7 +137,7 @@ func TestCompactProjectionsIncludeCachedModuleSummaries(t *testing.T) {
 func toolMapWithSummaries(t *testing.T, idx *index.Index, summaries Summaries) map[string]mcp.Tool {
 	t.Helper()
 	out := map[string]mcp.Tool{}
-	for _, tool := range New(staticIndexer{idx: idx}, render.NewRegistry(), summaries) {
+	for _, tool := range NewWithPolicy(staticIndexer{idx: idx}, render.NewRegistry(), summaries, nil, Policy{}) {
 		out[tool.Name] = tool
 	}
 	return out
@@ -200,6 +200,10 @@ func TestEnclosingSummaryQueriesFirstCandidateOnce(t *testing.T) {
 }
 
 func TestRunCommandPackagesValidationAndBuildTags(t *testing.T) {
+	previousCGO := cgoEnabledFunc
+	cgoEnabledFunc = func() bool { return true }
+	t.Cleanup(func() { cgoEnabledFunc = previousCGO })
+
 	tests := []struct {
 		name      string
 		packages  any
@@ -222,7 +226,7 @@ func TestRunCommandPackagesValidationAndBuildTags(t *testing.T) {
 			if test.packages != nil {
 				args["packages"] = test.packages
 			}
-			got, err := testCommandArgs(args, []string{"integration", "unit"})
+			got, _, _, err := testCommandArgs(args, []string{"integration", "unit"}, defaultRunTestsMaxTimeoutSeconds)
 			if test.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), test.wantError) {
 					t.Fatalf("error = %v, want %q", err, test.wantError)
@@ -273,10 +277,10 @@ func TestTagged(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tools := New(staticIndexer{
+	tools := NewWithPolicy(staticIndexer{
 		idx:    &index.Index{RootDir: dir},
 		status: index.Status{BuildTags: []string{"integration"}},
-	}, render.NewRegistry(), nil)
+	}, render.NewRegistry(), nil, nil, Policy{})
 	var runTool func(context.Context, map[string]any) (string, bool)
 	for _, tool := range tools {
 		if tool.Name == "run_tests" {

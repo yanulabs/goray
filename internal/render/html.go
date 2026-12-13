@@ -132,7 +132,6 @@ type HTMLModuleCard struct {
 	TestLOC        int          `json:"test_loc"`
 	TestOnly       bool         `json:"test_only,omitempty"`
 	RootExported   int          `json:"root_exported"`
-	PortsCalls     int          `json:"ports_calls"`
 	Goroutines     int          `json:"goroutines"`
 	OutModules     int          `json:"out_modules"`
 	InModules      int          `json:"in_modules"`
@@ -306,11 +305,9 @@ func BuildHotspots(symbols []HTMLSymbol) []HTMLSymbol {
 	return hotspots
 }
 
-// LayoutGraph assigns deterministic layer/order coordinates, breaking cycles
-// lexically when no acyclic frontier remains.
-func LayoutGraph(graph HTMLGraph) HTMLGraph {
-	nodes := append([]HTMLGraphNode(nil), graph.Nodes...)
-	edges := uniqueGraphEdges(graph.Edges)
+// graphAdjacency indexes nodes and builds the deduplicated-by-caller edge
+// adjacency lists and indegree counts, skipping unknown or self edges.
+func graphAdjacency(nodes []HTMLGraphNode, edges []HTMLGraphEdge) ([][]int, []int) {
 	index := make(map[string]int, len(nodes))
 	for i := range nodes {
 		index[nodes[i].ID] = i
@@ -326,7 +323,13 @@ func LayoutGraph(graph HTMLGraph) HTMLGraph {
 		adjacency[from] = append(adjacency[from], to)
 		indegree[to]++
 	}
+	return adjacency, indegree
+}
 
+// graphLayers runs Kahn's algorithm over the ready frontier, assigning each
+// node the length of the longest path reaching it. Cycles are broken at the
+// lexically smallest unprocessed node when no frontier remains.
+func graphLayers(nodes []HTMLGraphNode, adjacency [][]int, indegree []int) []int {
 	layer := make([]int, len(nodes))
 	processed := make([]bool, len(nodes))
 	ready := make([]int, 0, len(nodes))
@@ -369,7 +372,12 @@ func LayoutGraph(graph HTMLGraph) HTMLGraph {
 			}
 		}
 	}
+	return layer
+}
 
+// assignNodeOrders writes each node's layer and its deterministic order
+// within that layer.
+func assignNodeOrders(nodes []HTMLGraphNode, layer []int) {
 	byLayer := make(map[int][]int)
 	for i := range nodes {
 		nodes[i].Layer = layer[i]
@@ -381,6 +389,16 @@ func LayoutGraph(graph HTMLGraph) HTMLGraph {
 			nodes[idx].Order = order
 		}
 	}
+}
+
+// LayoutGraph assigns deterministic layer/order coordinates, breaking cycles
+// lexically when no acyclic frontier remains.
+func LayoutGraph(graph HTMLGraph) HTMLGraph {
+	nodes := append([]HTMLGraphNode(nil), graph.Nodes...)
+	edges := uniqueGraphEdges(graph.Edges)
+	adjacency, indegree := graphAdjacency(nodes, edges)
+	layer := graphLayers(nodes, adjacency, indegree)
+	assignNodeOrders(nodes, layer)
 	return HTMLGraph{Nodes: nodes, Edges: edges}
 }
 

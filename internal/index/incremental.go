@@ -11,14 +11,6 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
-// BuildIncremental reloads only packages affected by changed files. The second
-// return value reports whether an incremental path was used; the third is the
-// number of production packages actually reloaded (or indexed by a full
-// fallback).
-func BuildIncremental(rootDir string, opts BuildOptions, prev *Index, changed []string) (*Index, bool, int, error) {
-	return BuildIncrementalContext(context.Background(), rootDir, opts, prev, changed)
-}
-
 // BuildIncrementalContext is BuildIncremental with cancellation.
 func BuildIncrementalContext(ctx context.Context, rootDir string, opts BuildOptions, prev *Index, changed []string) (*Index, bool, int, error) {
 	start := time.Now()
@@ -27,6 +19,7 @@ func BuildIncrementalContext(ctx context.Context, rootDir string, opts BuildOpti
 		return nil, false, 0, err
 	}
 	opts.Tags = NormalizeTags(opts.Tags)
+	opts = normalizeTarget(opts)
 	if !opts.Workspace {
 		opts.Workspace = workspaceRootAt(absRoot)
 	}
@@ -38,48 +31,12 @@ func BuildIncrementalContext(ctx context.Context, rootDir string, opts BuildOpti
 		}
 		return idx, false, len(idx.Packages), nil
 	}
-	if prev == nil || prev.RootDir != absRoot || len(prev.pkgs) == 0 {
+	dirty, ok := incrementalDirtyPackages(prev, absRoot, opts, changed)
+	if !ok {
 		return full()
 	}
-	if prev.Partial || len(prev.ExcludedPackages) > 0 {
-		// Excluded packages have no retained artifacts to merge with, and a
-		// merged build could silently drop the partial marker while the tree is
-		// still broken. Re-evaluate the complete package set instead.
+	if !packageDirsExist(prev) {
 		return full()
-	}
-	if prev.Workspace != opts.Workspace || !sameStrings(prev.BuildTags, opts.Tags) || len(changed) == 0 {
-		return full()
-	}
-
-	dirty := map[string]bool{}
-	for _, path := range changed {
-		abs := path
-		if !filepath.IsAbs(abs) {
-			abs = filepath.Join(absRoot, filepath.FromSlash(path))
-		}
-		abs = filepath.Clean(abs)
-		base := filepath.Base(abs)
-		if base == "go.mod" || base == "go.sum" || base == "go.work" {
-			return full()
-		}
-		pkgPath, ok := packageForFile(prev, abs)
-		if !ok {
-			// A file outside any previously known package usually means a new
-			// package or directory; a blind incremental merge would miss it.
-			return full()
-		}
-		dirty[pkgPath] = true
-	}
-	if len(dirty) == 0 {
-		return full()
-	}
-	for _, info := range prev.Packages {
-		if info.Dir == "" {
-			continue
-		}
-		if stat, err := os.Stat(info.Dir); err != nil || !stat.IsDir() {
-			return full()
-		}
 	}
 
 	affected := reverseImportClosure(prev, dirty)
@@ -104,6 +61,70 @@ func BuildIncrementalContext(ctx context.Context, rootDir string, opts BuildOpti
 		return nil, true, len(pkgs), err
 	}
 	return idx, true, len(pkgs), nil
+}
+
+// incrementalDirtyPackages reports the packages directly dirtied by changed,
+// when an incremental merge against prev is eligible at all. Any doubt
+// (mismatched root/options, partial previous snapshot, module files, or
+// files outside known packages) returns ok=false and the caller falls back
+// to a full build.
+func incrementalDirtyPackages(prev *Index, absRoot string, opts BuildOptions, changed []string) (map[string]bool, bool) {
+	if prev == nil || prev.RootDir != absRoot || len(prev.pkgs) == 0 {
+		return nil, false
+	}
+	if prev.Partial || len(prev.ExcludedPackages) > 0 {
+		// Excluded packages have no retained artifacts to merge with, and a
+		// merged build could silently drop the partial marker while the tree is
+		// still broken. Re-evaluate the complete package set instead.
+		return nil, false
+	}
+	if prev.Workspace != opts.Workspace || !sameStrings(prev.BuildTags, opts.Tags) || prev.GOOS != opts.GOOS || prev.GOARCH != opts.GOARCH || len(changed) == 0 {
+		return nil, false
+	}
+	return dirtyPackagesForChanges(prev, absRoot, changed)
+}
+
+// dirtyPackagesForChanges maps changed files to their owning packages.
+// Module files and files outside any previously known package abort the
+// incremental path (ok=false).
+func dirtyPackagesForChanges(prev *Index, absRoot string, changed []string) (map[string]bool, bool) {
+	dirty := map[string]bool{}
+	for _, path := range changed {
+		abs := path
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(absRoot, filepath.FromSlash(path))
+		}
+		abs = filepath.Clean(abs)
+		base := filepath.Base(abs)
+		if base == "go.mod" || base == "go.sum" || base == "go.work" {
+			return nil, false
+		}
+		pkgPath, ok := packageForFile(prev, abs)
+		if !ok {
+			// A file outside any previously known package usually means a new
+			// package or directory; a blind incremental merge would miss it.
+			return nil, false
+		}
+		dirty[pkgPath] = true
+	}
+	if len(dirty) == 0 {
+		return nil, false
+	}
+	return dirty, true
+}
+
+// packageDirsExist reports whether every recorded package directory still
+// exists on disk.
+func packageDirsExist(prev *Index) bool {
+	for _, info := range prev.Packages {
+		if info.Dir == "" {
+			continue
+		}
+		if stat, err := os.Stat(info.Dir); err != nil || !stat.IsDir() {
+			return false
+		}
+	}
+	return true
 }
 
 func sameStrings(a, b []string) bool {
@@ -192,6 +213,7 @@ func loadAffectedPackages(ctx context.Context, opts BuildOptions, prev *Index, a
 		Dir:     prev.RootDir,
 		Tests:   true,
 		Mode:    loadMode | packages.NeedForTest,
+		Env:     targetEnv(opts),
 	}
 	if len(opts.Tags) > 0 {
 		config.BuildFlags = []string{"-tags=" + strings.Join(opts.Tags, ",")}

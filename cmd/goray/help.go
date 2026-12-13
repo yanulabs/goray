@@ -13,7 +13,8 @@ Usage:
 
 Commands:
   serve [path]                 Run MCP (stdio + optional HTTP) and the report UI (default: .)
-  export <html|md|dot> [path]  Export an architecture report or dependency graph
+  export <html|md|dot|json|mermaid> [path]
+                               Export an architecture report or dependency graph
   db <info|path|rm|prune|gc|export-summaries|import-summaries> [path]
                                Inspect, locate, remove, maintain, or transfer SQLite caches
   index [path]                 Build and sync the semantic index once
@@ -21,6 +22,7 @@ Commands:
                                Compare architecture against a git ref (CI gate)
   rules [path]                 Evaluate .goray.yml architecture layering rules
   impact [base-ref] [path]     Changed symbols, callers, and tests for a git ref
+  completion <bash|zsh|fish>   Print a shell completion script
   version                      Print version and exit
   help [command]               Show help for goray or a command
 
@@ -88,6 +90,8 @@ Flags:
   --host <addr>        Bind address (default: 127.0.0.1; env GORAY_HOST)
   --port-file <path>   Write chosen URL and PID; removed on shutdown (env GORAY_PORT_FILE)
   --tags <list>        Go build tags (env GORAY_BUILD_TAGS)
+  --goos <os>          Target GOOS for indexing (default: host; env GORAY_GOOS)
+  --goarch <arch>      Target GOARCH for indexing (default: host; env GORAY_GOARCH)
   --summary-ttl <d>    Summary retention TTL or "never" (default: 720h; env GORAY_SUMMARY_TTL)
   --summary-capacity <n>  Unreferenced summary limit; 0 disables (default: 50000; env GORAY_SUMMARY_CAPACITY)
   --workspace          Index all modules in the active go.work
@@ -99,6 +103,8 @@ Flags:
   --enable-tools <list>   Comma- or space-separated MCP tool allowlist
   --disable-tools <list>  Comma- or space-separated MCP tools to remove; conflicts with --enable-tools
   --allowed-roots <list>  Directories that root_dir, switch_project, and report switches must stay within
+  --run-tests-max-timeout <n>
+                          Maximum timeout_seconds accepted by run_tests (0 = default bound 600; env GORAY_RUN_TESTS_MAX_TIMEOUT)
   --no-watch           Disable fsnotify watching and background reindexing
   --mcp-http <host:port>  Also serve the same tool registry over streamable HTTP at /mcp
                           (default: off; env GORAY_MCP_HTTP; empty host = 127.0.0.1)
@@ -129,18 +135,26 @@ Examples:
 
 func printExportHelp(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
-  goray export <html|md|dot> [flags] [path]
+  goray export <html|md|dot|json|mermaid> [flags] [path]
 
-Export a self-contained HTML report, a Markdown architecture map, or a Graphviz
-DOT graph. The path defaults to ".". Without -o, output is written to stdout.
+Export a self-contained HTML report, a Markdown architecture map, a Graphviz
+DOT graph, a JSON codebase map, or a Mermaid diagram. The path defaults to
+".". Without -o, output is written to stdout. --module/--package scope the
+non-HTML exports (mutually exclusive; not supported for html).
 
 Flags:
   -o, --out <file>  Write output to a file instead of stdout
   --db <path>       SQLite cache path for cached HTML/Markdown summaries
                     (default: user cache directory; env GORAY_DB)
   --tags <list>     Go build tags (comma- or space-separated; env GORAY_BUILD_TAGS)
+  --goos <os>       Target GOOS for indexing (default: host; env GORAY_GOOS)
+  --goarch <arch>   Target GOARCH for indexing (default: host; env GORAY_GOARCH)
   --timeout <dur>   Indexing timeout (default: none; 0 disables)
   --workspace       Index all modules in the active go.work
+  --module <name>   Scope to one module area (md/json: module page; dot/mermaid:
+                    package subgraph of the module)
+  --package <path>  Scope to one package (md/json: owning module page;
+                    dot/mermaid: package plus transitive intra-module deps)
   --open            Open the HTML report in the default browser (HTML only)
   -h, --help        Show this help
 
@@ -150,6 +164,9 @@ Examples:
   goray export md . -o ARCHITECTURE.md
   goray export dot | dot -Tsvg > deps.svg
   goray export dot /path/to/repo --out deps.dot
+  goray export json . -o map.json
+  goray export mermaid --package internal/index .
+  goray export md --module internal/index .
   goray export html --timeout 10m -o report.html
 `)
 }
@@ -177,6 +194,8 @@ Flags:
   --db <path>   Single-database override for info/path/rm/gc/export-summaries/import-summaries
                 (env GORAY_DB)
   --tags <list> Build tags for working DB selection (env GORAY_BUILD_TAGS)
+  --goos <os>   Target GOOS selecting the working DB (default: host; env GORAY_GOOS)
+  --goarch <a>  Target GOARCH selecting the working DB (default: host; env GORAY_GOARCH)
   --workspace   Resolve paths in the active go.work
   --summaries   With "path" or "rm", target only the shared summary database
   --all         With "rm", remove both working and summary databases;
@@ -240,6 +259,8 @@ Flags:
   --db <path>    Single SQLite database override (default: user cache directory;
                  env GORAY_DB; supports :memory:)
   --tags <list>  Go build tags (comma- or space-separated; env GORAY_BUILD_TAGS)
+  --goos <os>    Target GOOS for indexing (default: host; env GORAY_GOOS)
+  --goarch <arch> Target GOARCH for indexing (default: host; env GORAY_GOARCH)
   --timeout <dur> Indexing timeout (default: none; 0 disables)
   --workspace    Index all modules in the active go.work
   --partial      Index packages that load when others fail (default: false)
@@ -274,9 +295,10 @@ touching the working tree. Both revisions are indexed in detached temporary
 worktrees; the temporary worktrees are removed even when indexing fails.
 
 Flags:
-  --format <md|json>  Output format (default: md)
+  --format <md|json|sarif>  Output format (default: md; sarif is SARIF 2.1.0
+                            for GitHub code scanning, one result per finding)
   --fail-on <gates>   Comma-separated gates that exit 1 when triggered:
-                      cycles, dead_code, breaking_api, undocumented_api,
+                      cycles, dead_code, dead_code_unreachable, breaking_api, undocumented_api,
                       untested_hotspots, layering
   --config <file>     Architecture rules config (default: .goray.yml; relative
                       to the indexed root)
@@ -284,6 +306,8 @@ Flags:
   -o, --out <file>    Write the report to a file with an atomic replace
   --timeout <dur>     Indexing timeout (default: 2m; 0 disables)
   --tags <list>       Go build tags (comma- or space-separated)
+  --goos <os>         Target GOOS for indexing both sides (default: host; env GORAY_GOOS)
+  --goarch <arch>     Target GOARCH for indexing both sides (default: host; env GORAY_GOARCH)
   --workspace         Index all modules in the active go.work
   --partial           Compare partial indexes instead of failing on broken packages (default: false)
   -h, --help          Show this help
@@ -320,6 +344,8 @@ Flags:
                     (default: .goray.yml)
   --format <md|json>  Output format (default: md)
   --tags <list>     Go build tags (comma- or space-separated)
+  --goos <os>       Target GOOS for indexing (default: host; env GORAY_GOOS)
+  --goarch <arch>   Target GOARCH for indexing (default: host; env GORAY_GOARCH)
   --timeout <dur>   Indexing timeout (default: none; 0 disables)
   --workspace       Index all modules in the active go.work
   -h, --help        Show this help
@@ -426,6 +452,8 @@ func runHelp(args []string, stdout io.Writer) error {
 		printRulesHelp(stdout)
 	case "impact":
 		printImpactHelp(stdout)
+	case "completion":
+		printCompletionHelp(stdout)
 	case "version":
 		printVersionHelp(stdout)
 	case "help":

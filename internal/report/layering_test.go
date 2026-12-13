@@ -43,7 +43,7 @@ func main() { _ = api.Value() }
 			t.Fatal(err)
 		}
 	}
-	idx, err := index.Build(dir)
+	idx, err := index.BuildWithOptionsContext(context.Background(), dir, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

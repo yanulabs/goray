@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,27 +61,16 @@ func parseModuleDirective(data []byte) string {
 	return ""
 }
 
-// PathOptions selects the workspace context and build tags that determine a
-// cache identity. Workspace must be set explicitly: a root can contain both
-// go.mod and go.work, and single-module and workspace indexes must not share a
-// working database.
+// PathOptions selects the workspace context, build tags, and target
+// platform that determine a cache identity. Workspace must be set
+// explicitly: a root can contain both go.mod and go.work, and single-module
+// and workspace indexes must not share a working database. GOOS/GOARCH
+// empty means the host target (and keeps the historical working path).
 type PathOptions struct {
 	Tags      []string
 	Workspace bool
-}
-
-// DefaultPath returns the per-checkout working database path outside the
-// repository. Distinct worktrees of the same module resolve to different
-// files because the canonical checkout root is hashed.
-func DefaultPath(projectRoot string) (string, error) {
-	return DefaultPathWithOptions(projectRoot, PathOptions{})
-}
-
-// DefaultPathWithTags returns the per-checkout working database path for the
-// given build tag set. Non-empty tag sets get a distinct database so an
-// integration-tag index cannot overwrite the default snapshot.
-func DefaultPathWithTags(projectRoot string, tags []string) (string, error) {
-	return DefaultPathWithOptions(projectRoot, PathOptions{Tags: tags})
+	GOOS      string
+	GOARCH    string
 }
 
 // DefaultPathWithOptions returns the per-checkout working database path for the
@@ -90,19 +80,7 @@ func DefaultPathWithOptions(projectRoot string, opts PathOptions) (string, error
 	if err != nil {
 		return "", err
 	}
-	return defaultWorktreePath(root, opts.Tags, opts.Workspace)
-}
-
-// DefaultSummaryPathWithTags returns the shared summary database path. Build
-// tags do not affect it: summary hashes are content-addressed.
-func DefaultSummaryPathWithTags(projectRoot string, _ []string) (string, error) {
-	return DefaultSummaryPath(projectRoot)
-}
-
-// DefaultSummaryPath returns the content-addressed shared summary database
-// path. Worktrees and clones of the same module path resolve to the same file.
-func DefaultSummaryPath(projectRoot string) (string, error) {
-	return DefaultSummaryPathWithOptions(projectRoot, PathOptions{})
+	return defaultWorktreePath(root, opts.Tags, opts.Workspace, opts.GOOS, opts.GOARCH)
 }
 
 // DefaultSummaryPathWithOptions returns the shared summary database path for
@@ -115,7 +93,20 @@ func DefaultSummaryPathWithOptions(projectRoot string, opts PathOptions) (string
 	return defaultSummaryPath(root, opts.Workspace)
 }
 
-func defaultWorktreePath(canonicalRoot string, tags []string, workspace bool) (string, error) {
+// normalizeTargetPair fills unset GOOS/GOARCH from the host platform.
+func normalizeTargetPair(goos, goarch string) (string, string) {
+	goos = strings.TrimSpace(goos)
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	goarch = strings.TrimSpace(goarch)
+	if goarch == "" {
+		goarch = runtime.GOARCH
+	}
+	return goos, goarch
+}
+
+func defaultWorktreePath(canonicalRoot string, tags []string, workspace bool, goos, goarch string) (string, error) {
 	base, err := os.UserCacheDir()
 	if err != nil {
 		return "", err
@@ -127,6 +118,12 @@ func defaultWorktreePath(canonicalRoot string, tags []string, workspace bool) (s
 	}
 	if len(tags) > 0 {
 		key += "\x00" + strings.Join(tags, ",")
+	}
+	// Non-host targets get their own working snapshot; the host target
+	// (explicit or defaulted) keeps the historical key.
+	goos, goarch = normalizeTargetPair(goos, goarch)
+	if goos != runtime.GOOS || goarch != runtime.GOARCH {
+		key += "\x00" + goos + "/" + goarch
 	}
 	name := RepoSlug(canonicalRoot) + "-" + shortHash(key) + ".db"
 	return filepath.Join(base, "goray", "worktrees", name), nil
@@ -185,19 +182,6 @@ func projectIdentity(canonicalRoot string, workspace bool) (string, error) {
 	return "workspace:" + strings.Join(modules, ","), nil
 }
 
-// ResolvePaths applies flag, env, and default precedence. An explicit --db or
-// GORAY_DB (including :memory:) puts the store in single-database mode, so both
-// returned paths are identical.
-func ResolvePaths(projectRoot, flagPath string) (string, string, error) {
-	return ResolvePathsWithTags(projectRoot, flagPath, nil)
-}
-
-// ResolvePathsWithTags is ResolvePaths with build-tag-aware working DB
-// selection. The shared summary DB is tag-independent.
-func ResolvePathsWithTags(projectRoot, flagPath string, tags []string) (string, string, error) {
-	return ResolvePathsWithOptions(projectRoot, flagPath, PathOptions{Tags: tags})
-}
-
 // ResolvePathsWithOptions applies flag, env, workspace, and default precedence.
 // An explicit --db or GORAY_DB (including :memory:) puts the store in
 // single-database mode, so both returned paths are identical.
@@ -209,7 +193,7 @@ func ResolvePathsWithOptions(projectRoot, flagPath string, opts PathOptions) (st
 	if err != nil {
 		return "", "", err
 	}
-	working, err := defaultWorktreePath(root, opts.Tags, opts.Workspace)
+	working, err := defaultWorktreePath(root, opts.Tags, opts.Workspace, opts.GOOS, opts.GOARCH)
 	if err != nil {
 		return "", "", err
 	}
@@ -240,18 +224,6 @@ func resolveRoot(projectRoot string, workspace bool) (string, error) {
 	return "", err
 }
 
-// ResolvePath returns only the working database path without deriving or
-// reading the module path.
-func ResolvePath(projectRoot, flagPath string) (string, error) {
-	return ResolvePathWithTags(projectRoot, flagPath, nil)
-}
-
-// ResolvePathWithTags returns only the working database path with build-tag
-// aware selection.
-func ResolvePathWithTags(projectRoot, flagPath string, tags []string) (string, error) {
-	return ResolvePathWithOptions(projectRoot, flagPath, PathOptions{Tags: tags})
-}
-
 // ResolvePathWithOptions returns only the working database path with workspace
 // and build-tag aware selection.
 func ResolvePathWithOptions(projectRoot, flagPath string, opts PathOptions) (string, error) {
@@ -259,12 +231,6 @@ func ResolvePathWithOptions(projectRoot, flagPath string, opts PathOptions) (str
 		return path, err
 	}
 	return DefaultPathWithOptions(projectRoot, opts)
-}
-
-// ResolveSummaryPath returns only the shared summary database path. Explicit
-// --db / GORAY_DB overrides resolve to that same path.
-func ResolveSummaryPath(projectRoot, flagPath string) (string, error) {
-	return ResolveSummaryPathWithOptions(projectRoot, flagPath, PathOptions{})
 }
 
 // ResolveSummaryPathWithOptions returns only the shared summary database path

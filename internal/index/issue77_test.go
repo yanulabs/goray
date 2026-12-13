@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -16,7 +17,7 @@ type reconciler interface {
 }
 `,
 	})
-	idx, err := Build(dir)
+	idx, err := BuildWithOptionsContext(context.Background(), dir, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

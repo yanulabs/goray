@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -13,15 +14,7 @@ import (
 
 // SummaryContext gathers source, schema, staleness, and dependency summaries.
 func (c *Cache) SummaryContext(ctx context.Context, id string, idx *index.Index) (SummaryContext, error) {
-	sym, err := c.workingSymbol(ctx, id)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return SummaryContext{}, fmt.Errorf("symbol not found: %s", id)
-		}
-		return SummaryContext{}, err
-	}
-	state := c.classify(ctx, sym)
-	cached, cachedHash, err := c.cachedForState(ctx, sym, state)
+	sym, state, cached, cachedHash, err := c.loadSummaryTarget(ctx, id)
 	if err != nil {
 		return SummaryContext{}, err
 	}
@@ -39,14 +32,7 @@ func (c *Cache) SummaryContext(ctx context.Context, id string, idx *index.Index)
 	if cachedHash != "" {
 		c.touch(cachedHash)
 	}
-	if idx != nil {
-		if meta := idx.Summary.Get(id); meta != nil {
-			out.Doc = meta.Doc
-			out.Signature = meta.Signature
-			out.Directives = meta.Directives
-		}
-		populateInferredEffects(idx, sym, &out)
-	}
+	populateIndexMeta(idx, sym, id, &out)
 	if state == StateNotEligible {
 		out.Note = "symbol is not eligible for summarization; use the parent package/module summary or raw source"
 		out.Source = readSource(idx, sym)
@@ -56,29 +42,80 @@ func (c *Cache) SummaryContext(ctx context.Context, id string, idx *index.Index)
 	if state != StateSynced && state != StateNotEligible {
 		out.Reason, out.DepsChanged = c.staleReason(ctx, sym, state)
 	}
-	if sym.Kind == "func" || sym.Kind == "method" || sym.Kind == "type" {
-		out.Source = readSource(idx, sym)
-		out.Dependencies, err = c.dependencies(ctx, sym, idx, true)
-		if err != nil {
-			return SummaryContext{}, err
-		}
-	} else {
-		out.Dependencies, err = c.children(ctx, sym, idx, true)
-		if err != nil {
-			return SummaryContext{}, err
-		}
+	if err := c.fillSummaryDependencies(ctx, sym, idx, &out); err != nil {
+		return SummaryContext{}, err
 	}
 	if sym.Kind == "module" {
 		c.populateModuleContext(sym, idx, &out)
 	}
-	if state == StateSoftStale || state == StateHardStale {
-		for _, dep := range out.Dependencies {
-			if dep.SyncState != StateSynced {
-				out.ChangedDependencies = append(out.ChangedDependencies, dep.ID)
-			}
+	out.ChangedDependencies = changedDependencyIDs(state, out.Dependencies)
+	return out, nil
+}
+
+// loadSummaryTarget resolves the working symbol, its sync state, and any
+// cached summary usable for that state.
+func (c *Cache) loadSummaryTarget(ctx context.Context, id string) (*WorkingSymbol, SyncState, json.RawMessage, string, error) {
+	sym, err := c.workingSymbol(ctx, id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, "", nil, "", fmt.Errorf("symbol not found: %s", id)
+		}
+		return nil, "", nil, "", err
+	}
+	state := c.classify(ctx, sym)
+	cached, cachedHash, err := c.cachedForState(ctx, sym, state)
+	if err != nil {
+		return nil, "", nil, "", err
+	}
+	return sym, state, cached, cachedHash, nil
+}
+
+// populateIndexMeta copies doc/signature/directives from the in-memory index
+// and attaches inferred-effect suggestions when the index is available.
+func populateIndexMeta(idx *index.Index, sym *WorkingSymbol, id string, out *SummaryContext) {
+	if idx == nil {
+		return
+	}
+	if meta := idx.Summary.Get(id); meta != nil {
+		out.Doc = meta.Doc
+		out.Signature = meta.Signature
+		out.Directives = meta.Directives
+	}
+	populateInferredEffects(idx, sym, out)
+}
+
+// fillSummaryDependencies loads source plus dependency summaries for
+// func/method/type targets, or child summaries for other kinds.
+func (c *Cache) fillSummaryDependencies(ctx context.Context, sym *WorkingSymbol, idx *index.Index, out *SummaryContext) error {
+	if sym.Kind == "func" || sym.Kind == "method" || sym.Kind == "type" {
+		out.Source = readSource(idx, sym)
+		deps, err := c.dependencies(ctx, sym, idx, true)
+		if err != nil {
+			return err
+		}
+		out.Dependencies = deps
+		return nil
+	}
+	deps, err := c.children(ctx, sym, idx, true)
+	if err != nil {
+		return err
+	}
+	out.Dependencies = deps
+	return nil
+}
+
+// changedDependencyIDs lists non-synced dependencies for stale targets.
+func changedDependencyIDs(state SyncState, deps []Dependency) []string {
+	if state != StateSoftStale && state != StateHardStale {
+		return nil
+	}
+	var changed []string
+	for _, dep := range deps {
+		if dep.SyncState != StateSynced {
+			changed = append(changed, dep.ID)
 		}
 	}
-	return out, nil
+	return changed
 }
 
 // populateInferredEffects attaches deterministic side-effect suggestions for

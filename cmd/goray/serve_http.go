@@ -114,16 +114,6 @@ func listenerPort(ln net.Listener) int {
 	return 0
 }
 
-// listenLocal keeps the legacy behavior used by tests: try the requested port
-// and the following 20 candidates, with no ephemeral fallback.
-func listenLocal(port int) (net.Listener, error) {
-	result, err := listenConfigured(listenConfig{port: port, portRange: 21, host: defaultServeHost})
-	if err != nil {
-		return nil, err
-	}
-	return result.listener, nil
-}
-
 func localURL(ln net.Listener) string {
 	addr := ln.Addr().String()
 	if tcp, ok := ln.Addr().(*net.TCPAddr); ok && tcp.Port == 0 {
@@ -329,11 +319,6 @@ func projectStateFromStore(store *index.Store) reportProjectState {
 	}
 }
 
-// reportHandler is the single-project form used by tests and embedders.
-func reportHandler(store *index.Store, summaries *cache.Cache, logger *slog.Logger) http.Handler {
-	return reportHandlerFromSource(staticReportProjectSource{store: store, summaries: summaries}, logger, reportHandlerOptions{})
-}
-
 func reportHandlerFromSource(source reportProjectSource, logger *slog.Logger, options reportHandlerOptions) http.Handler {
 	mux := http.NewServeMux()
 	snapshot := &reportSnapshot{}
@@ -345,7 +330,22 @@ func reportHandlerFromSource(source reportProjectSource, logger *slog.Logger, op
 		}
 		return snapshot.get(ctx, store, summaries)
 	}
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/", reportIndexHandler(build, logger))
+	mux.HandleFunc("/api/report", reportAPIHandler(build, logger))
+	mux.HandleFunc("/api/project", reportProjectHandler(source, options))
+	mux.HandleFunc("/api/project/switch", reportProjectSwitchHandler(source, logger, options))
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, "ok\n")
+	})
+	return recoverReportPanics(logger, mux)
+}
+
+// reportBuildFunc builds the live HTML report (and its ETag) for one request.
+type reportBuildFunc func(ctx context.Context) (render.HTMLReport, string, error)
+
+func reportIndexHandler(build reportBuildFunc, logger *slog.Logger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
 			return
@@ -375,8 +375,11 @@ func reportHandlerFromSource(source reportProjectSource, logger *slog.Logger, op
 			return
 		}
 		_, _ = io.WriteString(w, html)
-	})
-	mux.HandleFunc("/api/report", func(w http.ResponseWriter, r *http.Request) {
+	}
+}
+
+func reportAPIHandler(build reportBuildFunc, logger *slog.Logger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/report" {
 			http.NotFound(w, r)
 			return
@@ -407,8 +410,11 @@ func reportHandlerFromSource(source reportProjectSource, logger *slog.Logger, op
 		if err := json.NewEncoder(w).Encode(data); err != nil {
 			logger.Warn("report API encode failed", "err", err)
 		}
-	})
-	mux.HandleFunc("/api/project", func(w http.ResponseWriter, r *http.Request) {
+	}
+}
+
+func reportProjectHandler(source reportProjectSource, options reportHandlerOptions) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/project" {
 			http.NotFound(w, r)
 			return
@@ -421,8 +427,11 @@ func reportHandlerFromSource(source reportProjectSource, logger *slog.Logger, op
 		state := source.ReportProjectState()
 		state.SwitchEnabled = options.switchEnabled
 		writeJSON(w, r, http.StatusOK, state)
-	})
-	mux.HandleFunc("/api/project/switch", func(w http.ResponseWriter, r *http.Request) {
+	}
+}
+
+func reportProjectSwitchHandler(source reportProjectSource, logger *slog.Logger, options reportHandlerOptions) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/project/switch" {
 			http.NotFound(w, r)
 			return
@@ -471,12 +480,7 @@ func reportHandlerFromSource(source reportProjectSource, logger *slog.Logger, op
 		state.PreviousRootDir = previous.RootDir
 		logger.Info("report project switched", "root", state.RootDir, "previous_root", previous.RootDir, "workspace", state.Workspace)
 		writeJSON(w, r, http.StatusOK, state)
-	})
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = io.WriteString(w, "ok\n")
-	})
-	return recoverReportPanics(logger, mux)
+	}
 }
 
 // recoverReportPanics turns a handler panic into a logged 500 instead of the

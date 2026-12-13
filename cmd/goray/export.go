@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 	"github.com/yanulabs/goray/internal/report"
 )
 
-var exportValueFlags = map[string]bool{"o": true, "out": true, "db": true, "tags": true, "timeout": true}
+var exportValueFlags = map[string]bool{"o": true, "out": true, "db": true, "tags": true, "timeout": true, "goos": true, "goarch": true, "module": true, "package": true}
 
 type exportOptions struct {
 	format    string
@@ -27,6 +28,10 @@ type exportOptions struct {
 	out       string
 	dbPath    string
 	tags      string
+	goos      string
+	goarch    string
+	module    string
+	pkg       string
 	timeout   time.Duration
 	workspace bool
 	open      bool
@@ -34,16 +39,16 @@ type exportOptions struct {
 
 func parseExportArgs(args []string) (exportOptions, error) {
 	if len(args) == 0 {
-		return exportOptions{}, usagef("export requires a format: html, md, or dot")
+		return exportOptions{}, usagef("export requires a format: html, md, dot, json, or mermaid")
 	}
 	opts := exportOptions{format: args[0]}
 	if strings.HasPrefix(opts.format, "-") {
-		return exportOptions{}, usagef("export requires a format: html, md, or dot")
+		return exportOptions{}, usagef("export requires a format: html, md, dot, json, or mermaid")
 	}
 	switch opts.format {
-	case "html", "md", "dot":
+	case "html", "md", "dot", "json", "mermaid":
 	default:
-		return exportOptions{}, usagef("unknown export format %q (use html, md, or dot)", opts.format)
+		return exportOptions{}, usagef("unknown export format %q (use html, md, dot, json, or mermaid)", opts.format)
 	}
 
 	fs := flag.NewFlagSet("export "+opts.format, flag.ContinueOnError)
@@ -52,8 +57,12 @@ func parseExportArgs(args []string) (exportOptions, error) {
 	fs.StringVar(&opts.out, "out", "", "output file")
 	fs.StringVar(&opts.dbPath, "db", "", "SQLite cache path")
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
+	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS for indexing (default: host; env GORAY_GOOS)")
+	fs.StringVar(&opts.goarch, "goarch", os.Getenv("GORAY_GOARCH"), "target GOARCH for indexing (default: host; env GORAY_GOARCH)")
 	fs.DurationVar(&opts.timeout, "timeout", 0, "indexing timeout (0 disables)")
 	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
+	fs.StringVar(&opts.module, "module", "", "scope export to one module area (md/json: module page; dot/mermaid: package subgraph)")
+	fs.StringVar(&opts.pkg, "package", "", "scope export to one package (md/json: owning module page; dot/mermaid: package plus transitive intra-module dependencies)")
 	fs.BoolVar(&opts.open, "open", false, "open HTML report")
 	positionals, err := parseFlagSet(fs, args[1:])
 	if err != nil {
@@ -68,6 +77,12 @@ func parseExportArgs(args []string) (exportOptions, error) {
 	}
 	if opts.open && opts.format != "html" {
 		return exportOptions{}, usagef("--open is only valid with html exports")
+	}
+	if opts.module != "" && opts.pkg != "" {
+		return exportOptions{}, usagef("--module and --package are mutually exclusive")
+	}
+	if (opts.module != "" || opts.pkg != "") && opts.format == "html" {
+		return exportOptions{}, usagef("--module/--package are not supported for html exports")
 	}
 	return opts, nil
 }
@@ -115,7 +130,7 @@ func export(ctx context.Context, opts exportOptions, stdout, stderr io.Writer, o
 
 func renderExport(ctx context.Context, root string, opts exportOptions, stderr io.Writer) (string, error) {
 	tags := buildTags(opts.tags)
-	idx, err := index.BuildWithOptionsContext(ctx, root, index.BuildOptions{Tags: tags, Workspace: opts.workspace})
+	idx, err := index.BuildWithOptionsContext(ctx, root, index.BuildOptions{Tags: tags, Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch})
 	if err != nil {
 		return "", err
 	}
@@ -123,7 +138,17 @@ func renderExport(ctx context.Context, root string, opts exportOptions, stderr i
 		return "", err
 	}
 	formats := render.NewRegistry()
-	pathOpts := cache.PathOptions{Tags: tags, Workspace: opts.workspace}
+	pathOpts := cache.PathOptions{Tags: tags, Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch}
+	scoped := opts.module != "" || opts.pkg != ""
+	var scopeModule string
+	var scopePkgs []string
+	if scoped {
+		var err error
+		scopeModule, scopePkgs, err = exportScope(idx, opts)
+		if err != nil {
+			return "", err
+		}
+	}
 	switch opts.format {
 	case "html":
 		workingPath, summaryPath, err := cache.ResolvePathsWithOptions(root, opts.dbPath, pathOpts)
@@ -132,6 +157,13 @@ func renderExport(ctx context.Context, root string, opts exportOptions, stderr i
 		}
 		return buildHTML(ctx, idx, workingPath, summaryPath, stderr)
 	case "md":
+		if scoped {
+			content, ok := formats.RenderModule("markdown", idx, idx.Modules[scopeModule])
+			if !ok {
+				return "", errors.New("markdown module renderer is not registered")
+			}
+			return content, nil
+		}
 		base, ok := formats.RenderCodebaseMap("markdown", idx)
 		if !ok {
 			return "", errors.New("markdown renderer is not registered")
@@ -141,14 +173,127 @@ func renderExport(ctx context.Context, root string, opts exportOptions, stderr i
 			return "", err
 		}
 		return base + summaries, nil
-	case "dot":
-		content, ok := formats.RenderCodebaseMap("dot", idx)
+	case "json":
+		if scoped {
+			content, ok := formats.RenderModule("json", idx, idx.Modules[scopeModule])
+			if !ok {
+				return "", errors.New("json module renderer is not registered")
+			}
+			return content, nil
+		}
+		content, ok := formats.RenderCodebaseMap("json", idx)
 		if !ok {
-			return "", errors.New("dot renderer is not registered")
+			return "", errors.New("json renderer is not registered")
+		}
+		return content, nil
+	case "dot", "mermaid":
+		if scoped {
+			return renderPackageGraph(idx, scopePkgs, opts.format), nil
+		}
+		content, ok := formats.RenderCodebaseMap(opts.format, idx)
+		if !ok {
+			return "", fmt.Errorf("%s renderer is not registered", opts.format)
 		}
 		return content, nil
 	}
-	return "", usagef("unknown export format %q (use html, md, or dot)", opts.format)
+	return "", usagef("unknown export format %q (use html, md, dot, json, or mermaid)", opts.format)
+}
+
+// exportScope resolves --module/--package to the owning module area and the
+// sorted package set for graph exports: every package in the module, or the
+// target package plus its transitive intra-module dependencies.
+func exportScope(idx *index.Index, opts exportOptions) (string, []string, error) {
+	if opts.module != "" {
+		name := strings.TrimPrefix(opts.module, "mod:")
+		if idx.Modules[name] == nil {
+			return "", nil, usagef("unknown module %q (available: %s)", name, strings.Join(idx.SortedModuleNames(), ", "))
+		}
+		var pkgs []string
+		for path, info := range idx.Packages {
+			if info.ModuleArea == name {
+				pkgs = append(pkgs, path)
+			}
+		}
+		sort.Strings(pkgs)
+		return name, pkgs, nil
+	}
+	resolved, ok := idx.ResolvePackage(opts.pkg)
+	if !ok || idx.Packages[resolved] == nil {
+		return "", nil, usagef("unknown package %q", opts.pkg)
+	}
+	seen := map[string]bool{resolved: true}
+	queue := []string{resolved}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, imp := range idx.Packages[cur].Imports {
+			if !seen[imp] && idx.Packages[imp] != nil {
+				seen[imp] = true
+				queue = append(queue, imp)
+			}
+		}
+	}
+	pkgs := make([]string, 0, len(seen))
+	for path := range seen {
+		pkgs = append(pkgs, path)
+	}
+	sort.Strings(pkgs)
+	return idx.Packages[resolved].ModuleArea, pkgs, nil
+}
+
+// renderPackageGraph renders a deterministic package-level dependency graph
+// (DOT or Mermaid) over the given sorted package set.
+func renderPackageGraph(idx *index.Index, pkgs []string, format string) string {
+	indexOf := make(map[string]int, len(pkgs))
+	labels := make([]string, len(pkgs))
+	for i, path := range pkgs {
+		indexOf[path] = i
+		label := idx.Packages[path].RelPath
+		if label == "" {
+			label = path
+		}
+		labels[i] = label
+	}
+	var b strings.Builder
+	if format == "mermaid" {
+		b.WriteString("graph TD\n")
+		for i, label := range labels {
+			fmt.Fprintf(&b, "    n%d[\"%s\"]\n", i, escapeGraphLabel(label))
+		}
+		for i, path := range pkgs {
+			for _, imp := range sortedStrings(idx.Packages[path].Imports) {
+				if j, ok := indexOf[imp]; ok {
+					fmt.Fprintf(&b, "    n%d --> n%d\n", i, j)
+				}
+			}
+		}
+		return b.String()
+	}
+	b.WriteString("digraph goray {\n")
+	for i, label := range labels {
+		fmt.Fprintf(&b, "  n%d [label=\"%s\"];\n", i, escapeGraphLabel(label))
+	}
+	for i, path := range pkgs {
+		for _, imp := range sortedStrings(idx.Packages[path].Imports) {
+			if j, ok := indexOf[imp]; ok {
+				fmt.Fprintf(&b, "  n%d -> n%d;\n", i, j)
+			}
+		}
+	}
+	b.WriteString("}\n")
+	return b.String()
+}
+
+func escapeGraphLabel(s string) string {
+	s = strings.ReplaceAll(s, "\\", "\\\\")
+	s = strings.ReplaceAll(s, "\"", "\\\"")
+	return strings.ReplaceAll(s, "\n", " ")
+}
+
+func sortedStrings(values []string) []string {
+	out := append([]string(nil), values...)
+	sort.Strings(out)
+	return out
 }
 
 func markdownSummaries(ctx context.Context, root string, idx *index.Index, dbFlag string, pathOpts cache.PathOptions, stderr io.Writer) (string, error) {

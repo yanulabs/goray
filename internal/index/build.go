@@ -9,22 +9,6 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
-// Build loads the module rooted at rootDir and computes a complete index.
-func Build(rootDir string) (*Index, error) {
-	return BuildContext(context.Background(), rootDir)
-}
-
-// BuildContext is Build with a cancellation context for package loading.
-func BuildContext(ctx context.Context, rootDir string) (*Index, error) {
-	return BuildWithOptionsContext(ctx, rootDir, BuildOptions{})
-}
-
-// BuildWithOptions loads a module (or go.work workspace) and computes a
-// complete index with the requested build tags.
-func BuildWithOptions(rootDir string, opts BuildOptions) (*Index, error) {
-	return BuildWithOptionsContext(context.Background(), rootDir, opts)
-}
-
 // BuildWithOptionsContext is BuildWithOptions with cancellation.
 func BuildWithOptionsContext(ctx context.Context, rootDir string, opts BuildOptions) (*Index, error) {
 	start := time.Now()
@@ -33,6 +17,7 @@ func BuildWithOptionsContext(ctx context.Context, rootDir string, opts BuildOpti
 		return nil, err
 	}
 	opts.Tags = NormalizeTags(opts.Tags)
+	opts = normalizeTarget(opts)
 	if !opts.Workspace {
 		opts.Workspace = workspaceRootAt(absRoot)
 	}
@@ -80,6 +65,8 @@ func buildFromPackages(ctx context.Context, absRoot string, opts BuildOptions, p
 	}
 	idx := newIndex(absRoot, modPath, modulePaths, untracked)
 	idx.BuildTags = opts.Tags
+	idx.GOOS = opts.GOOS
+	idx.GOARCH = opts.GOARCH
 	idx.Workspace = opts.Workspace
 	if partial != nil && len(partial.excluded) > 0 {
 		idx.Partial = true
@@ -93,13 +80,13 @@ func buildFromPackages(ctx context.Context, absRoot string, opts BuildOptions, p
 	b.loadExternalRequirements(pkgs, testPkgs)
 	b.collectExternalImportSites(pkgs, false)
 	b.collectExternalImportSites(testPkgs, true)
-	b.indexReferences(pkgs, false)
-	b.indexReferences(testPkgs, true)
-	b.collectImportSites(pkgs, false)
-	b.collectImportSites(testPkgs, true)
+	b.refs.indexReferences(pkgs, false)
+	b.refs.indexReferences(testPkgs, true)
+	b.refs.collectImportSites(pkgs, false)
+	b.refs.collectImportSites(testPkgs, true)
 	b.collectImportedInterfaces(pkgs)
 	b.matchInterfaces()
-	b.applyDispatchEdges()
+	b.refs.applyDispatchEdges()
 	b.collectConstructors(pkgs)
 	b.enrichTypeDetailXRefs()
 	b.finishExternalDependencies()

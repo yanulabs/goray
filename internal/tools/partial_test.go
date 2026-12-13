@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,7 +32,7 @@ func Use() int { return broken.Broken() }
 			t.Fatal(err)
 		}
 	}
-	idx, err := index.BuildWithOptions(root, index.BuildOptions{Partial: true})
+	idx, err := index.BuildWithOptionsContext(context.Background(), root, index.BuildOptions{Partial: true})
 	if err != nil {
 		t.Fatal(err)
 	}

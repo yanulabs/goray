@@ -40,7 +40,7 @@ func TestCompareWithLayeringGatesOnlyNewViolations(t *testing.T) {
 	base := layeringTestIndex(baseSite)
 	head := layeringTestIndex(baseSite, newSite)
 
-	report, err := CompareWithLayering(base, head, layeringTestConfig(), ".goray.yml", true)
+	report, err := CompareWithLayeringMode(base, head, layeringTestConfig(), ".goray.yml", true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,9 +63,9 @@ func TestCompareWithLayeringWithoutNewViolationsPassesGate(t *testing.T) {
 		FromPkg: "example.com/layers/render", ToPkg: "example.com/layers/cache",
 		File: "render/old.go", Line: 4,
 	}
-	report, err := CompareWithLayering(
+	report, err := CompareWithLayeringMode(
 		layeringTestIndex(site), layeringTestIndex(site),
-		layeringTestConfig(), ".goray.yml", true,
+		layeringTestConfig(), ".goray.yml", true, "",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +83,7 @@ func TestCompareWithLayeringAllowedEdgeAndInvalidConfig(t *testing.T) {
 		FromPkg: "example.com/layers/cache", ToPkg: "example.com/layers/render",
 		File: "cache/cache.go", Line: 3,
 	})
-	report, err := CompareWithLayering(allowed, allowed, layeringTestConfig(), "", true)
+	report, err := CompareWithLayeringMode(allowed, allowed, layeringTestConfig(), "", true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestCompareWithLayeringAllowedEdgeAndInvalidConfig(t *testing.T) {
 
 	cfg := layeringTestConfig()
 	cfg.Rules.Deny[0].To = "missing"
-	_, err = CompareWithLayering(allowed, allowed, cfg, ".goray.yml", true)
+	_, err = CompareWithLayeringMode(allowed, allowed, cfg, ".goray.yml", true, "")
 	var configErr *layering.ConfigError
 	if !errors.As(err, &configErr) {
 		t.Fatalf("invalid config error = %v", err)
@@ -104,7 +104,7 @@ func TestCompareWithLayeringAllowedEdgeAndInvalidConfig(t *testing.T) {
 			"example.com/layers/render": {PkgPath: "example.com/layers/render", RelPath: "render"},
 		},
 	}
-	if _, err := CompareWithLayering(incomplete, incomplete, layeringTestConfig(), ".goray.yml", true); !errors.As(err, &configErr) {
+	if _, err := CompareWithLayeringMode(incomplete, incomplete, layeringTestConfig(), ".goray.yml", true, ""); !errors.As(err, &configErr) {
 		t.Fatalf("layer with no matching package error = %v", err)
 	}
 }

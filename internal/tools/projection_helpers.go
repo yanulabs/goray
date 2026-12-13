@@ -15,8 +15,8 @@ func compactModuleSummary(mod *index.ModSummary, idx *index.Index, includeGenera
 		GeneratedLOC: mod.GeneratedLOC, UntrackedFiles: mod.UntrackedFiles,
 		ProdLOC: mod.ProdLOC, TestLOC: mod.TestLOC, TestOnly: mod.TestOnly,
 		AllUntracked: mod.AllUntracked, RootExported: mod.RootExported,
-		PortsCalls: mod.PortsCalls, Goroutines: mod.Goroutines,
-		FanIn: len(mod.InModules), FanOut: len(mod.OutModules),
+		Goroutines: mod.Goroutines,
+		FanIn:      len(mod.InModules), FanOut: len(mod.OutModules),
 		DocCoverage: idx.ModuleDocCoverage(mod.Name, includeGenerated),
 	}
 }

@@ -62,7 +62,7 @@ func Use() int { return alpha.Normal() }
 			t.Fatal(err)
 		}
 	}
-	idx, err := index.Build(root)
+	idx, err := index.BuildWithOptionsContext(context.Background(), root, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func initGitRepo(t *testing.T, root string) {
 
 func projectionTool(t *testing.T, idx *index.Index, name string, summaries Summaries) mcp.Tool {
 	t.Helper()
-	for _, tool := range New(staticIndexer{idx: idx}, render.NewRegistry(), summaries) {
+	for _, tool := range NewWithPolicy(staticIndexer{idx: idx}, render.NewRegistry(), summaries, nil, Policy{}) {
 		if tool.Name == name {
 			return tool
 		}

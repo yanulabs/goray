@@ -94,8 +94,8 @@ func TestStoreDiagnosticsKeepHealthySnapshotOnProductionError(t *testing.T) {
 		"a/a.go": "package a\n\nfunc Value() int { return 1 }\n",
 	}
 	writeTagModule(t, dir, "example.com/diag", files)
-	store := NewStore(dir, nil)
-	store.Start()
+	store := NewStoreWithOptions(dir, nil, BuildOptions{})
+	store.StartContext(context.Background())
 	ctx := context.Background()
 	before, err := store.Wait(ctx)
 	if err != nil {
@@ -107,7 +107,7 @@ func TestStoreDiagnosticsKeepHealthySnapshotOnProductionError(t *testing.T) {
 
 	files["a/a.go"] = "package a\n\nfunc Value() int { return \"x\" }\n"
 	writeTagModule(t, dir, "example.com/diag", files)
-	if err := store.Rebuild(); err == nil {
+	if err := store.RebuildContext(context.Background()); err == nil {
 		t.Fatal("production type error rebuild should fail")
 	}
 	if store.State() != StateError {
@@ -148,7 +148,7 @@ func TestStoreDiagnosticsKeepHealthySnapshotOnProductionError(t *testing.T) {
 
 	files["a/a.go"] = "package a\n\nfunc Value() int { return 2 }\n"
 	writeTagModule(t, dir, "example.com/diag", files)
-	if err := store.Rebuild(); err != nil {
+	if err := store.RebuildContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if store.State() != StateReady {
@@ -173,8 +173,8 @@ func TestStoreDiagnosticsCaptureTestOnlyErrors(t *testing.T) {
 		"a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestBroken(t *testing.T) { missingName() }\n",
 	}
 	writeTagModule(t, dir, "example.com/diag", files)
-	store := NewStore(dir, nil)
-	store.Start()
+	store := NewStoreWithOptions(dir, nil, BuildOptions{})
+	store.StartContext(context.Background())
 	idx, err := store.Wait(context.Background())
 	if err != nil {
 		t.Fatalf("test-only error aborted production build: %v", err)

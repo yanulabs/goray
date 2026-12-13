@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -42,7 +43,7 @@ func TestCallbacks(t *testing.T) {
 }
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +81,7 @@ func TestCallbacks(t *testing.T) {
 			t.Fatalf("%s should be test covered through func_value edges", id)
 		}
 	}
-	graph := idx.CallGraph(register, "callees", 1, 80)
+	graph := idx.CallGraphWithOptions(register, "callees", 1, 80, true)
 	found := false
 	for _, edge := range graph.Edges {
 		if edge.From == register && edge.To == handler && edge.Kind == "func_value" {
@@ -111,7 +112,7 @@ var _ = helper()
 func helper() int { return 1 }
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +155,7 @@ func init() { second() }
 func second() {}
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +182,7 @@ func second() {}
 		}
 	}
 
-	again, err := Build(root)
+	again, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +211,7 @@ func TestLegacy(t *testing.T) {
 }
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +242,7 @@ func callee() {}
 func caller() { callee() }
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

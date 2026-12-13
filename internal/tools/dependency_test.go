@@ -12,11 +12,11 @@ import (
 
 func explainDependencyTool(t *testing.T) mcp.Tool {
 	t.Helper()
-	idx, err := index.Build("../index/testdata/sample")
+	idx, err := index.BuildWithOptionsContext(context.Background(), "../index/testdata/sample", index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range New(staticIndexer{idx: idx}, render.NewRegistry(), nil) {
+	for _, tool := range NewWithPolicy(staticIndexer{idx: idx}, render.NewRegistry(), nil, nil, Policy{}) {
 		if tool.Name == "explain_dependency" {
 			return tool
 		}

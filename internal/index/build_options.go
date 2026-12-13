@@ -1,6 +1,7 @@
 package index
 
 import (
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -20,6 +21,27 @@ type BuildOptions struct {
 	// other packages fail, excluding failed packages and their reverse
 	// importers. Strict builds (false) return a *LoadError instead.
 	Partial bool
+	// GOOS and GOARCH select the target platform passed to the package
+	// loader (via the go list environment). Empty values mean the host
+	// platform; builds normalize them to the effective target so equivalent
+	// requests share cache keys. Platform-suffixed files (for example
+	// x_windows.go) are only indexed for their matching target (#113).
+	GOOS   string
+	GOARCH string
+}
+
+// normalizeTarget fills unset GOOS/GOARCH from the host platform so the
+// effective target is always explicit on the built snapshot.
+func normalizeTarget(opts BuildOptions) BuildOptions {
+	opts.GOOS = strings.TrimSpace(opts.GOOS)
+	if opts.GOOS == "" {
+		opts.GOOS = runtime.GOOS
+	}
+	opts.GOARCH = strings.TrimSpace(opts.GOARCH)
+	if opts.GOARCH == "" {
+		opts.GOARCH = runtime.GOARCH
+	}
+	return opts
 }
 
 // NormalizeTags splits comma- or space-separated tags, trims, deduplicates,

@@ -1,6 +1,7 @@
 package layering
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -66,7 +67,7 @@ func Helper(t *testing.T) { t.Helper() }
 import _ "example.com/layers/testutil"
 `,
 	})
-	idx, err := index.Build(root)
+	idx, err := index.BuildWithOptionsContext(context.Background(), root, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

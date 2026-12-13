@@ -26,6 +26,16 @@ type Policy struct {
 	// AllowedRoots limits project roots to these canonical directories and
 	// their descendants. An empty list leaves root selection unrestricted.
 	AllowedRoots []string
+	// ServerVersion, ServerCommit, and ServerBuiltAt identify the running
+	// binary in project_info, so clients can detect a stale server process
+	// after the binary on disk was replaced. Empty fields report "dev" /
+	// are omitted.
+	ServerVersion string
+	ServerCommit  string
+	ServerBuiltAt string
+	// RunTestsMaxTimeoutSeconds bounds the timeout_seconds argument accepted
+	// by run_tests. Zero keeps the default bound.
+	RunTestsMaxTimeoutSeconds int
 }
 
 // ReadOnlyTools returns the tool names removed by read-only mode.

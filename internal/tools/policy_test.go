@@ -46,8 +46,8 @@ func TestPolicyReadOnlyFiltersAndReportsRestrictions(t *testing.T) {
 	if names["switch_project"] {
 		t.Fatal("read-only registry still contains switch_project")
 	}
-	if len(list) != 26 {
-		t.Fatalf("tools = %d, want 26", len(list))
+	if len(list) != 28 {
+		t.Fatalf("tools = %d, want 28", len(list))
 	}
 
 	info := toolByName(t, list, "project_info")
@@ -111,7 +111,7 @@ func TestPolicyToolAllowlistAndDenylist(t *testing.T) {
 	if got := toolNames(deny); containsString(got, "run_tests") {
 		t.Fatalf("denylist still registered run_tests: %v", got)
 	}
-	if len(deny) != len(New(fakeIndexer{}, render.NewRegistry(), nil))-1 {
+	if len(deny) != len(NewWithPolicy(fakeIndexer{}, render.NewRegistry(), nil, nil, Policy{}))-1 {
 		t.Fatalf("denylist tools = %d", len(deny))
 	}
 }
@@ -126,10 +126,10 @@ func TestPolicyReadOnlyComposesWithAllowlist(t *testing.T) {
 
 func TestKnownAndDisabledToolNames(t *testing.T) {
 	known := KnownToolNames()
-	if len(known) != 31 || !containsString(known, "switch_project") {
+	if len(known) != 33 || !containsString(known, "switch_project") {
 		t.Fatalf("known tools = %v", known)
 	}
-	registered := New(fakeIndexer{}, render.NewRegistry(), nil)
+	registered := NewWithPolicy(fakeIndexer{}, render.NewRegistry(), nil, nil, Policy{})
 	disabled := DisabledToolNames(registered)
 	if !reflect.DeepEqual(disabled, []string{"switch_project"}) {
 		t.Fatalf("disabled = %v", disabled)
@@ -144,7 +144,7 @@ func TestKnownAndDisabledToolNames(t *testing.T) {
 }
 
 func TestPolicyDefaultsLeaveProjectInfoUnrestricted(t *testing.T) {
-	text, failed := toolByName(t, New(fakeIndexer{}, render.NewRegistry(), nil), "project_info").Run(context.Background(), nil)
+	text, failed := toolByName(t, NewWithPolicy(fakeIndexer{}, render.NewRegistry(), nil, nil, Policy{}), "project_info").Run(context.Background(), nil)
 	if failed {
 		t.Fatalf("project_info failed: %s", text)
 	}

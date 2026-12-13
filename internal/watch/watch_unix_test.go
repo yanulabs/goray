@@ -28,7 +28,7 @@ func TestWatcherSkipsUnreadableDirectory(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
 
 	changes := make(chan []string, 1)
-	watcher, err := New(root, nil, func(paths []string) {
+	watcher, err := NewWithRoots([]string{root}, nil, func(paths []string) {
 		select {
 		case changes <- paths:
 		default:

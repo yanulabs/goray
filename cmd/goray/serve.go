@@ -26,7 +26,8 @@ var serveValueFlags = map[string]bool{
 	"host": true, "port-range": true, "port-file": true,
 	"summary-ttl": true, "summary-capacity": true,
 	"enable-tools": true, "disable-tools": true, "allowed-roots": true,
-	"mcp-http": true, "mcp-token": true,
+	"mcp-http": true, "mcp-token": true, "run-tests-max-timeout": true,
+	"goos": true, "goarch": true,
 }
 
 type serveOptions struct {
@@ -34,6 +35,8 @@ type serveOptions struct {
 	dbPath             string
 	logLevel           string
 	tags               string
+	goos               string
+	goarch             string
 	host               string
 	portFile           string
 	summaryTTL         string
@@ -47,6 +50,7 @@ type serveOptions struct {
 	readOnly           bool
 	port               int
 	portRange          int
+	runTestsMaxTimeout int
 	strictPort         bool
 	noWatch            bool
 	retainPackages     bool
@@ -77,6 +81,8 @@ func parseServeArgs(args []string) (serveOptions, error) {
 	fs.BoolVar(&opts.mcpHTTPNonLoopback, "mcp-http-non-loopback", envBool("GORAY_MCP_HTTP_NON_LOOPBACK"), "allow --mcp-http on a non-loopback address (requires --mcp-token)")
 	fs.BoolVar(&opts.strictPort, "strict-port", envBool("GORAY_STRICT_PORT"), "fail instead of moving to another port")
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
+	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS for indexing (default: host; env GORAY_GOOS)")
+	fs.StringVar(&opts.goarch, "goarch", os.Getenv("GORAY_GOARCH"), "target GOARCH for indexing (default: host; env GORAY_GOARCH)")
 	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
 	fs.BoolVar(&opts.noWatch, "no-watch", false, "disable watching")
 	fs.BoolVar(&opts.retainPackages, "retain-packages", false, "retain type-checked packages for faster incremental rebuilds (uses more memory)")
@@ -88,6 +94,7 @@ func parseServeArgs(args []string) (serveOptions, error) {
 	fs.StringVar(&enableTools, "enable-tools", "", "comma- or space-separated allowlist of MCP tool names")
 	fs.StringVar(&disableTools, "disable-tools", "", "comma- or space-separated MCP tool names to remove")
 	fs.StringVar(&allowedRoots, "allowed-roots", "", "comma- or space-separated directories that MCP project roots must stay within")
+	fs.IntVar(&opts.runTestsMaxTimeout, "run-tests-max-timeout", envInt("GORAY_RUN_TESTS_MAX_TIMEOUT", 0), "maximum timeout_seconds accepted by run_tests in seconds; 0 keeps the default bound (env GORAY_RUN_TESTS_MAX_TIMEOUT)")
 	positionals, err := parseFlagSet(fs, args)
 	if err != nil {
 		return serveOptions{}, err
@@ -108,6 +115,9 @@ func parseServeArgs(args []string) (serveOptions, error) {
 	}
 	if opts.portRange <= 0 || opts.portRange > 65535 {
 		return serveOptions{}, usagef("--port-range must be between 1 and 65535")
+	}
+	if opts.runTestsMaxTimeout < 0 {
+		return serveOptions{}, usagef("--run-tests-max-timeout must not be negative")
 	}
 	if opts.host == "" {
 		return serveOptions{}, usagef("--host must not be empty")
@@ -188,11 +198,17 @@ func serveContext(ctx context.Context, opts serveOptions, stdin io.Reader, stdou
 	if active.summaries != nil {
 		summaries = active.summaries
 	}
+	buildInfo := currentVersionInfo()
 	policy := tools.Policy{
 		ReadOnly:      opts.readOnly,
 		EnabledTools:  opts.enableTools,
 		DisabledTools: opts.disableTools,
 		AllowedRoots:  projects.allowedRoots,
+		ServerVersion: buildInfo.Version,
+		ServerCommit:  buildInfo.Commit,
+		ServerBuiltAt: buildInfo.Built,
+
+		RunTestsMaxTimeoutSeconds: opts.runTestsMaxTimeout,
 	}
 	registry := tools.NewWithPolicy(active.store, formats, summaries, projects, policy)
 	server := mcp.NewServer(stdin, stdout, registry)

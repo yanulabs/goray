@@ -127,7 +127,6 @@ type PkgInfo struct {
 	TestLOC    int      `json:"test_loc"`
 	TestOnly   bool     `json:"test_only,omitempty"`
 	Exported   int      `json:"exported"`
-	PortsCalls int      `json:"ports_calls"`
 	Goroutines int      `json:"goroutines"`
 
 	GeneratedFiles   int `json:"generated_files,omitempty"`
@@ -154,7 +153,6 @@ type ModSummary struct {
 	TestLOC          int                 `json:"test_loc"`
 	TestOnly         bool                `json:"test_only,omitempty"`
 	RootExported     int                 `json:"root_exported"`
-	PortsCalls       int                 `json:"ports_calls"`
 	Goroutines       int                 `json:"goroutines"`
 	OutModules       map[string][]string `json:"out_modules"`
 	InModules        map[string][]string `json:"in_modules"`
@@ -164,10 +162,14 @@ type ModSummary struct {
 
 // Index is an immutable snapshot after Build returns.
 type Index struct {
-	RootDir        string
-	ModulePath     string
-	ModulePaths    []string
-	BuildTags      []string
+	RootDir     string
+	ModulePath  string
+	ModulePaths []string
+	BuildTags   []string
+	// GOOS and GOARCH record the effective target platform this snapshot
+	// was indexed for (normalized; see BuildOptions).
+	GOOS           string
+	GOARCH         string
 	Workspace      bool
 	BuiltAt        time.Time
 	BuildDuration  time.Duration
@@ -178,6 +180,10 @@ type Index struct {
 	// the production failures that caused exclusions. Production errors live on
 	// the Store alongside the last healthy snapshot after a strict failure.
 	Diagnostics []Diagnostic
+	// RecoveredPanics records panics recovered by guarded go/types helpers
+	// during this build (see panics.go). Bounded and deduplicated; empty for
+	// a clean build.
+	RecoveredPanics []RecoveredPanic
 	// Partial reports that the snapshot was built from the packages that
 	// type-checked while production packages failed to load.
 	Partial bool
@@ -243,6 +249,10 @@ type Index struct {
 	// Like cycleCache it is a pointer, and TrackedView clears it because the
 	// tracked snapshot removes symbols the report may have traversed.
 	effectsCache *effectReportCache
+	// lookupCache memoizes lowercase forms and shorthand keys for Resolve /
+	// nearestSymbols (see lookup_index.go). Like cycleCache it is a pointer,
+	// and TrackedView clears it because the tracked snapshot removes symbols.
+	lookupCache *symbolLookupIndex
 }
 
 // TotalXRefs returns the number of recorded references.

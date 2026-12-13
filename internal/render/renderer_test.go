@@ -20,7 +20,7 @@ func testIndex() *index.Index {
 		},
 		Modules: map[string]*index.ModSummary{
 			"api": {
-				Name: "api", ProdLOC: 5000, RootExported: 90, PortsCalls: 2, Packages: 1,
+				Name: "api", ProdLOC: 5000, RootExported: 90, Packages: 1,
 				OutModules: map[string][]string{"db": {"Open"}},
 			},
 			"db": {Name: "db", Packages: 1},

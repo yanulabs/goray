@@ -14,12 +14,13 @@ func (t *toolset) architectureDiff() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_architecture_diff",
 		Annotations: readOnlyAnnotations(),
-		Description: "Deterministic architecture diff between a git base ref and either the live working-tree snapshot or an optional head_ref commit: new module cycles, breaking exported API, new undocumented exports, newly dead code, untested complexity regressions, and new .goray.yml layering violations. Without head_ref only the base ref is indexed and the working tree reuses the in-memory index; with head_ref both revisions are indexed in temporary worktrees. JSON matches 'goray diff --format json'. Triggered fail_on gates are returned in failed_gates on a successful query, not as a tool error.",
+		Description: "Deterministic architecture diff between a git base ref and either the live working-tree snapshot or an optional head_ref commit: new module cycles, breaking exported API, new undocumented exports, newly dead code, untested complexity regressions, and new .goray.yml layering violations. Without head_ref only the base ref is indexed and the working tree reuses the in-memory index; with head_ref both revisions are indexed in temporary worktrees. JSON matches 'goray diff --format json'; format=sarif returns SARIF 2.1.0 instead. Triggered fail_on gates are returned in failed_gates on a successful query, not as a tool error.",
 		InputSchema: object(map[string]any{
 			"base_ref": propString("Git revision to compare against (default: HEAD)"),
 			"head_ref": propString("Optional git revision for the head side (two-commit diff); omit to compare against the live working tree"),
 			"fail_on":  propStringOrArray("Optional gate(s): cycles, dead_code, breaking_api, undocumented_api, untested_hotspots, layering"),
 			"config":   propString("Optional architecture rules config path relative to the project root (default: .goray.yml)"),
+			"format":   propEnum("Output format (default: json)", "json", "sarif"),
 		}),
 		Run: func(ctx context.Context, args map[string]any) (string, bool) {
 			t := t.forCall(ctx)
@@ -39,6 +40,8 @@ func (t *toolset) architectureDiff() mcp.Tool {
 				HeadRef:    strArg(args, "head_ref", ""),
 				Path:       t.src.Root(),
 				Tags:       head.BuildTags,
+				GOOS:       head.GOOS,
+				GOARCH:     head.GOARCH,
 				Workspace:  head.Workspace,
 				FailOn:     gates,
 				ConfigPath: strArg(args, "config", ""),
@@ -49,7 +52,18 @@ func (t *toolset) architectureDiff() mcp.Tool {
 					"message": err.Error(),
 				}), true
 			}
-			return render.JSON(report), false
+			switch format := strArg(args, "format", "json"); format {
+			case "json", "":
+				return render.JSON(report), false
+			case "sarif":
+				data, err := diff.MarshalSARIF(report)
+				if err != nil {
+					return err.Error(), true
+				}
+				return string(data), false
+			default:
+				return fmt.Sprintf("unknown format %q (use json or sarif)", format), true
+			}
 		},
 	}
 }

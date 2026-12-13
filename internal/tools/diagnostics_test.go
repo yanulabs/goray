@@ -118,7 +118,7 @@ func TestGetDiagnosticsEmptyAndHealthySnapshot(t *testing.T) {
 
 func toolMapForIndexer(t *testing.T, indexer Indexer) map[string]mcp.Tool {
 	t.Helper()
-	tools := New(indexer, render.NewRegistry(), handlerSummaries{})
+	tools := NewWithPolicy(indexer, render.NewRegistry(), handlerSummaries{}, nil, Policy{})
 	out := make(map[string]mcp.Tool, len(tools))
 	for _, tool := range tools {
 		out[tool.Name] = tool

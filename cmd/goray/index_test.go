@@ -88,7 +88,7 @@ func TestIndexIdempotentPreservesSummaries(t *testing.T) {
 		t.Fatalf("initial index: code=%d stderr=%q", code, stderr)
 	}
 	ctx := context.Background()
-	idx, err := indexpkg.Build(root)
+	idx, err := indexpkg.BuildWithOptionsContext(ctx, root, indexpkg.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

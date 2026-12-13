@@ -12,7 +12,7 @@ import (
 func syncPinnedRoot(t *testing.T, dbPath, dir string, files map[string]string) (*index.Index, int) {
 	t.Helper()
 	writeCacheModule(t, dir, files)
-	idx, err := index.Build(dir)
+	idx, err := index.BuildWithOptionsContext(context.Background(), dir, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,10 +90,10 @@ func TestPinnedDatabaseKeepsWorkingSnapshotsPerRoot(t *testing.T) {
 		if got := stats.Tables["working_symbols"]; got != test.want {
 			t.Fatalf("root %q working symbols = %d, want %d", test.root, got, test.want)
 		}
-		if _, err := c.StateOf(context.Background(), test.ownID); err != nil {
+		if _, err := c.stateOfForTest(context.Background(), test.ownID); err != nil {
 			t.Fatalf("root %q missing own symbol: %v", test.root, err)
 		}
-		if _, err := c.StateOf(context.Background(), test.missID); err == nil {
+		if _, err := c.stateOfForTest(context.Background(), test.missID); err == nil {
 			t.Fatalf("root %q can see another root's symbol", test.root)
 		}
 		if err := c.Close(); err != nil {
@@ -108,11 +108,11 @@ func TestCacheRejectsSyncForDifferentRoot(t *testing.T) {
 	dirB := t.TempDir()
 	writeCacheModule(t, dirA, map[string]string{"a/a.go": "package a\n"})
 	writeCacheModule(t, dirB, map[string]string{"b/b.go": "package b\n"})
-	idxA, err := index.Build(dirA)
+	idxA, err := index.BuildWithOptionsContext(context.Background(), dirA, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	idxB, err := index.Build(dirB)
+	idxB, err := index.BuildWithOptionsContext(context.Background(), dirB, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -93,7 +93,7 @@ func waitForUnwatched(t *testing.T, watcher *Watcher, path string) {
 }
 
 func TestNewRejectsMissingRoot(t *testing.T) {
-	if _, err := New(filepath.Join(t.TempDir(), "missing"), nil, nil); err == nil {
+	if _, err := NewWithRoots([]string{filepath.Join(t.TempDir(), "missing")}, nil, nil); err == nil {
 		t.Fatal("expected an error for a missing watch root")
 	}
 }
@@ -105,7 +105,7 @@ func TestWatcherStatusTracksCoverage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	watcher, err := New(root, nil, func([]string) {})
+	watcher, err := NewWithRoots([]string{root}, nil, func([]string) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestWatcherRecursiveAndIgnored(t *testing.T) {
 		default:
 		}
 	}
-	watcher, err := New(dir, nil, notify)
+	watcher, err := NewWithRoots([]string{dir}, nil, notify)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +240,7 @@ func TestWatcherRewatchRecreatedDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	recorder := &changeRecorder{}
-	watcher, err := New(root, nil, recorder.notify)
+	watcher, err := NewWithRoots([]string{root}, nil, recorder.notify)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +282,7 @@ func TestWatcherRenameMovesWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	recorder := &changeRecorder{}
-	watcher, err := New(root, nil, recorder.notify)
+	watcher, err := NewWithRoots([]string{root}, nil, recorder.notify)
 	if err != nil {
 		t.Fatal(err)
 	}

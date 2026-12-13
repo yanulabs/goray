@@ -18,6 +18,9 @@ type diagnosticsPayload struct {
 	Partial             bool                `json:"partial"`
 	ExcludedPackages    []string            `json:"excluded_packages"`
 	LastHealthySnapshot lastHealthySnapshot `json:"last_healthy_snapshot"`
+	// RecoveredPanics lists panics recovered by guarded indexing helpers
+	// during the current build, with counts_by_kind["panic"] as the total.
+	RecoveredPanics []index.RecoveredPanic `json:"recovered_panics"`
 }
 
 type lastHealthySnapshot struct {
@@ -33,7 +36,7 @@ func (t *toolset) diagnostics() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_diagnostics",
 		Annotations: readOnlyAnnotations(),
-		Description: "Structured package load diagnostics (list/parse/type) with file, line, column, package, and is_test flags. Partial builds list excluded packages and their exclusion reasons; strict production errors keep the last healthy index snapshot available. Test-only errors are captured on successful builds.",
+		Description: "Structured package load diagnostics (list/parse/type) with file, line, column, package, and is_test flags, plus recovered_panics from guarded indexing helpers. Partial builds list excluded packages and their exclusion reasons; strict production errors keep the last healthy index snapshot available. Test-only errors are captured on successful builds.",
 		InputSchema: object(map[string]any{
 			"package":       propString("Optional package path, relative package path, or module name filter"),
 			"include_tests": propBool("Include test-only diagnostics (default: true)"),
@@ -66,14 +69,20 @@ func (t *toolset) diagnostics() mcp.Tool {
 				counts[diagnostic.Kind]++
 			}
 			partial, excluded := t.partialIndexInfo(idx)
+			recoveredPanics := make([]index.RecoveredPanic, 0)
+			if idx != nil {
+				recoveredPanics = append(recoveredPanics, idx.RecoveredPanics...)
+			}
 			payload := diagnosticsPayload{
 				Diagnostics:      diagnostics,
 				Counts:           counts,
 				IndexState:       status.IndexState,
 				Partial:          partial,
 				ExcludedPackages: excluded,
+				RecoveredPanics:  recoveredPanics,
 			}
 			payload.Counts["total"] = len(diagnostics)
+			payload.Counts["panic"] = len(recoveredPanics)
 			payload.LastHealthySnapshot = lastHealthy(status, idx)
 			return render.JSON(payload), false
 		},

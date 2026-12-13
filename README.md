@@ -201,6 +201,7 @@ goray serve [path] [--db <path>] [--log-level off|error|info] \
 * `--host <addr>` — bind address (default: `127.0.0.1`; env `GORAY_HOST`). Non-loopback binds print a warning.
 * `--port-file <path>` — write the chosen URL and PID to a file and remove it on clean shutdown (env `GORAY_PORT_FILE`). Useful for following a moved port from the Vite dev proxy.
 * `--tags <list>` — Go build tags, comma- or space-separated (env `GORAY_BUILD_TAGS`).
+* `--goos <os>` / `--goarch <arch>` — target platform for indexing (default: host; env `GORAY_GOOS`/`GORAY_GOARCH`). Platform-suffixed files (`x_windows.go`) are indexed for the requested target on any host; working databases are keyed by the normalized (GOOS, GOARCH, tags) set, with the host target keeping the historical path. Also accepted by `index`, `export`, `diff`, and `db`; MCP diff tools reuse the server target, and `project_info` reports `goos`/`goarch`.
 * `--workspace` — index every module in the active `go.work` as one semantic graph.
 * `--summary-ttl <value>` — summary retention TTL as a Go duration or `never` (default: `720h`; env `GORAY_SUMMARY_TTL`). `0` also disables age-based eviction.
 * `--summary-capacity <n>` — maximum unreferenced summaries retained; `0` disables capacity eviction (default: `50000`; env `GORAY_SUMMARY_CAPACITY`).
@@ -239,7 +240,7 @@ machine-readable `GORAY_REPORT_URL=` line stays on stderr so stdout remains a cl
 JSON-RPC channel. All candidate ports busy in non-strict mode is an error listing the tried
 range; non-`EADDRINUSE` bind failures propagate unchanged.
 
-The MCP stdio transport accepts one JSON-RPC object per line and negotiates the `2024-11-05`, `2025-03-26`, and `2025-06-18` protocol revisions. `initialize` echoes a supported client version and falls back to `2025-06-18` for unknown or missing versions. Each message is limited to 4 MiB: oversized lines are drained and answered with a `-32600` error (including size and `tools/call` guidance) without stopping the server. Batch arrays are rejected with a specific `-32600` error. When a `tools/call` supplies `params._meta.progressToken`, the server emits `notifications/progress` at tool start and completion; tool results are unchanged.
+The MCP stdio transport accepts one JSON-RPC object per line and negotiates the `2024-11-05`, `2025-03-26`, and `2025-06-18` protocol revisions. `initialize` echoes a supported client version and falls back to `2025-06-18` for unknown or missing versions. Each message is limited to 4 MiB: oversized lines are drained and answered with a `-32600` error (including size and `tools/call` guidance) without stopping the server. Batch arrays are rejected with a specific `-32600` error. When a `tools/call` supplies `params._meta.progressToken`, the server emits `notifications/progress` at tool start and completion; tool results are unchanged. `initialize` also advertises `resources` and `prompts` capabilities: `resources/list` exposes `goray://map` and `resources/templates/list` exposes `goray://module/{module}` (read via the corresponding tools, honoring `root_dir`/`workspace`/`format`/`detail` URI query params), and `prompts/list`/`prompts/get` provide static `architecture-audit` and `review-change-impact` workflow templates (the latter accepts an optional `base_ref` argument). No LLM calls are made server-side; prompts are templates clients expand locally.
 
 The optional streamable-HTTP transport (`POST /mcp`) serves the same registry from the same process. A request must send one JSON-RPC object with `Content-Type: application/json`; batch arrays remain unsupported. Requests return `200` with one JSON-RPC response, notifications and canceled calls return `202 Accepted` with no body, and bodies over 4 MiB return `413`. `Accept` may include `application/json` and/or `text/event-stream`; this implementation always returns JSON and does not emit progress notifications over HTTP. `initialize` returns a random `Mcp-Session-Id` response header. The transport is stateless, but clients that echo that header on later requests get cancellation isolation, so one client's `notifications/cancelled` cannot stop another client's call with the same numeric request ID. Concurrent `tools/call` requests from all HTTP clients share the same concurrency limits as stdio.
 
@@ -253,14 +254,14 @@ Every project-scoped MCP tool (all tools except `switch_project`) also accepts o
 
 The report UI shows the active root, workspace flag, and index state. Its project selector lists recent roots and accepts a new path; it uses `GET /api/project` for state and same-origin JSON `POST /api/project/switch` to switch. Browser switching is enabled by default only on loopback binds; non-loopback binds require `--report-switch` (`GORAY_REPORT_SWITCH`). While the new root indexes, the previous graph stays on screen and the header shows `initializing` or `rebuilding`.
 
-Watcher state is part of `project_info` and `GET /api/project`: `watching` is false when watching is disabled or startup failed, `watch_error` carries the reason, `watch_directories` is the number of watched directories, and `watch_skipped` lists directories that could not be watched. `last_rebuild_at` is the last successful index build time as an RFC3339 UTC timestamp. Unreadable subdirectories are logged to stderr and skipped without disabling the rest of the tree; when the OS watch limit is exhausted the warning includes a platform-specific remedy (for example `fs.inotify.max_user_watches` on Linux). The live report header shows a `not watching` badge while the watcher is inactive.
+Watcher state is part of `project_info` and `GET /api/project`: `watching` is false when watching is disabled or startup failed, `watch_error` carries the reason, `watch_directories` is the number of watched directories, and `watch_skipped` lists directories that could not be watched. `last_rebuild_at` is the last successful index build time as an RFC3339 UTC timestamp. Unreadable subdirectories are logged to stderr and skipped without disabling the rest of the tree; when the OS watch limit is exhausted the warning includes a platform-specific remedy (for example `fs.inotify.max_user_watches` on Linux). The live report header shows a `not watching` badge while the watcher is inactive. `project_info` also reports `server_version`, `server_commit`, and `server_built_at` identifying the running binary, so a stale `serve` process left over from before an upgrade (which answers newer tools with `Unknown tool`) is detectable from tool output alone; panics recovered by guarded `go/types` helpers during indexing are recorded on the snapshot and surfaced as `recovered_panics` in `project_info` and `get_diagnostics` (clean builds report none).
 
 Server-side restrictions are opt-in and leave the default behavior unchanged. `--read-only` (or `GORAY_READ_ONLY`) removes `run_tests`, `run_lint`, `reindex`, `upsert_summaries`, and `switch_project`; `--enable-tools` or `--disable-tools` refine the registry by name. Removed tools are absent from `tools/list`, and a direct `tools/call` returns a `disabled by server policy` error instead of invoking them. `--allowed-roots` confines `root_dir` overrides, `switch_project`, the initial serve path, and the report project switch to canonical directories and their descendants; an outside target fails before a session is opened. `project_info` reports the active policy additively through `read_only`, `enabled_tools`/`disabled_tools`, and `allowed_roots`.
 
 ### `export`
 
 ```sh
-goray export <html|md|dot> [path] [-o <file>] [--db <path>] [--tags <list>] [--timeout <duration>] [--workspace] [--open]
+goray export <html|md|dot|json|mermaid> [path] [-o <file>] [--db <path>] [--tags <list>] [--goos <os>] [--goarch <arch>] [--timeout <duration>] [--workspace] [--module <name>|--package <path>] [--open]
 
 ```
 
@@ -268,6 +269,7 @@ goray export <html|md|dot> [path] [-o <file>] [--db <path>] [--tags <list>] [--t
 * `--db <path>` — SQLite cache path used to enrich `html`/`md` exports with cached summaries.
 * `--tags <list>` / `--workspace` — same build-tag and `go.work` semantics as `serve`/`index`.
 * `--timeout <duration>` — indexing deadline (for example `10m`). The default is no timeout; `0` also disables it.
+* `--module <name>` / `--package <path>` — scope non-HTML exports (mutually exclusive): `md`/`json` render the module page (for `--package`, its owning module); `dot`/`mermaid` render a package subgraph (all module packages, or the package plus its transitive intra-module dependencies for `--package`).
 * `--open` — open the generated report in the default browser (`html` only). Without `-o`, writes to `$TMPDIR/goray-<repo-slug>-report.html` and prints the path to `stderr`.
 
 ```sh
@@ -275,8 +277,19 @@ goray export html --open
 goray export html -o report.html /path/to/repo
 goray export md -o ARCHITECTURE.md
 goray export dot | dot -T svg > deps.svg
+goray export json -o map.json
+goray export mermaid --package internal/index .
+goray export md --module internal/index .
 
 ```
+
+### `completion`
+
+```sh
+goray completion <bash|zsh|fish>
+```
+
+Prints a shell completion script for `goray` subcommands and flags to stdout, e.g. `goray completion bash >> ~/.bash_completion`, `goray completion zsh > "${fpath[1]}/_goray"`, or `goray completion fish > ~/.config/fish/completions/goray.fish`.
 
 The HTML export is a single offline file with all CSS, JS, and indexed metadata embedded (no external assets, no source dumps). The UI is a React + TypeScript + Tailwind build compiled by Vite into `internal/render/dist/report.html` and embedded with `go:embed`. It includes a viewport-locked workbench with graph, hotspots, interfaces, and explorer views, a resizable inspector, and a `Cmd+K` command palette. The committed artifact means `go install`, `go build`, and `go test` never require Node.js.
 
@@ -456,7 +469,7 @@ state, print warnings to stderr, and exit `0` in both modes.
 ### `diff`
 
 ```sh
-goray diff [base-ref|base..head] [path] [--head <ref>] [--format md|json] [--fail-on <gates>] [--config <file>] [-o <file>] [--timeout <duration>] [--tags <list>] [--workspace] [--partial]
+goray diff [base-ref|base..head] [path] [--head <ref>] [--format md|json|sarif] [--fail-on <gates>] [--config <file>] [-o <file>] [--timeout <duration>] [--tags <list>] [--goos <os>] [--goarch <arch>] [--workspace] [--partial]
 ```
 
 Indexes the working tree against a temporary detached git worktree of
@@ -479,8 +492,14 @@ tree is never read or modified. JSON reports the input labels in `base_ref` and
 `head_ref` and the resolved commit SHAs in `base_commit` and `head`. Markdown
 shows both refs and commits.
 
-`--fail-on` accepts `cycles`, `dead_code`, `breaking_api`, `undocumented_api`,
-`untested_hotspots`, and `layering` (comma-separated). `undocumented_api` fails
+`--fail-on` accepts `cycles`, `dead_code`, `dead_code_unreachable`,
+`breaking_api`, `undocumented_api`, `untested_hotspots`, and `layering`
+(comma-separated). `dead_code_unreachable` computes the `dead_code` section
+in reachability mode — symbols not reachable from entry points,
+initializers, tests, or exported open-world API, including
+mutually-recursive clusters that plain reference counting keeps live; the
+MCP `get_dead_code` tool exposes the same via `mode=unreachable` (plus a
+`kinds` filter for type/var/const/field candidates). `undocumented_api` fails
 only when head adds an exported symbol that has no leading doc comment;
 documentation debt that already existed in `base-ref`, generated files, and test
 files never trigger it. The `layering` gate reads `.goray.yml` once (or
@@ -502,6 +521,33 @@ goray diff v0.3.0..v0.4.0 --format json
 goray diff v0.3.0 --head v0.4.0
 goray diff origin/main . --format json -o diff.json
 goray diff main --timeout 5m
+goray diff main --format sarif --fail-on cycles,dead_code,breaking_api,undocumented_api,untested_hotspots,layering -o goray.sarif
+```
+
+With `--format sarif`, the report is emitted as SARIF 2.1.0 (one result per
+finding, stable rule IDs `goray/cycles`, `goray/breaking_api`,
+`goray/undocumented_api`, `goray/dead_code`, `goray/untested_hotspots`,
+`goray/layering`, locations where known) for GitHub code scanning. The
+composite GitHub Action in this repository (`action.yml`) installs a released
+goray, runs the diff with gates against the PR base, uploads the SARIF, and
+optionally maintains a single Markdown PR comment:
+
+```yaml
+jobs:
+  goray:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write   # upload SARIF to code scanning
+      pull-requests: write     # only needed with comment-pr: "true"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0       # goray diff indexes the base ref
+      - uses: yanulabs/goray@main
+        with:
+          goray-version: v0.5.0
+          comment-pr: "true"
 ```
 
 ### `rules`
@@ -699,6 +745,7 @@ exported symbols.
 | Tool | Purpose |
 | --- | --- |
 | `lookup_symbol` | Canonical ID/full Go path/repo-relative/fuzzy symbol lookup with cached or enclosing summary metadata |
+| `search_symbols` | Discover symbols by partial name or fuzzy typo across the index, ranked by match quality then fan-in, with kind/module/package/exported/test filters and deterministic pagination |
 | `get_api_surface` | Paginated exported symbols with `documented` true/false filtering (composes with `kind` and pagination), per-symbol `documented` flags, package `doc_coverage`, generated-symbol collapsing, and cached summary metadata |
 | `get_references` | Paginated type-checked references with enclosing caller and `file:line`; `offset`, `include_tests`, `module`, and `package` filters plus `next_offset` |
 | `get_call_graph` | BFS callers/callees with typed `direct` and in-module `interface_dispatch` edges |
@@ -708,7 +755,8 @@ exported symbols.
 | `get_impact_analysis` | Kind-aware blast radius: implementations, test mocks, direct refs, composite literals, transitive callers, test packages, and concrete `tests_to_run` names for `go test -run` |
 | `get_tests_for` | Static test reachability in both directions: production symbol to runnable test entries with deterministic shortest `path` and `file:line`, or test entry to the production symbols it reaches; `direction`, `depth`, `limit`/`offset` |
 | `get_change_impact` | Changed symbols for `base_ref` or the working tree, with bounded callers, implementations, exported/breaking API flags, concrete reaching tests, covering test packages, and untested changes; reuses the live snapshot and matches `goray impact --format json` |
-| `get_dead_code` | Unreferenced functions/methods with closed-world, interface, generated, module, and grouped filters |
+| `get_dead_code` | Dead functions/methods (unreferenced by default; `mode=unreachable` for reachability, `kinds` for type/var/const/field candidates) with closed-world, interface, generated, module, and grouped filters |
+| `get_symbol_cycles` | Intra-package symbol cycles (strongly connected components of mutually dependent types/functions) plus per-package cohesion rollups; `package_prefix`/`module`, `min_size`, test/generated inclusion, and component `limit` filters |
 | `get_hotspots` | Rank funcs/files/types by risk, complexity, LOC, or fan-in; static test reachability and module/generated/untracked filters |
 | `get_function_body` | Source body, LOC, and cyclomatic complexity for funcs, methods, and type declarations; batched `symbol_ids` (max 10) and optional doc comments |
 
@@ -727,7 +775,7 @@ Test reachability is retained at build time as a per-test symbol set behind `tes
 
 | Tool | Purpose |
 | --- | --- |
-| `run_tests` | Run `go test -race -count=1` on string or array package patterns, forwarding server build tags |
+| `run_tests` | Run `go test -race -count=1` on string or array package patterns, forwarding server build tags; optional `race` (default true, auto-disabled with a note when cgo is unavailable), `timeout_seconds` (default 180, bounded by `serve --run-tests-max-timeout`), `short`, `verbose`, `json`, and `coverprofile` |
 | `run_lint` | Run `golangci-lint run`, falling back to `go vet` |
 | `reindex` | Force a full index rebuild and working-state sync |
 | `switch_project` | Repoint the running server and report UI at another module or `go.work` root; serialized against other tool calls and keeps one working snapshot per root when a database file is pinned |

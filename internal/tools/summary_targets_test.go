@@ -51,7 +51,7 @@ func Save(req api.Request) error { return api.Process(req) }
 			t.Fatal(err)
 		}
 	}
-	idx, err := index.Build(root)
+	idx, err := index.BuildWithOptionsContext(context.Background(), root, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func Save(req api.Request) error { return api.Process(req) }
 func summaryTools(t *testing.T, idx *index.Index, store *cache.Cache) map[string]mcp.Tool {
 	t.Helper()
 	out := map[string]mcp.Tool{}
-	for _, tool := range New(staticIndexer{idx: idx}, render.NewRegistry(), store) {
+	for _, tool := range NewWithPolicy(staticIndexer{idx: idx}, render.NewRegistry(), store, nil, Policy{}) {
 		out[tool.Name] = tool
 	}
 	for _, name := range []string{"get_summary_context", "upsert_summaries", "get_module_overview"} {
@@ -305,10 +305,11 @@ func TestSummaryContextModuleOverwriteReadBack(t *testing.T) {
 		t.Fatalf("second upsert = %+v", result.Results)
 	}
 
-	cached, err := store.Lookup(ctx, "mod:payments")
+	allCached, err := store.LookupAll(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	cached := allCached["mod:payments"]
 	var payload struct {
 		Intent string `json:"intent"`
 	}

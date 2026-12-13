@@ -155,7 +155,7 @@ func TestWorktreeInheritanceAndBranchCoexistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = storeA.Close() }()
-	idxA, err := index.Build(worktreeA)
+	idxA, err := index.BuildWithOptionsContext(context.Background(), worktreeA, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestWorktreeInheritanceAndBranchCoexistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = storeB.Close() }()
-	idxB, err := index.Build(worktreeB)
+	idxB, err := index.BuildWithOptionsContext(context.Background(), worktreeB, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestWorktreeInheritanceAndBranchCoexistence(t *testing.T) {
 	if cached != 3 {
 		t.Fatalf("sync triggered summary writes: %d rows", cached)
 	}
-	stableState, err := storeB.StateOf(ctx, stableID)
+	stableState, err := storeB.stateOfForTest(ctx, stableID)
 	if err != nil || stableState != StateSynced {
 		t.Fatalf("unmodified state = %s (%v), want synced", stableState, err)
 	}
@@ -207,11 +207,11 @@ func TestWorktreeInheritanceAndBranchCoexistence(t *testing.T) {
 		t.Fatalf("unmodified summary = %q", got)
 	}
 
-	workState, err := storeB.StateOf(ctx, workID)
+	workState, err := storeB.stateOfForTest(ctx, workID)
 	if err != nil || workState != StateHardStale {
 		t.Fatalf("modified state = %s (%v), want hard_stale", workState, err)
 	}
-	callerState, err := storeB.StateOf(ctx, callerID)
+	callerState, err := storeB.stateOfForTest(ctx, callerID)
 	if err != nil || callerState != StateSoftStale {
 		t.Fatalf("caller state = %s (%v), want soft_stale", callerState, err)
 	}
@@ -251,7 +251,7 @@ func TestWorktreeInheritanceAndBranchCoexistence(t *testing.T) {
 		t.Fatalf("upsert new work: %+v", result)
 	}
 
-	state, err := storeA.StateOf(ctx, workID)
+	state, err := storeA.stateOfForTest(ctx, workID)
 	if err != nil || state != StateSynced {
 		t.Fatalf("worktree A state after B upsert = %s (%v), want synced", state, err)
 	}
@@ -289,11 +289,11 @@ func TestConcurrentWorktreeAccess(t *testing.T) {
 	}
 	defer func() { _ = storeB.Close() }()
 
-	idxA, err := index.Build(worktreeA)
+	idxA, err := index.BuildWithOptionsContext(context.Background(), worktreeA, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	idxB, err := index.Build(worktreeB)
+	idxB, err := index.BuildWithOptionsContext(context.Background(), worktreeB, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +333,7 @@ func TestConcurrentWorktreeAccess(t *testing.T) {
 		})
 		run(func() error {
 			for n := 0; n < 20; n++ {
-				if _, err := store.StateOf(ctx, workID); err != nil {
+				if _, err := store.stateOfForTest(ctx, workID); err != nil {
 					return fmt.Errorf("state: %w", err)
 				}
 				if _, err := store.Coverage(ctx, ""); err != nil {

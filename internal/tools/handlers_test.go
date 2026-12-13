@@ -69,7 +69,7 @@ func canonicalName(t *testing.T, idx *index.Index, name string) string {
 
 func toolMap(t *testing.T, idx *index.Index) map[string]mcp.Tool {
 	t.Helper()
-	tools := New(staticIndexer{idx: idx}, render.NewRegistry(), handlerSummaries{})
+	tools := NewWithPolicy(staticIndexer{idx: idx}, render.NewRegistry(), handlerSummaries{}, nil, Policy{})
 	out := make(map[string]mcp.Tool, len(tools))
 	for _, tool := range tools {
 		out[tool.Name] = tool
@@ -96,6 +96,8 @@ func TestEveryRegisteredToolRuns(t *testing.T) {
 		{"explain_dependency", map[string]any{"from": betaPkg, "to": alphaPkg}},
 		{"get_external_dependencies", nil},
 		{"lookup_symbol", map[string]any{"symbol": "Normal"}},
+		{"search_symbols", map[string]any{"query": "Normal"}},
+		{"get_symbol_cycles", nil},
 		{"inspect_type", map[string]any{"symbol_id": api}},
 		{"get_api_surface", map[string]any{"package": alphaPkg, "format": "json"}},
 		{"get_references", map[string]any{"symbol_id": normal}},

@@ -63,6 +63,43 @@ func TestParseServePolicyFlags(t *testing.T) {
 	if !opts.readOnly {
 		t.Fatal("GORAY_READ_ONLY was not honored")
 	}
+
+	opts, err = parseServeArgs([]string{"--run-tests-max-timeout", "900"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.runTestsMaxTimeout != 900 {
+		t.Fatalf("run tests max timeout = %d, want 900", opts.runTestsMaxTimeout)
+	}
+
+	t.Setenv("GORAY_RUN_TESTS_MAX_TIMEOUT", "77")
+	opts, err = parseServeArgs(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.runTestsMaxTimeout != 77 {
+		t.Fatalf("env run tests max timeout = %d, want 77", opts.runTestsMaxTimeout)
+	}
+
+	t.Setenv("GORAY_GOOS", "")
+	t.Setenv("GORAY_GOARCH", "")
+	opts, err = parseServeArgs([]string{"--goos", "windows", "--goarch=arm64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.goos != "windows" || opts.goarch != "arm64" {
+		t.Fatalf("target = %s/%s, want windows/arm64", opts.goos, opts.goarch)
+	}
+
+	t.Setenv("GORAY_GOOS", "linux")
+	t.Setenv("GORAY_GOARCH", "amd64")
+	opts, err = parseServeArgs(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.goos != "linux" || opts.goarch != "amd64" {
+		t.Fatalf("env target = %s/%s, want linux/amd64", opts.goos, opts.goarch)
+	}
 }
 
 func TestParseServePolicyCanonicalizesAllowedRoots(t *testing.T) {
@@ -99,6 +136,7 @@ func TestParseServePolicyRejections(t *testing.T) {
 		{"unknown disable", []string{"--disable-tools", "nope"}, "unknown tool"},
 		{"read-only enable executing", []string{"--read-only", "--enable-tools", "run_tests"}, "--read-only cannot enable"},
 		{"read-only enable switch", []string{"--read-only", "--enable-tools", "switch_project"}, "--read-only cannot enable"},
+		{"negative run tests timeout", []string{"--run-tests-max-timeout=-5"}, "--run-tests-max-timeout must not be negative"},
 		{"missing root", []string{"--allowed-roots", filepath.Join(t.TempDir(), "missing")}, "--allowed-roots"},
 		{"file root", []string{"--allowed-roots", file}, "not a directory"},
 	} {
@@ -295,8 +333,8 @@ func TestServeContextAppliesReadOnlyAndAllowedRoots(t *testing.T) {
 			t.Fatalf("read-only tools/list contains %q", name)
 		}
 	}
-	if len(registered) != 26 {
-		t.Fatalf("tools = %d, want 26", len(registered))
+	if len(registered) != 28 {
+		t.Fatalf("tools = %d, want 28", len(registered))
 	}
 
 	for _, id := range []string{"2", "3"} {

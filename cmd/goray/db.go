@@ -14,7 +14,7 @@ import (
 	"github.com/yanulabs/goray/internal/render"
 )
 
-var dbValueFlags = map[string]bool{"db": true, "tags": true, "ttl": true, "capacity": true, "o": true, "out": true}
+var dbValueFlags = map[string]bool{"db": true, "tags": true, "ttl": true, "capacity": true, "o": true, "out": true, "goos": true, "goarch": true}
 
 type dbOptions struct {
 	command    string
@@ -23,6 +23,8 @@ type dbOptions struct {
 	out        string
 	importFile string
 	tags       []string
+	goos       string
+	goarch     string
 	workspace  bool
 	summaries  bool
 	all        bool
@@ -48,6 +50,8 @@ func parseDBArgs(args []string) (dbOptions, error) {
 	fs.StringVar(&opts.dbPath, "db", "", "SQLite cache path")
 	var tags string
 	fs.StringVar(&tags, "tags", "", "Go build tags (comma- or space-separated)")
+	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS selecting the working database (default: host; env GORAY_GOOS)")
+	fs.StringVar(&opts.goarch, "goarch", os.Getenv("GORAY_GOARCH"), "target GOARCH selecting the working database (default: host; env GORAY_GOARCH)")
 	fs.BoolVar(&opts.workspace, "workspace", false, "resolve paths in the active go.work")
 	fs.BoolVar(&opts.summaries, "summaries", false, "target the shared summary database")
 	fs.BoolVar(&opts.all, "all", false, "target both databases (rm) or import stale hashes (import-summaries)")
@@ -120,7 +124,7 @@ func runDB(args []string, stdout, stderr io.Writer) error {
 	}
 	if opts.command == "path" {
 		var dbPath string
-		pathOpts := cache.PathOptions{Tags: opts.tags, Workspace: opts.workspace}
+		pathOpts := cache.PathOptions{Tags: opts.tags, Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch}
 		if opts.summaries {
 			dbPath, err = cache.ResolveSummaryPathWithOptions(root, opts.dbPath, pathOpts)
 		} else {
@@ -137,7 +141,7 @@ func runDB(args []string, stdout, stderr io.Writer) error {
 	}
 
 	workingPath, summaryPath, err := cache.ResolvePathsWithOptions(root, opts.dbPath, cache.PathOptions{
-		Tags: opts.tags, Workspace: opts.workspace,
+		Tags: opts.tags, Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch,
 	})
 	if err != nil {
 		return err
@@ -190,7 +194,7 @@ func printRemoved(stdout io.Writer, result cache.RemoveResult, dryRun bool) {
 func runDBRemove(opts dbOptions, root string, stdout io.Writer) error {
 	removeFlags := removeOptions(opts)
 	working, summary, err := cache.ResolvePathsWithOptions(root, "", cache.PathOptions{
-		Tags: opts.tags, Workspace: opts.workspace,
+		Tags: opts.tags, Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch,
 	})
 	if err != nil {
 		return err
@@ -256,7 +260,7 @@ func runDBGC(opts dbOptions, stdout io.Writer) error {
 			return err
 		}
 		workingPath, summaryPath, err = cache.ResolvePathsWithOptions(root, "", cache.PathOptions{
-			Tags: opts.tags, Workspace: opts.workspace,
+			Tags: opts.tags, Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch,
 		})
 		if err != nil {
 			return err
@@ -304,7 +308,7 @@ func openDBTransferStore(opts dbOptions) (*cache.Cache, error) {
 			return nil, err
 		}
 		workingPath, summaryPath, err = cache.ResolvePathsWithOptions(root, "", cache.PathOptions{
-			Tags: opts.tags, Workspace: opts.workspace,
+			Tags: opts.tags, Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch,
 		})
 		if err != nil {
 			return nil, err
