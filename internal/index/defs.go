@@ -315,8 +315,8 @@ func (b *builder) indexFields(p *packages.Package, pi *PkgInfo, tn *types.TypeNa
 		pos := p.Fset.Position(field.Pos())
 		doc := fieldDocs[pos.Line]
 		origin := field.Origin()
-		if _, owned := b.fieldVarOwner[origin]; !owned {
-			b.fieldVarOwner[origin] = typeID
+		if _, owned := b.refs.fieldVarOwner[origin]; !owned {
+			b.refs.fieldVarOwner[origin] = typeID
 		}
 		b.addSymbol(&Symbol{
 			ID:           typeID + "." + field.Name(),

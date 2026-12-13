@@ -1,7 +1,6 @@
 package index
 
 import (
-	"go/ast"
 	"go/types"
 	"sort"
 	"strings"
@@ -24,14 +23,14 @@ type builder struct {
 	// concreteProbes retains the instantiated probes built by
 	// matchInterfaces so external interface dispatch can reuse the exact
 	// go/types implementation matrix after it is computed.
-	concreteProbes  []concreteProbe
-	ifaces          []ifaceType
-	visibleIfaces   []ifaceType
-	ifaceOwner      map[types.Object]string
-	ifaceMethod     map[string][]string
-	fieldOwners     map[*ast.Ident]string
-	fieldVarOwner   map[*types.Var]string
-	pendingDispatch []dispatchCall
+	concreteProbes []concreteProbe
+	ifaces         []ifaceType
+	visibleIfaces  []ifaceType
+	ifaceOwner     map[types.Object]string
+	ifaceMethod    map[string][]string
+	// refs owns reference indexing state and recording (extracted phase,
+	// #108; see refs.go).
+	refs            *refIndexer
 	symbolIDs       map[types.Object]string
 	facts           map[string]fileFacts
 	testFiles       map[string]map[string]struct{}
@@ -78,8 +77,6 @@ func newBuilder(idx *Index, absRoot string) *builder {
 		modIn:                   map[string]map[string]map[string]struct{}{},
 		ifaceOwner:              map[types.Object]string{},
 		ifaceMethod:             map[string][]string{},
-		fieldOwners:             map[*ast.Ident]string{},
-		fieldVarOwner:           map[*types.Var]string{},
 		symbolIDs:               map[types.Object]string{},
 		facts:                   map[string]fileFacts{},
 		idx:                     idx,
@@ -90,6 +87,7 @@ func newBuilder(idx *Index, absRoot string) *builder {
 	}
 	b.canonical = newTypeCanonicalizer(b.inModule)
 	b.areaLabels = workspaceAreaLabels(idx.ModulePaths)
+	b.refs = newRefIndexer(b)
 	return b
 }
 
