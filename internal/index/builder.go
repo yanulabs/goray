@@ -198,4 +198,5 @@ func (b *builder) finish() {
 			return m.LargeFiles[i].Path < m.LargeFiles[j].Path
 		})
 	}
+	b.idx.computeDocCoverage()
 }

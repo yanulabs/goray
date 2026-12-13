@@ -10,7 +10,7 @@ import (
 	"github.com/yanulabs/goray/internal/render"
 )
 
-func compactModules(idx *index.Index, sortBy string) []compactModule {
+func compactModules(idx *index.Index, sortBy string, includeGenerated bool) []compactModule {
 	modules := make([]*index.ModSummary, 0, len(idx.Modules))
 	for _, mod := range idx.Modules {
 		modules = append(modules, mod)
@@ -35,7 +35,7 @@ func compactModules(idx *index.Index, sortBy string) []compactModule {
 	})
 	out := make([]compactModule, 0, len(modules))
 	for _, mod := range modules {
-		out = append(out, compactModuleSummary(mod))
+		out = append(out, compactModuleSummary(mod, idx, includeGenerated))
 	}
 	return out
 }
@@ -61,7 +61,8 @@ func compactCodebaseResponse(idx *index.Index, detail string, summaryOnly bool, 
 		ModulePath: idx.ModulePath, Packages: len(idx.Packages), ModuleCount: len(idx.Modules),
 		Symbols: len(idx.Symbols), GeneratedFiles: generatedFiles, GeneratedSymbols: generatedSymbols,
 		GeneratedLOC: generatedLOC, UntrackedFiles: untrackedFiles, Detail: detail, SummaryOnly: summaryOnly, SortBy: sortBy,
-		Modules: shown, TotalModules: totalModules, OmittedModules: omittedModules, OmittedCount: omittedModules,
+		DocCoverage: idx.TotalDocCoverage(false),
+		Modules:     shown, TotalModules: totalModules, OmittedModules: omittedModules, OmittedCount: omittedModules,
 		TotalCount: totalModules, ReturnedCount: len(shown), IndexState: state,
 		Partial: partial, ExcludedPackages: excluded,
 	}
@@ -114,7 +115,7 @@ func (t *toolset) compactCodebaseMap(ctx context.Context, idx *index.Index, args
 		return "invalid sort_by: " + sortBy, true
 	}
 	topModules := nonNegativeIntArg(args, "top_modules", 15)
-	allModules := compactModules(idx, sortBy)
+	allModules := compactModules(idx, sortBy, false)
 	totalModules := len(allModules)
 	shown, omittedModules := paginateCompactModules(allModules, topModules)
 	partial, excluded := t.partialIndexInfo(idx)
@@ -176,15 +177,15 @@ func codebaseHint(summaryOnly bool, topModules, omitted, largeShown, largeTotal 
 func compactCodebaseMarkdown(out compactCodebase) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Architecture Map: `%s`\n\n", out.ModulePath)
-	fmt.Fprintf(&b, "- **Packages:** %d | **Modules:** %d | **Symbols:** %d | **Generated files:** %d | **Generated symbols:** %d | **Generated LOC:** %d | **Untracked files:** %d\n",
-		out.Packages, out.ModuleCount, out.Symbols, out.GeneratedFiles, out.GeneratedSymbols, out.GeneratedLOC, out.UntrackedFiles)
+	fmt.Fprintf(&b, "- **Packages:** %d | **Modules:** %d | **Symbols:** %d | **Generated files:** %d | **Generated symbols:** %d | **Generated LOC:** %d | **Untracked files:** %d | **Doc coverage:** %s\n",
+		out.Packages, out.ModuleCount, out.Symbols, out.GeneratedFiles, out.GeneratedSymbols, out.GeneratedLOC, out.UntrackedFiles, docCoverageLabel(out.DocCoverage))
 	if out.Partial {
 		fmt.Fprintf(&b, "- **Partial index:** %d package(s) excluded: %s\n", len(out.ExcludedPackages), strings.Join(out.ExcludedPackages, ", "))
 	}
 	b.WriteString("\n")
 	fmt.Fprintf(&b, "## Module Scorecard (top %d of %d by %s)\n\n", out.ReturnedCount, out.TotalModules, out.SortBy)
-	b.WriteString("| Module | Pkgs | Files | Gen files | Gen syms | Gen LOC | Untracked | LOC | Fan-in | Fan-out |\n")
-	b.WriteString("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
+	b.WriteString("| Module | Pkgs | Files | Gen files | Gen syms | Gen LOC | Untracked | Doc coverage | LOC | Fan-in | Fan-out |\n")
+	b.WriteString("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
 	for _, mod := range out.Modules {
 		label := mod.Name
 		if mod.TestOnly {
@@ -193,9 +194,9 @@ func compactCodebaseMarkdown(out compactCodebase) string {
 		if mod.AllUntracked {
 			label += " [untracked]"
 		}
-		fmt.Fprintf(&b, "| `%s` | %d | %d | %d | %d | %d | %d | %d | %d | %d |\n",
+		fmt.Fprintf(&b, "| `%s` | %d | %d | %d | %d | %d | %d | %s | %d | %d | %d |\n",
 			label, mod.Packages, mod.Files, mod.GeneratedFiles, mod.GeneratedSymbols, mod.GeneratedLOC,
-			mod.UntrackedFiles, mod.ProdLOC, mod.FanIn, mod.FanOut)
+			mod.UntrackedFiles, docCoverageLabel(mod.DocCoverage), mod.ProdLOC, mod.FanIn, mod.FanOut)
 	}
 	writeCompactModuleSummaries(&b, out.Modules)
 	if out.SummaryOnly {

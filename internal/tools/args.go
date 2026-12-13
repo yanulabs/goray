@@ -32,6 +32,15 @@ func firstStringArg(args map[string]any, keys ...string) string {
 	return ""
 }
 
+// optionalBoolArg distinguishes an omitted tri-state boolean from an explicit
+// true or false value. Filters such as documented use nil to mean "all".
+func optionalBoolArg(args map[string]any, key string) (bool, bool) {
+	if value, ok := args[key].(bool); ok {
+		return value, true
+	}
+	return false, false
+}
+
 // nonNegativeIntArg honors an explicit zero, which several pagination and
 // top-N parameters use to mean "no cap".
 func nonNegativeIntArg(args map[string]any, key string, fallback int) int {

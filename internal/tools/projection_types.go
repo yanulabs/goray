@@ -13,22 +13,23 @@ type generatedOmitted struct {
 }
 
 type compactModule struct {
-	Name             string `json:"name"`
-	Packages         int    `json:"packages"`
-	Files            int    `json:"files"`
-	GeneratedFiles   int    `json:"generated_files"`
-	GeneratedSymbols int    `json:"generated_symbols"`
-	GeneratedLOC     int    `json:"generated_loc"`
-	UntrackedFiles   int    `json:"untracked_files"`
-	ProdLOC          int    `json:"prod_loc"`
-	TestLOC          int    `json:"test_loc"`
-	TestOnly         bool   `json:"test_only,omitempty"`
-	AllUntracked     bool   `json:"all_untracked,omitempty"`
-	RootExported     int    `json:"root_exported"`
-	PortsCalls       int    `json:"ports_calls"`
-	Goroutines       int    `json:"goroutines"`
-	FanIn            int    `json:"fan_in"`
-	FanOut           int    `json:"fan_out"`
+	Name             string            `json:"name"`
+	Packages         int               `json:"packages"`
+	Files            int               `json:"files"`
+	GeneratedFiles   int               `json:"generated_files"`
+	GeneratedSymbols int               `json:"generated_symbols"`
+	GeneratedLOC     int               `json:"generated_loc"`
+	UntrackedFiles   int               `json:"untracked_files"`
+	ProdLOC          int               `json:"prod_loc"`
+	TestLOC          int               `json:"test_loc"`
+	TestOnly         bool              `json:"test_only,omitempty"`
+	AllUntracked     bool              `json:"all_untracked,omitempty"`
+	RootExported     int               `json:"root_exported"`
+	PortsCalls       int               `json:"ports_calls"`
+	Goroutines       int               `json:"goroutines"`
+	FanIn            int               `json:"fan_in"`
+	FanOut           int               `json:"fan_out"`
+	DocCoverage      index.DocCoverage `json:"doc_coverage"`
 
 	Summary     json.RawMessage `json:"summary,omitempty"`
 	SyncState   string          `json:"sync_state,omitempty"`
@@ -42,23 +43,24 @@ type compactEdge struct {
 }
 
 type compactCodebase struct {
-	ModulePath       string          `json:"module_path"`
-	Packages         int             `json:"packages"`
-	ModuleCount      int             `json:"module_count"`
-	Symbols          int             `json:"symbols"`
-	GeneratedFiles   int             `json:"generated_files"`
-	GeneratedSymbols int             `json:"generated_symbols"`
-	GeneratedLOC     int             `json:"generated_loc"`
-	UntrackedFiles   int             `json:"untracked_files"`
-	Detail           string          `json:"detail"`
-	SummaryOnly      bool            `json:"summary_only"`
-	SortBy           string          `json:"sort_by"`
-	Modules          []compactModule `json:"modules"`
-	TotalModules     int             `json:"total_modules"`
-	OmittedModules   int             `json:"omitted_modules"`
-	OmittedCount     int             `json:"omitted_count"`
-	CrossModuleEdges []compactEdge   `json:"cross_module_edges,omitempty"`
-	ModuleCycles     []string        `json:"module_cycles,omitempty"`
+	ModulePath       string            `json:"module_path"`
+	Packages         int               `json:"packages"`
+	ModuleCount      int               `json:"module_count"`
+	Symbols          int               `json:"symbols"`
+	GeneratedFiles   int               `json:"generated_files"`
+	GeneratedSymbols int               `json:"generated_symbols"`
+	GeneratedLOC     int               `json:"generated_loc"`
+	UntrackedFiles   int               `json:"untracked_files"`
+	Detail           string            `json:"detail"`
+	SummaryOnly      bool              `json:"summary_only"`
+	SortBy           string            `json:"sort_by"`
+	DocCoverage      index.DocCoverage `json:"doc_coverage"`
+	Modules          []compactModule   `json:"modules"`
+	TotalModules     int               `json:"total_modules"`
+	OmittedModules   int               `json:"omitted_modules"`
+	OmittedCount     int               `json:"omitted_count"`
+	CrossModuleEdges []compactEdge     `json:"cross_module_edges,omitempty"`
+	ModuleCycles     []string          `json:"module_cycles,omitempty"`
 	// ModuleCycleComponents is the bounded primary signal: every nontrivial
 	// SCC with a feedback edge set that would break its cycles.
 	ModuleCycleComponents []index.ModuleCycleComponent `json:"module_cycle_components,omitempty"`
@@ -78,22 +80,23 @@ type compactCodebase struct {
 }
 
 type compactPackage struct {
-	PkgPath          string `json:"pkg_path"`
-	RelPath          string `json:"rel_path"`
-	Name             string `json:"name"`
-	ProdFiles        int    `json:"prod_files"`
-	Files            int    `json:"files"`
-	TestFiles        int    `json:"test_files"`
-	ProdLOC          int    `json:"prod_loc"`
-	TestLOC          int    `json:"test_loc"`
-	Exported         int    `json:"exported"`
-	PortsCalls       int    `json:"ports_calls"`
-	Goroutines       int    `json:"goroutines"`
-	GeneratedFiles   int    `json:"generated_files"`
-	GeneratedSymbols int    `json:"generated_symbols"`
-	GeneratedLOC     int    `json:"generated_loc"`
-	UntrackedFiles   int    `json:"untracked_files"`
-	TestOnly         bool   `json:"test_only,omitempty"`
+	PkgPath          string            `json:"pkg_path"`
+	RelPath          string            `json:"rel_path"`
+	Name             string            `json:"name"`
+	ProdFiles        int               `json:"prod_files"`
+	Files            int               `json:"files"`
+	TestFiles        int               `json:"test_files"`
+	ProdLOC          int               `json:"prod_loc"`
+	TestLOC          int               `json:"test_loc"`
+	Exported         int               `json:"exported"`
+	PortsCalls       int               `json:"ports_calls"`
+	Goroutines       int               `json:"goroutines"`
+	GeneratedFiles   int               `json:"generated_files"`
+	GeneratedSymbols int               `json:"generated_symbols"`
+	GeneratedLOC     int               `json:"generated_loc"`
+	UntrackedFiles   int               `json:"untracked_files"`
+	TestOnly         bool              `json:"test_only,omitempty"`
+	DocCoverage      index.DocCoverage `json:"doc_coverage"`
 }
 
 type moduleEdgeCount struct {
@@ -118,6 +121,7 @@ type compactModuleOverview struct {
 	TotalLargeFiles  int                `json:"total_large_files"`
 	GeneratedOmitted *generatedOmitted  `json:"generated_omitted,omitempty"`
 	IncludeGenerated bool               `json:"include_generated"`
+	DocCoverage      index.DocCoverage  `json:"doc_coverage"`
 	Truncated        bool               `json:"truncated"`
 	TotalCount       int                `json:"total_count"`
 	ReturnedCount    int                `json:"returned_count"`

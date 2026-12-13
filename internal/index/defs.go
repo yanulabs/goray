@@ -3,6 +3,7 @@ package index
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"go/types"
 	"os"
 	"path/filepath"
@@ -25,6 +26,49 @@ type fileMeta struct {
 type fileFacts struct {
 	loc       int
 	generated bool
+}
+
+// commentDoc normalizes the attached doc comments and returns the first line
+// of the earliest group. It mirrors summary indexing so coverage and exported
+// API reporting agree on what counts as documentation.
+func commentDoc(fset *token.FileSet, groups ...*ast.CommentGroup) (string, int) {
+	parts := make([]string, 0, len(groups))
+	start := 0
+	for _, group := range groups {
+		if group == nil {
+			continue
+		}
+		parts = append(parts, group.Text())
+		if fset != nil {
+			if line := fset.Position(group.Pos()).Line; start == 0 || line < start {
+				start = line
+			}
+		}
+	}
+	return normalizeDoc(strings.Join(parts, "\n")), start
+}
+
+type fieldDoc struct {
+	text      string
+	startLine int
+}
+
+// structFieldDocs maps AST field start lines to their doc comments. Field
+// positions in go/types point at the declaring identifier on the same line.
+func structFieldDocs(fset *token.FileSet, expr ast.Expr) map[int]fieldDoc {
+	structType, ok := ast.Unparen(expr).(*ast.StructType)
+	if !ok || structType.Fields == nil {
+		return nil
+	}
+	out := make(map[int]fieldDoc, len(structType.Fields.List))
+	for _, field := range structType.Fields.List {
+		doc, start := commentDoc(fset, field.Doc)
+		if doc == "" {
+			continue
+		}
+		out[fset.Position(field.Pos()).Line] = fieldDoc{text: doc, startLine: start}
+	}
+	return out
 }
 
 func (b *builder) factsFor(path string) (fileFacts, error) {
@@ -62,7 +106,7 @@ func (b *builder) indexDefinitions(p *packages.Package, pi *PkgInfo, testOnly bo
 					case *ast.TypeSpec:
 						b.indexType(p, pi, d, s, meta)
 					case *ast.ValueSpec:
-						b.indexValues(p, pi, s, meta)
+						b.indexValues(p, pi, d, s, meta)
 					}
 				}
 			}
@@ -128,26 +172,29 @@ func (b *builder) indexFunc(p *packages.Package, pi *PkgInfo, d *ast.FuncDecl, m
 	pos := p.Fset.Position(d.Pos())
 	end := p.Fset.Position(d.End())
 	name := fn.Name()
+	doc, docStart := commentDoc(p.Fset, d.Doc)
 	sym := &Symbol{
-		ID:         id,
-		Name:       name,
-		Kind:       kind,
-		PkgPath:    p.PkgPath,
-		PkgRel:     pi.RelPath,
-		ModuleArea: pi.ModuleArea,
-		RecvType:   recv,
-		RecvPtr:    recvPtr,
-		Exported:   fn.Exported() && (recv == "" || ast.IsExported(recv)),
-		Signature:  types.TypeString(fn.Type(), qualifier(p.PkgPath)),
-		File:       relFile(b.absRoot, pos.Filename),
-		Line:       pos.Line,
-		EndLine:    end.Line,
-		LOC:        end.Line - pos.Line + 1,
-		Cyclomatic: cyclomatic(d.Body),
-		Generated:  meta.generated,
-		Untracked:  meta.untracked,
-		IsTest:     meta.isTest,
-		IsHook:     isHookName(name, meta.isTest) || hasHookDirective(d.Doc),
+		ID:           id,
+		Name:         name,
+		Kind:         kind,
+		PkgPath:      p.PkgPath,
+		PkgRel:       pi.RelPath,
+		ModuleArea:   pi.ModuleArea,
+		RecvType:     recv,
+		RecvPtr:      recvPtr,
+		Exported:     fn.Exported() && (recv == "" || ast.IsExported(recv)),
+		Signature:    types.TypeString(fn.Type(), qualifier(p.PkgPath)),
+		File:         relFile(b.absRoot, pos.Filename),
+		Line:         pos.Line,
+		EndLine:      end.Line,
+		LOC:          end.Line - pos.Line + 1,
+		Cyclomatic:   cyclomatic(d.Body),
+		Doc:          doc,
+		DocStartLine: docStart,
+		Generated:    meta.generated,
+		Untracked:    meta.untracked,
+		IsTest:       meta.isTest,
+		IsHook:       isHookName(name, meta.isTest) || hasHookDirective(d.Doc),
 	}
 	if base := symbolID(fn); id != base {
 		sym.canonicalID = "sym:" + id
@@ -208,23 +255,26 @@ func (b *builder) indexType(p *packages.Package, pi *PkgInfo, gen *ast.GenDecl, 
 		kind = "struct"
 		fields = u.NumFields()
 	}
+	doc, docStart := commentDoc(p.Fset, gen.Doc, spec.Doc)
 	sym := &Symbol{
-		ID:         id,
-		Name:       tn.Name(),
-		Kind:       kind,
-		PkgPath:    p.PkgPath,
-		PkgRel:     pi.RelPath,
-		ModuleArea: pi.ModuleArea,
-		Exported:   tn.Exported(),
-		Signature:  typeDesc(tn),
-		File:       relFile(b.absRoot, pos.Filename),
-		Line:       pos.Line,
-		EndLine:    end.Line,
-		LOC:        end.Line - pos.Line + 1,
-		Fields:     fields,
-		Generated:  meta.generated,
-		Untracked:  meta.untracked,
-		IsTest:     meta.isTest,
+		ID:           id,
+		Name:         tn.Name(),
+		Kind:         kind,
+		PkgPath:      p.PkgPath,
+		PkgRel:       pi.RelPath,
+		ModuleArea:   pi.ModuleArea,
+		Exported:     tn.Exported(),
+		Signature:    typeDesc(tn),
+		File:         relFile(b.absRoot, pos.Filename),
+		Line:         pos.Line,
+		EndLine:      end.Line,
+		LOC:          end.Line - pos.Line + 1,
+		Fields:       fields,
+		Doc:          doc,
+		DocStartLine: docStart,
+		Generated:    meta.generated,
+		Untracked:    meta.untracked,
+		IsTest:       meta.isTest,
 	}
 	if iface, ok := tn.Type().Underlying().(*types.Interface); ok {
 		sym.Methods = iface.NumMethods()
@@ -238,7 +288,7 @@ func (b *builder) indexType(p *packages.Package, pi *PkgInfo, gen *ast.GenDecl, 
 		// symbols and overwrite the declaring type's ownership, inventing
 		// module dependencies and cycles.
 		if _, alias := tn.Type().(*types.Alias); !alias {
-			b.indexFields(p, pi, tn, structType, meta)
+			b.indexFields(p, pi, tn, structType, spec.Type, meta)
 		}
 	}
 
@@ -254,33 +304,37 @@ func (b *builder) indexType(p *packages.Package, pi *PkgInfo, gen *ast.GenDecl, 
 
 // indexFields gives struct fields first-class symbols so references resolve
 // through go/types rather than name matching. The ID is pkg.Type.Field.
-func (b *builder) indexFields(p *packages.Package, pi *PkgInfo, tn *types.TypeName, structType *types.Struct, meta fileMeta) {
+func (b *builder) indexFields(p *packages.Package, pi *PkgInfo, tn *types.TypeName, structType *types.Struct, structExpr ast.Expr, meta fileMeta) {
 	typeID := symbolID(tn)
+	fieldDocs := structFieldDocs(p.Fset, structExpr)
 	for i := 0; i < structType.NumFields(); i++ {
 		field := structType.Field(i)
 		if field == nil || field.Name() == "" {
 			continue
 		}
 		pos := p.Fset.Position(field.Pos())
+		doc := fieldDocs[pos.Line]
 		origin := field.Origin()
 		if _, owned := b.fieldVarOwner[origin]; !owned {
 			b.fieldVarOwner[origin] = typeID
 		}
 		b.addSymbol(&Symbol{
-			ID:         typeID + "." + field.Name(),
-			Name:       field.Name(),
-			Kind:       "field",
-			PkgPath:    p.PkgPath,
-			PkgRel:     pi.RelPath,
-			ModuleArea: pi.ModuleArea,
-			RecvType:   tn.Name(),
-			Exported:   field.Exported(),
-			Signature:  types.TypeString(field.Type(), qualifier(p.PkgPath)),
-			File:       relFile(b.absRoot, pos.Filename),
-			Line:       pos.Line,
-			Generated:  meta.generated,
-			Untracked:  meta.untracked,
-			IsTest:     meta.isTest,
+			ID:           typeID + "." + field.Name(),
+			Name:         field.Name(),
+			Kind:         "field",
+			PkgPath:      p.PkgPath,
+			PkgRel:       pi.RelPath,
+			ModuleArea:   pi.ModuleArea,
+			RecvType:     tn.Name(),
+			Exported:     field.Exported(),
+			Signature:    types.TypeString(field.Type(), qualifier(p.PkgPath)),
+			File:         relFile(b.absRoot, pos.Filename),
+			Line:         pos.Line,
+			Doc:          doc.text,
+			DocStartLine: doc.startLine,
+			Generated:    meta.generated,
+			Untracked:    meta.untracked,
+			IsTest:       meta.isTest,
 		}, pi)
 	}
 }
@@ -306,7 +360,8 @@ func (b *builder) registerInterfaceMethods(id string, iface *types.Interface) {
 	}
 }
 
-func (b *builder) indexValues(p *packages.Package, pi *PkgInfo, spec *ast.ValueSpec, meta fileMeta) {
+func (b *builder) indexValues(p *packages.Package, pi *PkgInfo, gen *ast.GenDecl, spec *ast.ValueSpec, meta fileMeta) {
+	doc, docStart := commentDoc(p.Fset, gen.Doc, spec.Doc)
 	for _, name := range spec.Names {
 		obj := p.TypesInfo.Defs[name]
 		if obj == nil || obj.Pkg() == nil || obj.Parent() != p.Types.Scope() {
@@ -318,19 +373,21 @@ func (b *builder) indexValues(p *packages.Package, pi *PkgInfo, spec *ast.ValueS
 		}
 		pos := p.Fset.Position(name.Pos())
 		b.addSymbol(&Symbol{
-			ID:         symbolID(obj),
-			Name:       obj.Name(),
-			Kind:       kind,
-			PkgPath:    p.PkgPath,
-			PkgRel:     pi.RelPath,
-			ModuleArea: pi.ModuleArea,
-			Exported:   obj.Exported(),
-			Signature:  types.TypeString(obj.Type(), qualifier(p.PkgPath)),
-			File:       relFile(b.absRoot, pos.Filename),
-			Line:       pos.Line,
-			Generated:  meta.generated,
-			Untracked:  meta.untracked,
-			IsTest:     meta.isTest,
+			ID:           symbolID(obj),
+			Name:         obj.Name(),
+			Kind:         kind,
+			PkgPath:      p.PkgPath,
+			PkgRel:       pi.RelPath,
+			ModuleArea:   pi.ModuleArea,
+			Exported:     obj.Exported(),
+			Signature:    types.TypeString(obj.Type(), qualifier(p.PkgPath)),
+			File:         relFile(b.absRoot, pos.Filename),
+			Line:         pos.Line,
+			Doc:          doc,
+			DocStartLine: docStart,
+			Generated:    meta.generated,
+			Untracked:    meta.untracked,
+			IsTest:       meta.isTest,
 		}, pi)
 	}
 }

@@ -232,6 +232,30 @@ func TestGetArchitectureDiffReusesLiveSnapshot(t *testing.T) {
 	assertNoLeakedWorktrees(t, root)
 }
 
+func TestGetArchitectureDiffUndocumentedGateReportsNewExports(t *testing.T) {
+	root := setupArchRepo(t)
+	writeArchFile(t, root, "api/new.go", `package api
+
+func FreshUndocumented() {}
+
+// FreshDocumented is documented.
+func FreshDocumented() {}
+`)
+	live := buildArchIndex(t, root)
+	tool := toolMap(t, live)["get_architecture_diff"]
+	text := mustRunTool(t, tool, map[string]any{
+		"base_ref": "HEAD",
+		"fail_on":  "undocumented_api",
+	})
+	report := decodeArchReport(t, text)
+	if len(report.UndocumentedAPI) != 1 || report.UndocumentedAPI[0].Name != "FreshUndocumented" {
+		t.Fatalf("undocumented_api = %+v, want only FreshUndocumented", report.UndocumentedAPI)
+	}
+	if !reflect.DeepEqual(report.Failed, []string{diff.GateUndocumentedAPI}) {
+		t.Fatalf("failed gates = %v, want [undocumented_api]", report.Failed)
+	}
+}
+
 func TestGetArchitectureDiffAdditiveChangePassesBreakingGate(t *testing.T) {
 	root := setupArchRepo(t)
 	writeArchFile(t, root, "api/api.go", `package api

@@ -15,11 +15,12 @@ const (
 	GateCycles           = "cycles"
 	GateDeadCode         = "dead_code"
 	GateBreakingAPI      = "breaking_api"
+	GateUndocumentedAPI  = "undocumented_api"
 	GateUntestedHotspots = "untested_hotspots"
 )
 
 // GateNames lists every supported gate in canonical order.
-var GateNames = []string{GateCycles, GateDeadCode, GateBreakingAPI, GateUntestedHotspots}
+var GateNames = []string{GateCycles, GateDeadCode, GateBreakingAPI, GateUndocumentedAPI, GateUntestedHotspots}
 
 // ValidGate reports whether gate is a supported fail-on gate.
 func ValidGate(gate string) bool {
@@ -66,10 +67,11 @@ func Compare(base, head *index.Index) Report {
 			ModuleEdges: moduleEdgeCount(head), ModuleEdgesBase: moduleEdgeCount(base),
 			UntestedHotspots: untestedHotspotCount(head),
 		},
-		Cycles:   compareCycles(base, head),
-		API:      compareAPI(base, head),
-		Hotspots: compareHotspots(base, head),
-		Dead:     compareDeadCode(base, head),
+		Cycles:          compareCycles(base, head),
+		API:             compareAPI(base, head),
+		UndocumentedAPI: compareUndocumentedAPI(base, head),
+		Hotspots:        compareHotspots(base, head),
+		Dead:            compareDeadCode(base, head),
 	}
 }
 
@@ -121,29 +123,50 @@ func compareCycles(base, head *index.Index) Cycles {
 
 func compareAPI(base, head *index.Index) API {
 	var out API
-	baseAPI := exportedAPI(base)
-	headAPI := exportedAPI(head)
+	baseAPI := exportedAPIDetails(base)
+	headAPI := exportedAPIDetails(head)
 	for id, after := range headAPI {
 		before, ok := baseAPI[id]
 		if !ok {
-			out.Added = append(out.Added, after)
+			out.Added = append(out.Added, after.change)
 			continue
 		}
-		if before.Before != after.Before {
-			changed := after
-			changed.After = after.Before
-			changed.Before = before.Before
+		if before.change.Before != after.change.Before {
+			changed := after.change
+			changed.After = after.change.Before
+			changed.Before = before.change.Before
 			out.Modified = append(out.Modified, changed)
 		}
 	}
 	for id, before := range baseAPI {
 		if _, ok := headAPI[id]; !ok {
-			out.Removed = append(out.Removed, before)
+			out.Removed = append(out.Removed, before.change)
 		}
 	}
 	sortAPIChanges(out.Added)
 	sortAPIChanges(out.Modified)
 	sortAPIChanges(out.Removed)
+	return out
+}
+
+// compareUndocumentedAPI reports only exported symbols that are new in head and
+// have no leading doc comment. Pre-existing undocumented exports and generated
+// or test symbols are never reported, so the gate cannot fail a branch for
+// documentation debt it did not introduce.
+func compareUndocumentedAPI(base, head *index.Index) []APIChange {
+	baseAPI := exportedAPIDetails(base)
+	headAPI := exportedAPIDetails(head)
+	var out []APIChange
+	for id, after := range headAPI {
+		if after.documented || after.generated {
+			continue
+		}
+		if _, existed := baseAPI[id]; existed {
+			continue
+		}
+		out = append(out, after.change)
+	}
+	sortAPIChanges(out)
 	return out
 }
 
@@ -260,8 +283,14 @@ func cycleContainsAny(cycle string, edges map[string]bool) bool {
 	return false
 }
 
-func exportedAPI(idx *index.Index) map[string]APIChange {
-	out := map[string]APIChange{}
+type exportedAPIDetail struct {
+	change     APIChange
+	documented bool
+	generated  bool
+}
+
+func exportedAPIDetails(idx *index.Index) map[string]exportedAPIDetail {
+	out := map[string]exportedAPIDetail{}
 	for id, sym := range idx.Symbols {
 		if sym.IsTest || !sym.Exported || index.IsClosedWorld(sym.PkgRel) {
 			continue
@@ -287,10 +316,23 @@ func exportedAPI(idx *index.Index) map[string]APIChange {
 		if sym.Kind == "field" && sym.RecvType != "" {
 			name = sym.RecvType + "." + sym.Name
 		}
-		out[canonical] = APIChange{
-			ID: canonical, Name: name, Kind: sym.Kind, File: sym.File, Line: sym.Line,
-			Before: sym.Signature,
+		out[canonical] = exportedAPIDetail{
+			change: APIChange{
+				ID: canonical, Name: name, Kind: sym.Kind, File: sym.File, Line: sym.Line,
+				Before: sym.Signature,
+			},
+			documented: sym.Documented(),
+			generated:  sym.Generated,
 		}
+	}
+	return out
+}
+
+func exportedAPI(idx *index.Index) map[string]APIChange {
+	details := exportedAPIDetails(idx)
+	out := make(map[string]APIChange, len(details))
+	for id, detail := range details {
+		out[id] = detail.change
 	}
 	return out
 }
@@ -374,6 +416,8 @@ func GateTriggered(report Report, gate string) bool {
 		return len(report.Dead.New) > 0
 	case GateBreakingAPI:
 		return len(report.API.Removed) > 0 || len(report.API.Modified) > 0
+	case GateUndocumentedAPI:
+		return len(report.UndocumentedAPI) > 0
 	case GateUntestedHotspots:
 		return len(report.Hotspots.New) > 0 || len(report.Hotspots.TopDelta) > 0
 	}

@@ -16,6 +16,7 @@ func printDiffMarkdown(w io.Writer, report diff.Report) error {
 	writeDiffSummaryMarkdown(&b, report)
 	writeDiffCyclesMarkdown(&b, report.Cycles)
 	writeDiffAPIMarkdown(&b, report.API)
+	writeDiffUndocumentedAPIMarkdown(&b, report.UndocumentedAPI)
 	writeDiffHotspotsMarkdown(&b, report.Hotspots)
 	writeDiffDeadCodeMarkdown(&b, report.Dead)
 	if len(report.Failed) > 0 {
@@ -73,6 +74,13 @@ func writeDiffAPIMarkdown(b *strings.Builder, api diff.API) {
 	}
 	for _, change := range api.Modified {
 		fmt.Fprintf(b, "  - modified `%s` (%s:%d): `%s` -> `%s`\n", change.Name, change.File, change.Line, change.Before, change.After)
+	}
+}
+
+func writeDiffUndocumentedAPIMarkdown(b *strings.Builder, items []diff.APIChange) {
+	fmt.Fprintf(b, "\n## Undocumented API\n\n- New exported symbols without a doc comment: %d\n", len(items))
+	for _, change := range items {
+		fmt.Fprintf(b, "  - `%s` (%s:%d)\n", change.Name, change.File, change.Line)
 	}
 }
 

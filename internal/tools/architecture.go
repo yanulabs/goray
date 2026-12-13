@@ -15,7 +15,7 @@ func (t *toolset) codebaseMap() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_codebase_map",
 		Annotations: readOnlyAnnotations(),
-		Description: "High-level architecture map: module scorecard (explicit modules or standard layout groups), cross-module dependency edges, symbol coupling, and bloated files. Compact by default; set detail=\"full\" for the legacy full projection. Partial indexes add partial and excluded_packages.",
+		Description: "High-level architecture map: module scorecard with exported API doc_coverage (test and generated symbols excluded), cross-module dependency edges, symbol coupling, and bloated files. Compact by default; set detail=\"full\" for the legacy full projection. Partial indexes add partial and excluded_packages.",
 		InputSchema: object(map[string]any{
 			"format":       propEnum("Output format (default: markdown)", t.formats.CodebaseMapFormats()...),
 			"detail":       propEnum("Output detail (default: compact)", "compact", "full"),
@@ -94,12 +94,12 @@ func (t *toolset) moduleOverview() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_module_overview",
 		Annotations: readOnlyAnnotations(),
-		Description: "Deep dive on one module: package rollups, incoming/outgoing dependency edges, .Ports() calls, large files, and top hotspots. Compact by default; generated content is excluded unless include_generated=true.",
+		Description: "Deep dive on one module: package rollups with exported API doc_coverage, incoming/outgoing dependency edges, .Ports() calls, large files, and top hotspots. Compact by default; test symbols are always excluded and generated content is excluded unless include_generated=true.",
 		InputSchema: object(map[string]any{
 			"module":            propString("Module name (e.g. payments, internal/index) or canonical mod: ID"),
 			"format":            propEnum("Output format (default: markdown)", t.formats.ModuleFormats()...),
 			"detail":            propEnum("Output detail (default: compact)", "compact", "full"),
-			"include_generated": propBool("Include generated symbols in hotspots and omit generated_omitted (default: false)"),
+			"include_generated": propBool("Include generated symbols in hotspots and doc coverage, and omit generated_omitted (default: false)"),
 			"tracked_only":      propBool("Exclude git-untracked files (default: false)"),
 		}, "module"),
 		Run: t.indexedCtx(func(t *toolset, ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
@@ -131,6 +131,9 @@ func (t *toolset) moduleOverview() mcp.Tool {
 				return "unsupported format: " + format, true
 			}
 			includeGenerated := boolArg(args, "include_generated", false)
+			if format == "json" {
+				out = refreshModuleDocCoverageJSON(out, idx, summary, includeGenerated)
+			}
 			if !includeGenerated && (summary.GeneratedFiles > 0 || summary.GeneratedSymbols > 0 || summary.GeneratedLOC > 0) {
 				omitted := generatedOmitted{Files: summary.GeneratedFiles, Symbols: summary.GeneratedSymbols, LOC: summary.GeneratedLOC}
 				hint := "set include_generated=true to include generated symbols"

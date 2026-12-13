@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -10,7 +11,7 @@ import (
 	"github.com/yanulabs/goray/internal/render"
 )
 
-func compactPackageRollups(idx *index.Index, module string) []compactPackage {
+func compactPackageRollups(idx *index.Index, module string, includeGenerated bool) []compactPackage {
 	packages := make([]*index.PkgInfo, 0)
 	for _, pkg := range idx.Packages {
 		if pkg.ModuleArea == module {
@@ -27,7 +28,8 @@ func compactPackageRollups(idx *index.Index, module string) []compactPackage {
 			PortsCalls: pkg.PortsCalls, Goroutines: pkg.Goroutines,
 			GeneratedFiles: pkg.GeneratedFiles, GeneratedSymbols: pkg.GeneratedSymbols,
 			GeneratedLOC: pkg.GeneratedLOC, UntrackedFiles: pkg.UntrackedFiles,
-			TestOnly: pkg.TestOnly,
+			TestOnly:    pkg.TestOnly,
+			DocCoverage: idx.PackageDocCoverage(pkg.PkgPath, includeGenerated),
 		})
 	}
 	return out
@@ -55,18 +57,41 @@ func compactModuleEdges(mod *index.ModSummary) dependencyEdges {
 	return dependencyEdges{Out: out, In: in}
 }
 
+// refreshModuleDocCoverageJSON keeps the legacy detail=full JSON projection in
+// sync with include_generated. Full output embeds ModSummary/PkgInfo values
+// computed at build time, which exclude generated symbols.
+func refreshModuleDocCoverageJSON(text string, idx *index.Index, mod *index.ModSummary, includeGenerated bool) string {
+	var view map[string]any
+	if json.Unmarshal([]byte(text), &view) != nil {
+		return text
+	}
+	view["doc_coverage"] = idx.ModuleDocCoverage(mod.Name, includeGenerated)
+	if packages, ok := view["subpackages"].([]any); ok {
+		for _, raw := range packages {
+			pkg, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			path, _ := pkg["pkg_path"].(string)
+			pkg["doc_coverage"] = idx.PackageDocCoverage(path, includeGenerated)
+		}
+	}
+	return render.JSON(view)
+}
+
 func compactModuleResponse(idx *index.Index, mod *index.ModSummary, includeGenerated bool, state index.State) compactModuleOverview {
-	packages := compactPackageRollups(idx, mod.Name)
+	packages := compactPackageRollups(idx, mod.Name, includeGenerated)
 	hotspots, totalHotspots := idx.Hotspots(index.HotspotOptions{
 		Target: "func", SortBy: "risk", Limit: 10, Module: mod.Name,
 		IncludeGenerated: includeGenerated,
 	})
 	large, totalLarge := pageLargeFiles(mod.LargeFiles, includeGenerated)
 	return compactModuleOverview{
-		Module: compactModuleSummary(mod), PackageRollups: packages, Subpackages: packages, TotalPackages: len(packages),
+		Module: compactModuleSummary(mod, idx, includeGenerated), PackageRollups: packages, Subpackages: packages, TotalPackages: len(packages),
 		DependencyEdges: compactModuleEdges(mod), TopHotspots: hotspots, TotalHotspots: totalHotspots,
 		LargeFiles: large, TotalLargeFiles: totalLarge, IncludeGenerated: includeGenerated,
-		TotalCount: len(packages), ReturnedCount: len(packages), IndexState: state,
+		DocCoverage: idx.ModuleDocCoverage(mod.Name, includeGenerated),
+		TotalCount:  len(packages), ReturnedCount: len(packages), IndexState: state,
 	}
 }
 
@@ -129,16 +154,16 @@ func compactModuleMarkdown(out compactModuleOverview) string {
 	}
 	fmt.Fprintf(&b, "- Prod LOC: %d | Test LOC: %d | Packages: %d | Files: %d | Generated: %d files / %d symbols / %d LOC\n",
 		mod.ProdLOC, mod.TestLOC, mod.Packages, mod.Files, mod.GeneratedFiles, mod.GeneratedSymbols, mod.GeneratedLOC)
-	fmt.Fprintf(&b, "- Root Exported: %d | `.Ports()` calls: %d | Goroutines: %d | Fan-in: %d | Fan-out: %d\n\n",
-		mod.RootExported, mod.PortsCalls, mod.Goroutines, mod.FanIn, mod.FanOut)
-	b.WriteString("## Package Rollups\n| RelPath | Prod LOC | Test LOC | Exported | `.Ports()` | Gen files | Gen syms | Gen LOC |\n|---|---:|---:|---:|---:|---:|---:|---:|\n")
+	fmt.Fprintf(&b, "- Root Exported: %d | `.Ports()` calls: %d | Goroutines: %d | Fan-in: %d | Fan-out: %d | Doc coverage: %s\n\n",
+		mod.RootExported, mod.PortsCalls, mod.Goroutines, mod.FanIn, mod.FanOut, docCoverageLabel(out.DocCoverage))
+	b.WriteString("## Package Rollups\n| RelPath | Prod LOC | Test LOC | Exported | Doc coverage | `.Ports()` | Gen files | Gen syms | Gen LOC |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|\n")
 	for _, pkg := range out.PackageRollups {
 		label := pkg.RelPath
 		if pkg.TestOnly {
 			label += " [test-only]"
 		}
-		fmt.Fprintf(&b, "| `%s` | %d | %d | %d | %d | %d | %d | %d |\n",
-			label, pkg.ProdLOC, pkg.TestLOC, pkg.Exported, pkg.PortsCalls,
+		fmt.Fprintf(&b, "| `%s` | %d | %d | %d | %s | %d | %d | %d | %d |\n",
+			label, pkg.ProdLOC, pkg.TestLOC, pkg.Exported, docCoverageLabel(pkg.DocCoverage), pkg.PortsCalls,
 			pkg.GeneratedFiles, pkg.GeneratedSymbols, pkg.GeneratedLOC)
 	}
 	b.WriteString("\n## Dependency Edges\n")

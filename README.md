@@ -463,6 +463,8 @@ Indexes the working tree against a temporary detached git worktree of
 
 * new and resolved cross-module cycles;
 * removed/modified exported symbols (breaking) and added exported symbols;
+* newly added exported symbols without a leading doc comment, excluding
+  generated files and `*_test.go` files;
 * new untested production functions with cyclomatic complexity >= 10, plus the
   largest complexity/LOC deltas;
 * newly introduced and newly removed dead symbols;
@@ -474,17 +476,20 @@ tree is never read or modified. JSON reports the input labels in `base_ref` and
 `head_ref` and the resolved commit SHAs in `base_commit` and `head`. Markdown
 shows both refs and commits.
 
-`--fail-on` accepts `cycles`, `dead_code`, `breaking_api`, and
-`untested_hotspots` (comma-separated). Triggered gates exit `1`; success exits
-`0`. A missing git repository or unresolvable ref exits `2`. Temporary
-worktrees are always removed, including on error. `-o, --out <file>` writes the
-report through a temp file and atomic rename, and `--timeout <duration>` bounds
-the run (default `2m`; `0` disables it). Diff gates stay strict unless
-`--partial` is passed; partial comparisons add `partial: true` and
-`excluded_packages` to JSON reports.
+`--fail-on` accepts `cycles`, `dead_code`, `breaking_api`, `undocumented_api`,
+and `untested_hotspots` (comma-separated). `undocumented_api` fails only when
+head adds an exported symbol that has no leading doc comment; documentation
+debt that already existed in `base-ref`, generated files, and test files never
+trigger it. Triggered gates exit `1`; success exits `0`. A missing git
+repository or unresolvable ref exits `2`. Temporary worktrees are always
+removed, including on error. `-o, --out <file>` writes the report through a
+temp file and atomic rename, and `--timeout <duration>` bounds the run (default
+`2m`; `0` disables it). Diff gates stay strict unless `--partial` is passed;
+partial comparisons add `partial: true` and `excluded_packages` to JSON
+reports. JSON also adds `undocumented_api` with the new undocumented exports.
 
 ```sh
-goray diff main --fail-on cycles,breaking_api
+goray diff main --fail-on cycles,breaking_api,undocumented_api
 goray diff v0.3.0..v0.4.0 --format json
 goray diff v0.3.0 --head v0.4.0
 goray diff origin/main . --format json -o diff.json
@@ -598,24 +603,32 @@ Every tool advertises MCP `annotations`: read-only queries set `readOnlyHint: tr
 
 When the live index is partial, `project_info` and `get_diagnostics` report `index_state: partial`, `partial: true`, and `excluded_packages`. Tools whose answers depend on the complete package graph — `get_dead_code`, `get_impact_analysis`, `get_hotspots`, and `get_codebase_map` — add the same `partial` and `excluded_packages` fields so callers can avoid treating missing-package results as definitive.
 
+Documentation coverage treats a symbol as documented when its leading doc
+comment is non-empty after trimming whitespace. `get_api_surface`,
+`get_codebase_map`, and `get_module_overview` exclude `*_test.go` symbols
+always and generated symbols by default; `include_generated=true` (API surface
+and module overview) includes generated exports in coverage. Percentages are
+rounded to one decimal place and are `0` when a package or module has no
+exported symbols.
+
 ### Architecture and dependencies
 
 | Tool | Purpose |
 | --- | --- |
 | `project_info` | Index state, module path, working and summary DB paths, watcher status (`watching`, `watch_error`, `last_rebuild_at`), active serve policy (`read_only`, `enabled_tools`/`disabled_tools`, `allowed_roots`), last summary GC result, symbol counts, load errors |
 | `get_diagnostics` | Structured `package`/`file`/`line`/`col`/`kind`/`message` compile diagnostics with `include_tests` and `package` filters; production errors keep the last healthy snapshot |
-| `get_codebase_map` | Compact module scorecard with generated and untracked rollups, cached module summaries, cross-module edge counts, cycles, large files, top hotspots, pagination metadata; `detail`, `summary_only`, `top_modules`, `sort_by`, `tracked_only` (`md`/`json`/`dot`/`mermaid`) |
-| `get_module_overview` | Compact package rollups, dependency edges, large files, top hotspots, and the cached module summary with `include_generated`; `detail=full` for the legacy projection (`md`/`json`) |
+| `get_codebase_map` | Compact module scorecard with generated, untracked, and `doc_coverage` rollups (`exported`, `documented`, `undocumented`, `coverage_percent`), cached module summaries, cross-module edge counts, cycles, large files, top hotspots, pagination metadata; `detail`, `summary_only`, `top_modules`, `sort_by`, `tracked_only` (`md`/`json`/`dot`/`mermaid`) |
+| `get_module_overview` | Compact package rollups with per-package `doc_coverage`, dependency edges, large files, top hotspots, and the cached module summary with `include_generated`; `detail=full` for the legacy projection (`md`/`json`) |
 | `get_dependency_graph` | Package BFS dependency graph and fan-in/fan-out ranking (`json`/`mermaid`/`dot`) |
 | `explain_dependency` | Exact imports, `file:line` symbol usages, blank/dot imports, enclosing callers, and counters behind a module/package edge |
-| `get_architecture_diff` | Deterministic architecture diff against `base_ref` (default `HEAD`) and either the live working tree or an optional `head_ref` commit, with optional `fail_on` gates; reuses the live working-tree snapshot unless `head_ref` is set, and returns CLI-identical JSON |
+| `get_architecture_diff` | Deterministic architecture diff against `base_ref` (default `HEAD`) and either the live working tree or an optional `head_ref` commit, including newly added `undocumented_api` exports and optional `fail_on` gates; reuses the live working-tree snapshot unless `head_ref` is set, and returns CLI-identical JSON |
 
 ### Symbols, calls, and impact
 
 | Tool | Purpose |
 | --- | --- |
 | `lookup_symbol` | Canonical ID/full Go path/repo-relative/fuzzy symbol lookup with cached or enclosing summary metadata |
-| `get_api_surface` | Paginated exported symbols with generated-symbol collapsing, kind filter, and cached summary metadata |
+| `get_api_surface` | Paginated exported symbols with `documented` true/false filtering (composes with `kind` and pagination), per-symbol `documented` flags, package `doc_coverage`, generated-symbol collapsing, and cached summary metadata |
 | `get_references` | Paginated type-checked references with enclosing caller and `file:line`; `offset`, `include_tests`, `module`, and `package` filters plus `next_offset` |
 | `get_call_graph` | BFS callers/callees with typed `direct` and in-module `interface_dispatch` edges |
 | `find_call_path` | Deterministic shortest call chains between two functions/methods with per-hop `file:line`, `edge_kind` (`direct`/`interface_dispatch`/`func_value`), and reverse-path hints |
