@@ -19,6 +19,7 @@ func printDiffMarkdown(w io.Writer, report diff.Report) error {
 	writeDiffUndocumentedAPIMarkdown(&b, report.UndocumentedAPI)
 	writeDiffHotspotsMarkdown(&b, report.Hotspots)
 	writeDiffDeadCodeMarkdown(&b, report.Dead)
+	writeDiffLayeringMarkdown(&b, report)
 	if len(report.Failed) > 0 {
 		fmt.Fprintf(&b, "\n**Failed gates:** %s\n", strings.Join(report.Failed, ", "))
 	}
@@ -105,5 +106,33 @@ func writeDiffDeadCodeMarkdown(b *strings.Builder, dead diff.DeadCode) {
 	}
 	for _, item := range dead.Removed {
 		fmt.Fprintf(b, "  - removed `%s` (%s:%d)\n", item.Name, item.File, item.Line)
+	}
+}
+
+func writeDiffLayeringMarkdown(b *strings.Builder, report diff.Report) {
+	rules := report.Layering
+	fmt.Fprintf(b, "\n## Layering\n\n")
+	if !rules.Configured {
+		fmt.Fprintf(b, "- No rules config found (default `.goray.yml`).\n")
+		return
+	}
+	fmt.Fprintf(b, "- Config: `%s`\n- Current violations: %d\n- New: %d\n- Resolved: %d\n",
+		rules.ConfigPath, rules.Total, len(rules.New), len(rules.Resolved))
+	for _, violation := range rules.New {
+		suffix := ""
+		if violation.Test {
+			suffix = " [test]"
+		}
+		fmt.Fprintf(b, "  - new `%s`: `%s` -> `%s` at `%s:%d`%s\n",
+			violation.Rule, violation.From, violation.To, violation.File, violation.Line, suffix)
+		if violation.Message != "" {
+			fmt.Fprintf(b, "    %s\n", violation.Message)
+		}
+	}
+	for _, violation := range rules.Resolved {
+		fmt.Fprintf(b, "  - resolved `%s`: `%s` -> `%s`\n", violation.Rule, violation.From, violation.To)
+	}
+	if rules.Truncated {
+		fmt.Fprintf(b, "\n> Layering violations were truncated at %d; new-violation results may be incomplete.\n", len(rules.Violations))
 	}
 }

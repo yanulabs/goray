@@ -86,6 +86,8 @@ func execute(args []string, stdout, stderr io.Writer, opener func(string) error)
 			return nil
 		}
 		return runDiff(args[1:], stdout, stderr)
+	case "rules":
+		return runRules(args[1:], stdout, stderr)
 	case "impact":
 		if len(args) > 1 && wantsHelp(args[1:], impactValueFlags) {
 			printImpactHelp(stdout)

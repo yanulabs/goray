@@ -217,6 +217,7 @@ func allTools(t *toolset, includeSwitch bool) []mcp.Tool {
 		t.getSummaryCoverage(),
 		t.diagnostics(),
 		t.architectureDiff(),
+		t.architectureRules(),
 		t.changeImpact(),
 		t.runTests(),
 		t.runLint(),

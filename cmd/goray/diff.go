@@ -18,22 +18,23 @@ import (
 
 var diffValueFlags = map[string]bool{
 	"format": true, "fail-on": true, "tags": true, "head": true,
-	"o": true, "out": true, "timeout": true,
+	"o": true, "out": true, "timeout": true, "config": true,
 }
 
 const defaultDiffTimeout = 2 * time.Minute
 
 type diffOptions struct {
-	baseRef   string
-	headRef   string
-	path      string
-	format    string
-	failOn    []string
-	tags      string
-	out       string
-	timeout   time.Duration
-	workspace bool
-	partial   bool
+	baseRef    string
+	headRef    string
+	path       string
+	format     string
+	failOn     []string
+	tags       string
+	out        string
+	timeout    time.Duration
+	workspace  bool
+	partial    bool
+	configPath string
 }
 
 func parseDiffArgs(args []string) (diffOptions, error) {
@@ -42,7 +43,8 @@ func parseDiffArgs(args []string) (diffOptions, error) {
 	opts := diffOptions{baseRef: diff.DefaultBaseRef, path: ".", format: "md", timeout: defaultDiffTimeout}
 	fs.StringVar(&opts.format, "format", "md", "output format: md or json")
 	var failOn string
-	fs.StringVar(&failOn, "fail-on", "", "comma-separated gates: cycles, dead_code, breaking_api, undocumented_api, untested_hotspots")
+	fs.StringVar(&failOn, "fail-on", "", "comma-separated gates: cycles, dead_code, breaking_api, undocumented_api, untested_hotspots, layering")
+	fs.StringVar(&opts.configPath, "config", "", "architecture rules config file (default: .goray.yml)")
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
 	fs.StringVar(&opts.headRef, "head", "", "git revision for the head side (two-commit diff)")
 	fs.StringVar(&opts.out, "o", "", "output file (atomic replace)")
@@ -198,13 +200,14 @@ func buildDiff(opts diffOptions, stderr io.Writer) (diff.Report, error) {
 // be canceled.
 func buildDiffContext(ctx context.Context, opts diffOptions, stderr io.Writer) (diff.Report, error) {
 	report, err := diff.BuildContext(ctx, diff.Options{
-		BaseRef:   opts.baseRef,
-		HeadRef:   opts.headRef,
-		Path:      opts.path,
-		Tags:      buildTags(opts.tags),
-		Workspace: opts.workspace,
-		FailOn:    opts.failOn,
-		Partial:   opts.partial,
+		BaseRef:    opts.baseRef,
+		HeadRef:    opts.headRef,
+		Path:       opts.path,
+		Tags:       buildTags(opts.tags),
+		Workspace:  opts.workspace,
+		FailOn:     opts.failOn,
+		Partial:    opts.partial,
+		ConfigPath: opts.configPath,
 	})
 	if err != nil {
 		var usage *diff.UsageError

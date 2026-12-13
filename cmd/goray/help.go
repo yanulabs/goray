@@ -19,6 +19,7 @@ Commands:
   index [path]                 Build and sync the semantic index once
   diff [base-ref|base..head] [path]
                                Compare architecture against a git ref (CI gate)
+  rules [path]                 Evaluate .goray.yml architecture layering rules
   impact [base-ref] [path]     Changed symbols, callers, and tests for a git ref
   version                      Print version and exit
   help [command]               Show help for goray or a command
@@ -53,7 +54,10 @@ Examples:
   goray export dot | dot -Tsvg > deps.svg
   goray index --json .
   goray diff main --fail-on cycles,breaking_api,undocumented_api
+  goray diff main --fail-on layering
   goray diff v0.3.0..v0.4.0
+  goray rules
+  goray rules --format json
   goray impact main
   goray impact --format json
   sqlite3 "$(goray db path)"
@@ -273,7 +277,9 @@ Flags:
   --format <md|json>  Output format (default: md)
   --fail-on <gates>   Comma-separated gates that exit 1 when triggered:
                       cycles, dead_code, breaking_api, undocumented_api,
-                      untested_hotspots
+                      untested_hotspots, layering
+  --config <file>     Architecture rules config (default: .goray.yml; relative
+                      to the indexed root)
   --head <ref>        Compare against this revision instead of the working tree
   -o, --out <file>    Write the report to a file with an atomic replace
   --timeout <dur>     Indexing timeout (default: 2m; 0 disables)
@@ -282,13 +288,65 @@ Flags:
   --partial           Compare partial indexes instead of failing on broken packages (default: false)
   -h, --help          Show this help
 
+The layering gate compares current .goray.yml violations with the base ref and
+fails only on newly introduced violations. Invalid rules exit 2.
+
 Examples:
   goray diff
   goray diff main
   goray diff v0.3.0..v0.4.0
   goray diff v0.3.0 --head v0.4.0
   goray diff origin/main . --format json -o diff.json
-  goray diff main --timeout 5m --fail-on cycles,dead_code,breaking_api,undocumented_api,untested_hotspots
+  goray diff main --timeout 5m --fail-on cycles,dead_code,breaking_api,undocumented_api,untested_hotspots,layering
+`)
+}
+
+func printRulesHelp(w io.Writer) {
+	_, _ = fmt.Fprint(w, `Usage:
+  goray rules [path] [flags]
+
+Evaluate declarative architecture layering rules from .goray.yml. The config is
+searched from the indexed root upward to the enclosing git root; pass --config
+to select another file. Rules use named layers (package or module globs) and
+deny/allow package dependency edges. Violations report the exact importing
+file:line.
+
+Exit codes: 0 when the rules are valid (even with violations), 2 for an invalid
+or unreadable config or invalid layer/glob reference, 1 for indexing failures.
+Use "goray diff --fail-on layering" to fail CI only on new violations.
+
+Flags:
+  --config <file>   Rules config file relative to the indexed root
+                    (default: .goray.yml)
+  --format <md|json>  Output format (default: md)
+  --tags <list>     Go build tags (comma- or space-separated)
+  --timeout <dur>   Indexing timeout (default: none; 0 disables)
+  --workspace       Index all modules in the active go.work
+  -h, --help        Show this help
+
+Example config:
+
+  rules:
+    layers:
+      cmd: ["cmd/**"]
+      render: ["internal/render", "internal/render/**"]
+      cache: ["internal/cache", "internal/cache/**"]
+    deny:
+      - name: render-no-cache
+        from: render
+        to: cache
+        message: render must not depend on the SQLite cache
+    allow:
+      - name: cmd-internal
+        from: cmd
+        to: cmd
+    no_test_only_imports: true
+
+Examples:
+  goray rules
+  goray rules --format json
+  goray rules --config .goray.yml .
+  goray rules --workspace
 `)
 }
 
@@ -364,6 +422,8 @@ func runHelp(args []string, stdout io.Writer) error {
 		printIndexHelp(stdout)
 	case "diff":
 		printDiffHelp(stdout)
+	case "rules":
+		printRulesHelp(stdout)
 	case "impact":
 		printImpactHelp(stdout)
 	case "version":

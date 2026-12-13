@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/yanulabs/goray/internal/index"
+	"github.com/yanulabs/goray/internal/layering"
 )
 
 // DefaultBaseRef is the revision compared when no base is provided.
@@ -33,6 +34,10 @@ type Options struct {
 	Tags      []string
 	Workspace bool
 	FailOn    []string
+	// ConfigPath optionally selects the .goray.yml architecture rules file.
+	// Relative paths resolve against the indexed root; when empty the default
+	// config is searched from the root upward to the repository root.
+	ConfigPath string
 	// Partial builds indexes from packages that load when others fail. It is
 	// opt-in because diff gates operate on whatever snapshot they receive and
 	// strict failure is the safer CI default.
@@ -96,6 +101,10 @@ func BuildContext(ctx context.Context, opts Options) (Report, error) {
 	defer cleanupBase()
 
 	if headCommit == "" {
+		rules, rulesPath, rulesConfigured, err := loadLayeringConfig(headRoot, opts.ConfigPath)
+		if err != nil {
+			return Report{}, err
+		}
 		head, err := index.BuildWithOptionsContext(ctx, headRoot, buildOpts)
 		if err != nil {
 			return Report{}, fmt.Errorf("index working tree: %w", err)
@@ -104,7 +113,7 @@ func BuildContext(ctx context.Context, opts Options) (Report, error) {
 		if err != nil {
 			return Report{}, fmt.Errorf("index base ref: %w", err)
 		}
-		return finishWorkingTreeReport(ctx, opts, repo, baseCommit, base, head), nil
+		return finishWorkingTreeReport(ctx, opts, repo, baseCommit, rules, rulesPath, rulesConfigured, base, head)
 	}
 
 	headWorktreeRoot, cleanupHead, err := addRefWorktree(ctx, opts, repo, headCommit, rel, "head")
@@ -113,6 +122,10 @@ func BuildContext(ctx context.Context, opts Options) (Report, error) {
 	}
 	defer cleanupHead()
 
+	rules, rulesPath, rulesConfigured, err := loadLayeringConfig(headWorktreeRoot, opts.ConfigPath)
+	if err != nil {
+		return Report{}, err
+	}
 	base, err := index.BuildWithOptionsContext(ctx, baseRoot, buildOpts)
 	if err != nil {
 		return Report{}, fmt.Errorf("index base ref: %w", err)
@@ -121,7 +134,7 @@ func BuildContext(ctx context.Context, opts Options) (Report, error) {
 	if err != nil {
 		return Report{}, fmt.Errorf("index head ref: %w", err)
 	}
-	return finishRefReport(opts, baseCommit, headCommit, base, head), nil
+	return finishRefReport(opts, baseCommit, headCommit, rules, rulesPath, rulesConfigured, base, head)
 }
 
 // BuildWithHeadContext compares an existing live index snapshot (the working
@@ -155,6 +168,10 @@ func BuildWithHeadContext(ctx context.Context, opts Options, head *index.Index) 
 	if err != nil {
 		return Report{}, err
 	}
+	rules, rulesPath, rulesConfigured, err := loadLayeringConfig(headRoot, opts.ConfigPath)
+	if err != nil {
+		return Report{}, err
+	}
 	baseRoot, cleanup, err := addRefWorktree(ctx, opts, repo, baseCommit, rel, "base")
 	if err != nil {
 		return Report{}, err
@@ -165,7 +182,7 @@ func BuildWithHeadContext(ctx context.Context, opts Options, head *index.Index) 
 	if err != nil {
 		return Report{}, fmt.Errorf("index base ref: %w", err)
 	}
-	return finishWorkingTreeReport(ctx, opts, repo, baseCommit, base, head), nil
+	return finishWorkingTreeReport(ctx, opts, repo, baseCommit, rules, rulesPath, rulesConfigured, base, head)
 }
 
 // resolveRepoRefs resolves the git repository plus the base commit and, when
@@ -246,8 +263,11 @@ func addRefWorktree(ctx context.Context, opts Options, repo, commit, rel, label 
 	return root, cleanup, nil
 }
 
-func finishWorkingTreeReport(ctx context.Context, opts Options, repo, baseCommit string, base, head *index.Index) Report {
-	report := Compare(base, head)
+func finishWorkingTreeReport(ctx context.Context, opts Options, repo, baseCommit string, rules layering.Config, rulesPath string, rulesConfigured bool, base, head *index.Index) (Report, error) {
+	report, err := CompareWithLayering(base, head, rules, rulesPath, rulesConfigured)
+	if err != nil {
+		return Report{}, layeringUsageError(err)
+	}
 	report.BaseRef = opts.BaseRef
 	report.BaseCommit = baseCommit
 	report.HeadRef = WorkingTreeRef
@@ -257,18 +277,37 @@ func finishWorkingTreeReport(ctx context.Context, opts Options, repo, baseCommit
 	}
 	report.Failed = FailedGates(report, opts.FailOn)
 	report.Partial, report.ExcludedPackages = partialIndexState(base, head)
-	return report
+	return report, nil
 }
 
-func finishRefReport(opts Options, baseCommit, headCommit string, base, head *index.Index) Report {
-	report := Compare(base, head)
+func finishRefReport(opts Options, baseCommit, headCommit string, rules layering.Config, rulesPath string, rulesConfigured bool, base, head *index.Index) (Report, error) {
+	report, err := CompareWithLayering(base, head, rules, rulesPath, rulesConfigured)
+	if err != nil {
+		return Report{}, layeringUsageError(err)
+	}
 	report.BaseRef = opts.BaseRef
 	report.BaseCommit = baseCommit
 	report.HeadRef = strings.TrimSpace(opts.HeadRef)
 	report.Head = headCommit
 	report.Failed = FailedGates(report, opts.FailOn)
 	report.Partial, report.ExcludedPackages = partialIndexState(base, head)
-	return report
+	return report, nil
+}
+
+func loadLayeringConfig(root, explicit string) (layering.Config, string, bool, error) {
+	cfg, path, configured, err := layering.Load(root, explicit)
+	if err != nil {
+		return layering.Config{}, "", false, layeringUsageError(err)
+	}
+	return cfg, path, configured, nil
+}
+
+func layeringUsageError(err error) error {
+	var configErr *layering.ConfigError
+	if errors.As(err, &configErr) {
+		return &UsageError{Message: fmt.Sprintf("invalid architecture rules: %v", err)}
+	}
+	return err
 }
 
 // partialIndexState merges partial-index markers from both compared snapshots.

@@ -1,0 +1,38 @@
+# Example architecture rules for goray itself.
+#
+# Check current violations with:
+#   goray rules
+#   goray rules --format json
+#
+# Fail CI only on newly introduced violations with:
+#   goray diff --fail-on layering
+rules:
+  layers:
+    cmd:
+      - "cmd/**"
+    cache:
+      - "internal/cache"
+      - "internal/cache/**"
+    render:
+      - "internal/render"
+      - "internal/render/**"
+    index:
+      - "internal/index"
+      - "internal/index/**"
+    tools:
+      - "internal/tools"
+      - "internal/tools/**"
+  deny:
+    - name: render-no-cache
+      from: render
+      to: cache
+      message: internal/render must stay independent of the SQLite cache
+    - name: nothing-imports-cmd
+      from: "*"
+      to: cmd
+      message: command packages are composition roots and must not be imported
+  allow:
+    - name: cmd-internal
+      from: cmd
+      to: cmd
+  no_test_only_imports: true

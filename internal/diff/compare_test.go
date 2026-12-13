@@ -278,7 +278,7 @@ func TestReportJSONFieldNamesStayStable(t *testing.T) {
 		`"base_ref"`, `"base_commit"`, `"head_ref"`, `"head"`, `"summary"`,
 		`"breaking_api"`, `"hotspots"`, `"top_delta"`, `"after_complexity"`,
 		`"dead_code"`, `"failed_gates"`, `"packages_base"`, `"untested_hotspots"`,
-		`"new_scc_edges"`, `"truncated"`, `"total_scc_size"`, `"undocumented_api"`,
+		`"new_scc_edges"`, `"truncated"`, `"total_scc_size"`, `"undocumented_api"`, `"layering"`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("report JSON missing %s: %s", want, text)
