@@ -42,7 +42,7 @@ GORELEASER ?= goreleaser
 
 .DEFAULT_GOAL := help
 
-.PHONY: all build install uninstall install-skill uninstall-skill install-mcp uninstall-mcp install-all uninstall-all test test-race cover vet lint fmt fmt-check verify goray-check release-check release-snapshot tidy db-info clean help web-install web-dev web-typecheck web-build
+.PHONY: all build install uninstall install-skill uninstall-skill install-mcp uninstall-mcp install-all uninstall-all test test-race cover vet lint fmt fmt-check verify bench goray-check release-check release-snapshot tidy db-info clean help web-install web-dev web-typecheck web-build
 
 define RESOLVE_BIN
 	bin="$$($(GO) env GOBIN)"; \
@@ -707,6 +707,9 @@ cover: ## Run tests with coverage and enforce documented floors
 	./scripts/check-coverage.sh
 
 verify: fmt-check vet lint test-race cover ## Run fmt-check, vet, lint, test-race, and coverage
+
+bench: ## Run benchmarks (index builds, cache sync/stats, report assembly, lookups)
+	go test -run '^$$' -bench . -benchmem ./...
 
 # Architecture self-check against a base ref (default: HEAD, i.e. the working
 # tree). CI passes the PR base SHA. `goray rules` exits 0 even with
