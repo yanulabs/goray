@@ -756,6 +756,7 @@ exported symbols.
 | `get_tests_for` | Static test reachability in both directions: production symbol to runnable test entries with deterministic shortest `path` and `file:line`, or test entry to the production symbols it reaches; `direction`, `depth`, `limit`/`offset` |
 | `get_change_impact` | Changed symbols for `base_ref` or the working tree, with bounded callers, implementations, exported/breaking API flags, concrete reaching tests, covering test packages, and untested changes; reuses the live snapshot and matches `goray impact --format json` |
 | `get_dead_code` | Dead functions/methods (unreferenced by default; `mode=unreachable` for reachability, `kinds` for type/var/const/field candidates) with closed-world, interface, generated, module, and grouped filters |
+| `get_symbol_cycles` | Intra-package symbol cycles (strongly connected components of mutually dependent types/functions) plus per-package cohesion rollups; `package_prefix`/`module`, `min_size`, test/generated inclusion, and component `limit` filters |
 | `get_hotspots` | Rank funcs/files/types by risk, complexity, LOC, or fan-in; static test reachability and module/generated/untracked filters |
 | `get_function_body` | Source body, LOC, and cyclomatic complexity for funcs, methods, and type declarations; batched `symbol_ids` (max 10) and optional doc comments |
 

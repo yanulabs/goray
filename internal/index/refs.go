@@ -52,12 +52,22 @@ func (b *builder) indexGenDecl(p *packages.Package, decl *ast.GenDecl, recordUse
 	for _, spec := range decl.Specs {
 		switch s := spec.(type) {
 		case *ast.TypeSpec:
-			inspectIdents(s, func(id *ast.Ident) { recordUse(id, "") })
-		case *ast.ValueSpec:
-			if s.Type != nil {
-				inspectIdents(s.Type, func(id *ast.Ident) { recordUse(id, "") })
+			// Attribute declaration references (field types, embedded
+			// interfaces, constraints) to the declared type itself so
+			// reference edges between types exist for reachability and
+			// symbol-cycle analysis.
+			ownerID := ""
+			if obj := p.TypesInfo.Defs[s.Name]; obj != nil {
+				if id := b.symbolIDFor(obj); id != "" && b.idx.Symbols[id] != nil {
+					ownerID = id
+				}
 			}
+			inspectIdents(s, func(id *ast.Ident) { recordUse(id, ownerID) })
+		case *ast.ValueSpec:
 			callerID := b.valueSpecOwner(p, s)
+			if s.Type != nil {
+				inspectIdents(s.Type, func(id *ast.Ident) { recordUse(id, callerID) })
+			}
 			for _, value := range s.Values {
 				b.indexPackageValue(p, callerID, value, recordUse)
 			}
