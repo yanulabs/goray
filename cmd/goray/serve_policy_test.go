@@ -80,6 +80,26 @@ func TestParseServePolicyFlags(t *testing.T) {
 	if opts.runTestsMaxTimeout != 77 {
 		t.Fatalf("env run tests max timeout = %d, want 77", opts.runTestsMaxTimeout)
 	}
+
+	t.Setenv("GORAY_GOOS", "")
+	t.Setenv("GORAY_GOARCH", "")
+	opts, err = parseServeArgs([]string{"--goos", "windows", "--goarch=arm64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.goos != "windows" || opts.goarch != "arm64" {
+		t.Fatalf("target = %s/%s, want windows/arm64", opts.goos, opts.goarch)
+	}
+
+	t.Setenv("GORAY_GOOS", "linux")
+	t.Setenv("GORAY_GOARCH", "amd64")
+	opts, err = parseServeArgs(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.goos != "linux" || opts.goarch != "amd64" {
+		t.Fatalf("env target = %s/%s, want linux/amd64", opts.goos, opts.goarch)
+	}
 }
 
 func TestParseServePolicyCanonicalizesAllowedRoots(t *testing.T) {

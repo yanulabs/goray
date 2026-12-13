@@ -64,6 +64,8 @@ type Status struct {
 	TestLoadErrorDetails []string `json:"test_load_error_details,omitempty"`
 	BuildMS              int64    `json:"build_ms,omitempty"`
 	BuildTags            []string `json:"build_tags,omitempty"`
+	GOOS                 string   `json:"goos,omitempty"`
+	GOARCH               string   `json:"goarch,omitempty"`
 	Workspace            bool     `json:"workspace,omitempty"`
 	ModulePaths          []string `json:"module_paths,omitempty"`
 	LastBuildMode        string   `json:"last_build_mode,omitempty"`
@@ -547,6 +549,8 @@ func (s *Store) Status() Status {
 		status.ModulePath = s.idx.ModulePath
 		status.ModulePaths = append([]string{}, s.idx.ModulePaths...)
 		status.BuildTags = append([]string{}, s.idx.BuildTags...)
+		status.GOOS = s.idx.GOOS
+		status.GOARCH = s.idx.GOARCH
 		status.Workspace = s.idx.Workspace
 		status.Packages = len(s.idx.Packages)
 		status.Modules = len(s.idx.Modules)

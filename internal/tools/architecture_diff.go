@@ -39,6 +39,8 @@ func (t *toolset) architectureDiff() mcp.Tool {
 				HeadRef:    strArg(args, "head_ref", ""),
 				Path:       t.src.Root(),
 				Tags:       head.BuildTags,
+				GOOS:       head.GOOS,
+				GOARCH:     head.GOARCH,
 				Workspace:  head.Workspace,
 				FailOn:     gates,
 				ConfigPath: strArg(args, "config", ""),

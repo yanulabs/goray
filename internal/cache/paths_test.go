@@ -3,6 +3,7 @@ package cache
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -136,6 +137,62 @@ func TestWorkingDBPathVariesByBuildTags(t *testing.T) {
 	}
 	if plainSummary != taggedSummary {
 		t.Fatalf("build tags changed the shared summary DB: %q != %q", plainSummary, taggedSummary)
+	}
+}
+
+func TestWorkingDBPathVariesByTarget(t *testing.T) {
+	isolateCacheHome(t)
+	project := t.TempDir()
+	writeCacheModule(t, project, map[string]string{})
+
+	host, err := ResolvePathWithOptions(project, "", PathOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	explicitHost, err := ResolvePathWithOptions(project, "", PathOptions{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if explicitHost != host {
+		t.Fatalf("explicit host target changed the working DB: %q != %q", explicitHost, host)
+	}
+
+	otherGOOS := "linux"
+	if runtime.GOOS == "linux" {
+		otherGOOS = "windows"
+	}
+	other, err := ResolvePathWithOptions(project, "", PathOptions{GOOS: otherGOOS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other == host {
+		t.Fatalf("non-host GOOS %q shares the host working DB %q", otherGOOS, host)
+	}
+	otherArch := PathOptions{GOOS: runtime.GOOS, GOARCH: "386"}
+	if runtime.GOARCH == "amd64" {
+		otherArch.GOARCH = "arm64"
+		if runtime.GOARCH == "arm64" {
+			otherArch.GOARCH = "amd64"
+		}
+	}
+	archPath, err := ResolvePathWithOptions(project, "", PathOptions{GOOS: otherArch.GOOS, GOARCH: otherArch.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if archPath == host {
+		t.Fatalf("non-host GOARCH %q shares the host working DB %q", otherArch.GOARCH, host)
+	}
+
+	summaryHost, err := DefaultSummaryPathWithOptions(project, PathOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	summaryOther, err := DefaultSummaryPathWithOptions(project, PathOptions{GOOS: otherGOOS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summaryHost != summaryOther {
+		t.Fatalf("target changed the shared summary DB: %q != %q", summaryHost, summaryOther)
 	}
 }
 

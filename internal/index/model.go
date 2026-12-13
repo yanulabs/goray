@@ -162,10 +162,14 @@ type ModSummary struct {
 
 // Index is an immutable snapshot after Build returns.
 type Index struct {
-	RootDir        string
-	ModulePath     string
-	ModulePaths    []string
-	BuildTags      []string
+	RootDir     string
+	ModulePath  string
+	ModulePaths []string
+	BuildTags   []string
+	// GOOS and GOARCH record the effective target platform this snapshot
+	// was indexed for (normalized; see BuildOptions).
+	GOOS           string
+	GOARCH         string
 	Workspace      bool
 	BuiltAt        time.Time
 	BuildDuration  time.Duration

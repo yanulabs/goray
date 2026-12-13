@@ -34,6 +34,8 @@ func (t *toolset) changeImpact() mcp.Tool {
 				BaseRef:   strArg(args, "base_ref", diff.DefaultBaseRef),
 				Path:      t.src.Root(),
 				Tags:      head.BuildTags,
+				GOOS:      head.GOOS,
+				GOARCH:    head.GOARCH,
 				Workspace: head.Workspace,
 			}, diff.ChangeImpactOptions{
 				Files:       files,

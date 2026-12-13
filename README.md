@@ -201,6 +201,7 @@ goray serve [path] [--db <path>] [--log-level off|error|info] \
 * `--host <addr>` — bind address (default: `127.0.0.1`; env `GORAY_HOST`). Non-loopback binds print a warning.
 * `--port-file <path>` — write the chosen URL and PID to a file and remove it on clean shutdown (env `GORAY_PORT_FILE`). Useful for following a moved port from the Vite dev proxy.
 * `--tags <list>` — Go build tags, comma- or space-separated (env `GORAY_BUILD_TAGS`).
+* `--goos <os>` / `--goarch <arch>` — target platform for indexing (default: host; env `GORAY_GOOS`/`GORAY_GOARCH`). Platform-suffixed files (`x_windows.go`) are indexed for the requested target on any host; working databases are keyed by the normalized (GOOS, GOARCH, tags) set, with the host target keeping the historical path. Also accepted by `index`, `export`, `diff`, and `db`; MCP diff tools reuse the server target, and `project_info` reports `goos`/`goarch`.
 * `--workspace` — index every module in the active `go.work` as one semantic graph.
 * `--summary-ttl <value>` — summary retention TTL as a Go duration or `never` (default: `720h`; env `GORAY_SUMMARY_TTL`). `0` also disables age-based eviction.
 * `--summary-capacity <n>` — maximum unreferenced summaries retained; `0` disables capacity eviction (default: `50000`; env `GORAY_SUMMARY_CAPACITY`).

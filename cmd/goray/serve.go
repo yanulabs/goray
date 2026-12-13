@@ -27,6 +27,7 @@ var serveValueFlags = map[string]bool{
 	"summary-ttl": true, "summary-capacity": true,
 	"enable-tools": true, "disable-tools": true, "allowed-roots": true,
 	"mcp-http": true, "mcp-token": true, "run-tests-max-timeout": true,
+	"goos": true, "goarch": true,
 }
 
 type serveOptions struct {
@@ -34,6 +35,8 @@ type serveOptions struct {
 	dbPath             string
 	logLevel           string
 	tags               string
+	goos               string
+	goarch             string
 	host               string
 	portFile           string
 	summaryTTL         string
@@ -78,6 +81,8 @@ func parseServeArgs(args []string) (serveOptions, error) {
 	fs.BoolVar(&opts.mcpHTTPNonLoopback, "mcp-http-non-loopback", envBool("GORAY_MCP_HTTP_NON_LOOPBACK"), "allow --mcp-http on a non-loopback address (requires --mcp-token)")
 	fs.BoolVar(&opts.strictPort, "strict-port", envBool("GORAY_STRICT_PORT"), "fail instead of moving to another port")
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
+	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS for indexing (default: host; env GORAY_GOOS)")
+	fs.StringVar(&opts.goarch, "goarch", os.Getenv("GORAY_GOARCH"), "target GOARCH for indexing (default: host; env GORAY_GOARCH)")
 	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
 	fs.BoolVar(&opts.noWatch, "no-watch", false, "disable watching")
 	fs.BoolVar(&opts.retainPackages, "retain-packages", false, "retain type-checked packages for faster incremental rebuilds (uses more memory)")

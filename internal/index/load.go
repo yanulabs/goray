@@ -24,12 +24,31 @@ var loadMode = packages.NeedName | packages.NeedFiles |
 // loader pass. Separate loads duplicate export-data imports and type checking,
 // which doubles peak memory and startup time on repositories with broad test
 // coverage.
+// targetEnv returns the loader environment for the build target: the
+// process environment with GOOS/GOARCH pinned to the normalized options, so
+// `go list` resolves platform-suffixed files for the requested target on
+// any host. Unset targets inherit the process environment unchanged.
+func targetEnv(opts BuildOptions) []string {
+	if opts.GOOS == "" && opts.GOARCH == "" {
+		return nil
+	}
+	env := os.Environ()
+	if opts.GOOS != "" {
+		env = append(env, "GOOS="+opts.GOOS)
+	}
+	if opts.GOARCH != "" {
+		env = append(env, "GOARCH="+opts.GOARCH)
+	}
+	return env
+}
+
 func loadPackages(ctx context.Context, absRoot string, opts BuildOptions) ([]*packages.Package, []*packages.Package, error) {
 	config := &packages.Config{
 		Context: ctx,
 		Dir:     absRoot,
 		Tests:   true,
 		Mode:    loadMode | packages.NeedForTest,
+		Env:     targetEnv(opts),
 	}
 	if len(opts.Tags) > 0 {
 		config.BuildFlags = []string{"-tags=" + strings.Join(opts.Tags, ",")}
