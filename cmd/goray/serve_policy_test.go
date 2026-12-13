@@ -117,7 +117,7 @@ func TestParseServePolicyRejections(t *testing.T) {
 		})
 	}
 
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr syncBuffer
 	code := runCLI([]string{"serve", "--disable-tools", "not-a-tool"}, &stdout, &stderr, nil)
 	if code != 2 {
 		t.Fatalf("exit code = %d, want 2 (stderr=%s)", code, stderr.String())
@@ -262,16 +262,20 @@ func TestServeContextAppliesReadOnlyAndAllowedRoots(t *testing.T) {
 	writeTestModule(t, outside, "example.com/outside")
 	writeTestFile(t, filepath.Join(outside, "outside.go"), "package outside\n\nfunc Value() int { return 3 }\n")
 
+	outsideJSON, err := json.Marshal(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
 	input := strings.Join([]string{
 		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run_tests","arguments":{}}}`,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"switch_project","arguments":{"root_dir":"` + outside + `"}}}`,
-		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_codebase_map","arguments":{"root_dir":"` + outside + `"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"switch_project","arguments":{"root_dir":` + string(outsideJSON) + `}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_codebase_map","arguments":{"root_dir":` + string(outsideJSON) + `}}}`,
 		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"project_info","arguments":{}}}`,
 		`{"jsonrpc":"2.0","id":6,"method":"shutdown"}`,
 	}, "\n") + "\n"
 
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr syncBuffer
 	opts := serveOptions{
 		path: first, dbPath: ":memory:", logLevel: "off", port: 0, noWatch: true,
 		readOnly: true, allowedRoots: []string{allowedParent},
@@ -296,6 +300,9 @@ func TestServeContextAppliesReadOnlyAndAllowedRoots(t *testing.T) {
 	}
 
 	for _, id := range []string{"2", "3"} {
+		if _, ok := responses[id]["result"]; !ok {
+			t.Fatalf("response %s = %v\nstdout:\n%s", id, responses[id], stdout.String())
+		}
 		text, failed := resultText(t, responses[id])
 		if !failed || !strings.Contains(text, "disabled by server policy") {
 			t.Fatalf("response %s = %q failed=%v", id, text, failed)
