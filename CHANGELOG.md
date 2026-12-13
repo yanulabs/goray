@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `project_info` reports the running server's identity (`server_version`, `server_commit`, `server_built_at`) so clients can detect a stale `goray serve` process after the binary on disk was replaced; a stale process previously surfaced only as `Unknown tool` errors for newer tools with no version signal in tool output.
+- Panics recovered by guarded `go/types` helpers during indexing (`safeImplements`, `safeInstantiate`, `matchTypeIface`, `lookupFieldOrMethod`, `typeMethodSet`) are recorded on the snapshot — bounded to 20 distinct site/target/panic triples, each logged once at warn level — and surfaced as `recovered_panics` in `get_diagnostics` (with a `panic` count in `counts_by_kind)`) and in `project_info` via index status. Guarded results are unchanged; clean builds report zero.
+- Removed production helpers referenced only by tests (#140, #109): the non-context `index.Build*`/`NewStore`/`Store.Start`/`Rebuild` wrappers, `Index.CallGraph`/`ModuleCycles` conveniences, `builder.canonicalType`, `detectUntracked`, cache path wrappers (`DefaultPath`, `DefaultSummaryPath*`, `ResolvePath*`, plus zero-reference `DefaultPathWithTags`/`ResolveSummaryPath`), single-symbol `Cache.Lookup`/`StateOf` and legacy `Cache.RunGC` (bodies moved verbatim into test helpers), `tools.New`/`NewWithSwitcher`, `watch.New`, and `cmd/goray` `listenLocal`/`reportHandler`. Callers now use the `*Context`/`*WithOptions`/`*WithPolicy`/`NewWithRoots` entry points directly; `Cache.QueryCount` remains as documented test instrumentation. No behavior change.
+
 ## [0.5.0] - 2026-12-13
 
 ### Added

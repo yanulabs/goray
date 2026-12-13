@@ -188,11 +188,15 @@ func serveContext(ctx context.Context, opts serveOptions, stdin io.Reader, stdou
 	if active.summaries != nil {
 		summaries = active.summaries
 	}
+	buildInfo := currentVersionInfo()
 	policy := tools.Policy{
 		ReadOnly:      opts.readOnly,
 		EnabledTools:  opts.enableTools,
 		DisabledTools: opts.disableTools,
 		AllowedRoots:  projects.allowedRoots,
+		ServerVersion: buildInfo.Version,
+		ServerCommit:  buildInfo.Commit,
+		ServerBuiltAt: buildInfo.Built,
 	}
 	registry := tools.NewWithPolicy(active.store, formats, summaries, projects, policy)
 	server := mcp.NewServer(stdin, stdout, registry)

@@ -202,7 +202,7 @@ func TestBuildWithHeadContextHonorsHeadRef(t *testing.T) {
 	headCommit := commitDiffRefHead(t, root)
 	// The live snapshot is built before more working-tree changes appear; the
 	// head_ref comparison must still use the committed head.
-	live, err := index.Build(root)
+	live, err := index.BuildWithOptionsContext(context.Background(), root, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

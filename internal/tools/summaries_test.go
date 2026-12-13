@@ -50,7 +50,7 @@ func (batchSummaries) SummaryPath() string { return ":memory:" }
 
 func summaryContextTool(t *testing.T, summaries Summaries) toolFunc {
 	t.Helper()
-	for _, tool := range New(batchIndexer{}, render.NewRegistry(), summaries) {
+	for _, tool := range NewWithPolicy(batchIndexer{}, render.NewRegistry(), summaries, nil, Policy{}) {
 		if tool.Name == "get_summary_context" {
 			return toolFunc(tool.Run)
 		}

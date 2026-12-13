@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -137,7 +138,7 @@ func buildExternalFixture(t *testing.T) *Index {
 	t.Helper()
 	root := t.TempDir()
 	writeExternalFiles(t, root, externalFixtureFiles())
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +369,7 @@ func TestExternalFiltersAndPagination(t *testing.T) {
 func TestExternalBuildTagsAndIndirectFilter(t *testing.T) {
 	root := t.TempDir()
 	writeExternalFiles(t, root, externalFixtureFiles())
-	untagged, err := Build(root)
+	untagged, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +381,7 @@ func TestExternalBuildTagsAndIndirectFilter(t *testing.T) {
 		t.Fatalf("tagged requirement without tag = %+v", tagged)
 	}
 
-	taggedIdx, err := BuildWithOptions(root, BuildOptions{Tags: []string{"extratag"}})
+	taggedIdx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{Tags: []string{"extratag"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,7 +506,7 @@ func Unmarshal(data []byte, out any) error { return nil }
 func Never() {}
 `,
 	})
-	idx, err := BuildWithOptions(root, BuildOptions{Workspace: true})
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{Workspace: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +541,7 @@ func Never() {}
 func TestExternalReleaseArtifactsRetainsReport(t *testing.T) {
 	root := t.TempDir()
 	writeExternalFiles(t, root, externalFixtureFiles())
-	idx, err := BuildWithOptions(root, BuildOptions{ReleaseArtifacts: true})
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{ReleaseArtifacts: true})
 	if err != nil {
 		t.Fatal(err)
 	}

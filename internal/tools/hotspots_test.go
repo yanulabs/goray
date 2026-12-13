@@ -27,7 +27,7 @@ func hotspotToolIndex() *index.Index {
 
 func hotspotsTool(t *testing.T) mcp.Tool {
 	t.Helper()
-	for _, tool := range New(staticIndexer{idx: hotspotToolIndex()}, render.NewRegistry(), nil) {
+	for _, tool := range NewWithPolicy(staticIndexer{idx: hotspotToolIndex()}, render.NewRegistry(), nil, nil, Policy{}) {
 		if tool.Name == "get_hotspots" {
 			return tool
 		}

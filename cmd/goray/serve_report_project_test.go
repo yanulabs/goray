@@ -250,11 +250,11 @@ func TestReportSnapshotInvalidatesOnRoot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		store := index.NewStore(root, logger)
+		store := index.NewStoreWithOptions(root, logger, index.BuildOptions{})
 		store.SetBuildHook(func(idx *index.Index) error {
 			return summaries.Sync(context.Background(), idx)
 		})
-		store.Start()
+		store.StartContext(context.Background())
 		if _, err := store.Wait(context.Background()); err != nil {
 			t.Fatal(err)
 		}

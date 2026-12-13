@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"slices"
 	"testing"
 )
@@ -100,7 +101,7 @@ var ErrNotFound = errors.New("not found")
 func IsMissing(err error) bool { return err == ErrNotFound }
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +121,7 @@ func TestInterfaceDispatchCallGraph(t *testing.T) {
 		t.Fatalf("edge = %+v, ok=%v", edge, ok)
 	}
 
-	graph := idx.CallGraph(chargeID, "callers", 2, 80)
+	graph := idx.CallGraphWithOptions(chargeID, "callers", 2, 80, true)
 	if len(graph.Edges) == 0 {
 		t.Fatalf("empty call graph: %+v", graph)
 	}
@@ -211,7 +212,7 @@ func TestPayReal(t *testing.T) {
 }
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +323,7 @@ type Other struct{}
 func (Other) String() string { return "b" }
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"reflect"
 	"slices"
 	"testing"
@@ -55,7 +56,7 @@ func TestUntouched(t *testing.T) { Untouched() }
 func TestNoReach(t *testing.T) {}
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +267,7 @@ func TestImpactTestsToRunIsBounded(t *testing.T) {
 }
 
 func BenchmarkReachingTestsWithPaths(b *testing.B) {
-	idx, err := Build("testdata/sample")
+	idx, err := BuildWithOptionsContext(context.Background(), "testdata/sample", BuildOptions{})
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -279,7 +280,7 @@ func BenchmarkReachingTestsWithPaths(b *testing.B) {
 }
 
 func BenchmarkTestReachMapLookup(b *testing.B) {
-	idx, err := Build("testdata/sample")
+	idx, err := BuildWithOptionsContext(context.Background(), "testdata/sample", BuildOptions{})
 	if err != nil {
 		b.Fatal(err)
 	}

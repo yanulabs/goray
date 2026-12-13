@@ -28,13 +28,13 @@ func TestStoreAutoRebuildCoalescing(t *testing.T) {
 	}
 	write("package storetest\n\nfunc A() int { return 1 }\n")
 
-	store := NewStore(dir, nil)
+	store := NewStoreWithOptions(dir, nil, BuildOptions{})
 	var builds atomic.Int32
 	store.SetBuildHook(func(*Index) error {
 		builds.Add(1)
 		return nil
 	})
-	store.Start()
+	store.StartContext(context.Background())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go store.AutoRebuild(ctx)
@@ -77,11 +77,11 @@ func TestStoreRecoversFromBuildHookPanic(t *testing.T) {
 	}
 
 	var logs bytes.Buffer
-	store := NewStore(dir, slog.New(slog.NewTextHandler(&logs, nil)))
+	store := NewStoreWithOptions(dir, slog.New(slog.NewTextHandler(&logs, nil)), BuildOptions{})
 	store.SetBuildHook(func(*Index) error {
 		panic("hook boom")
 	})
-	store.Start()
+	store.StartContext(context.Background())
 	store.WaitForBuild()
 
 	if state := store.State(); state != StateError {
@@ -98,7 +98,7 @@ func TestStoreRecoversFromBuildHookPanic(t *testing.T) {
 	}
 
 	store.SetBuildHook(nil)
-	if err := store.Rebuild(); err != nil {
+	if err := store.RebuildContext(context.Background()); err != nil {
 		t.Fatalf("rebuild after panic: %v", err)
 	}
 	if state := store.State(); state != StateReady {
@@ -112,7 +112,7 @@ func TestStoreReleaseArtifactsFallsBackToFullRebuild(t *testing.T) {
 		"value.go": "package storerelease\n\nfunc Value() int { return 1 }\n",
 	})
 	store := NewStoreWithOptions(dir, nil, BuildOptions{ReleaseArtifacts: true})
-	store.Start()
+	store.StartContext(context.Background())
 	before, err := store.Wait(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -149,14 +149,14 @@ func TestStoreStatusReportsWatchAndLastRebuild(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package watchstatus\n\nfunc A() int { return 1 }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	store := NewStore(dir, nil)
+	store := NewStoreWithOptions(dir, nil, BuildOptions{})
 	store.SetWatchStatusProvider(func() WatchStatus {
 		return WatchStatus{
 			Watching: true, Directories: 4, Error: "partial watcher",
 			Skipped: []string{"/private: permission denied"},
 		}
 	})
-	store.Start()
+	store.StartContext(context.Background())
 	if _, err := store.Wait(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestStoreRebuildContextCanceled(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package cancel\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	store := NewStore(dir, nil)
+	store := NewStoreWithOptions(dir, nil, BuildOptions{})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := store.RebuildContext(ctx); err == nil {
@@ -200,8 +200,8 @@ func TestStoreWaitBoundedWhileDirty(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package storetest\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	store := NewStore(dir, nil)
-	store.Start()
+	store := NewStoreWithOptions(dir, nil, BuildOptions{})
+	store.StartContext(context.Background())
 	if _, err := store.Wait(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -224,17 +224,17 @@ func TestWatcherBurstCoalescesAndKeepsFinalState(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	store := NewStore(dir, nil)
+	store := NewStoreWithOptions(dir, nil, BuildOptions{})
 	var builds atomic.Int32
 	store.SetBuildHook(func(*Index) error { builds.Add(1); return nil })
-	store.Start()
+	store.StartContext(context.Background())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if _, err := store.Wait(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	store.StartAutoRebuild(ctx)
-	watcher, err := watch.New(dir, nil, func(paths []string) { store.MarkDirty(paths...) })
+	watcher, err := watch.NewWithRoots([]string{dir}, nil, func(paths []string) { store.MarkDirty(paths...) })
 	if err != nil {
 		t.Fatal(err)
 	}

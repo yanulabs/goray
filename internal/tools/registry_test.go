@@ -16,14 +16,16 @@ import (
 
 type fakeIndexer struct{}
 
-func (fakeIndexer) Wait(context.Context) (*index.Index, error) { return nil, errors.New("not ready") }
-func (fakeIndexer) Status() index.Status                       { return index.Status{RootDir: "."} }
-func (fakeIndexer) Diagnostics() []index.Diagnostic            { return nil }
-func (fakeIndexer) Root() string                               { return "." }
-func (fakeIndexer) RebuildContext(context.Context) error       { return nil }
+func (fakeIndexer) Wait(context.Context) (*index.Index, error) {
+	return nil, errors.New("not ready")
+}
+func (fakeIndexer) Status() index.Status                 { return index.Status{RootDir: "."} }
+func (fakeIndexer) Diagnostics() []index.Diagnostic      { return nil }
+func (fakeIndexer) Root() string                         { return "." }
+func (fakeIndexer) RebuildContext(context.Context) error { return nil }
 
 func TestRegistry(t *testing.T) {
-	list := New(fakeIndexer{}, render.NewRegistry(), nil)
+	list := NewWithPolicy(fakeIndexer{}, render.NewRegistry(), nil, nil, Policy{})
 	if len(list) != 30 {
 		t.Fatalf("tools = %d, want 30", len(list))
 	}
@@ -104,7 +106,7 @@ func TestProjectInfoReportsWatchStatus(t *testing.T) {
 			LastRebuildAt: "2026-12-13T01:02:03Z",
 		},
 	}
-	list := New(src, render.NewRegistry(), nil)
+	list := NewWithPolicy(src, render.NewRegistry(), nil, nil, Policy{})
 	text, failed := list[0].Run(context.Background(), nil)
 	if failed {
 		t.Fatalf("project_info failed: %s", text)
@@ -135,7 +137,7 @@ func TestSkillDocCoversAllRegisteredTools(t *testing.T) {
 		t.Fatalf("read %s: %v", path, err)
 	}
 	doc := string(data)
-	list := NewWithSwitcher(fakeIndexer{}, render.NewRegistry(), nil, &fakeSwitcher{project: Project{Indexer: fakeIndexer{}}})
+	list := NewWithPolicy(fakeIndexer{}, render.NewRegistry(), nil, &fakeSwitcher{project: Project{Indexer: fakeIndexer{}}}, Policy{})
 	for _, tool := range list {
 		if !strings.Contains(doc, "`"+tool.Name+"`") {
 			t.Errorf("SKILL.md does not document registered tool %q", tool.Name)
@@ -200,7 +202,7 @@ func (f fakeSummaries) SummaryPath() string {
 }
 
 func TestProjectInfoIncludesDBPath(t *testing.T) {
-	list := New(fakeIndexer{}, render.NewRegistry(), fakeSummaries{path: ":memory:"})
+	list := NewWithPolicy(fakeIndexer{}, render.NewRegistry(), fakeSummaries{path: ":memory:"}, nil, Policy{})
 	text, failed := list[0].Run(context.Background(), nil)
 	if failed {
 		t.Fatalf("project_info failed: %s", text)
@@ -221,7 +223,7 @@ func TestProjectInfoIncludesDBPath(t *testing.T) {
 }
 
 func TestProjectInfoIncludesSplitSummaryDBPath(t *testing.T) {
-	list := New(fakeIndexer{}, render.NewRegistry(), fakeSummaries{path: "/tmp/work.db", summaryPath: "/tmp/summary.db"})
+	list := NewWithPolicy(fakeIndexer{}, render.NewRegistry(), fakeSummaries{path: "/tmp/work.db", summaryPath: "/tmp/summary.db"}, nil, Policy{})
 	text, failed := list[0].Run(context.Background(), nil)
 	if failed {
 		t.Fatalf("project_info failed: %s", text)
@@ -239,11 +241,11 @@ func TestProjectInfoIncludesSplitSummaryDBPath(t *testing.T) {
 }
 
 func TestProjectInfoIncludesLastGC(t *testing.T) {
-	list := New(fakeIndexer{}, render.NewRegistry(), fakeSummaries{
+	list := NewWithPolicy(fakeIndexer{}, render.NewRegistry(), fakeSummaries{
 		path:        "/tmp/work.db",
 		summaryPath: "/tmp/summary.db",
 		lastGC:      &cache.GCResult{CollectedAt: "2026-12-12T00:00:00Z", RemovedSummaries: 3, RemovedBytes: 512},
-	})
+	}, nil, Policy{})
 	text, failed := list[0].Run(context.Background(), nil)
 	if failed {
 		t.Fatalf("project_info failed: %s", text)

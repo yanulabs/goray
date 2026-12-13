@@ -2,29 +2,10 @@ package cache
 
 import (
 	"context"
-	"database/sql"
-	"errors"
-	"fmt"
 	"math"
 	"sort"
 	"strings"
 )
-
-// StateOf classifies one working symbol.
-func (c *Cache) StateOf(ctx context.Context, id string) (SyncState, error) {
-	var state string
-	query := "SELECT " + c.stateExpr() + " FROM working_symbols w WHERE w.id = ?"
-	args := []any{PromptVersion, PromptVersion, PromptVersion, PromptVersion, id}
-	if where, rootArgs := c.rootCondition("w"); where != "" {
-		query += " AND " + where
-		args = append(args, rootArgs...)
-	}
-	err := c.db.QueryRowContext(ctx, query, args...).Scan(&state)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("symbol not found: %s", id)
-	}
-	return SyncState(state), err
-}
 
 // ListStale returns eligible, non-synced symbols for summary work.
 func (c *Cache) ListStale(ctx context.Context, filter StaleFilter) ([]StaleSymbol, error) {

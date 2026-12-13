@@ -25,19 +25,19 @@ func TestSplitPathsShareSummaryAcrossCheckouts(t *testing.T) {
 	writeCacheModule(t, first, map[string]string{})
 	writeCacheModule(t, second, map[string]string{})
 
-	firstWork, err := DefaultPath(first)
+	firstWork, err := DefaultPathWithOptions(first, PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondWork, err := DefaultPath(second)
+	secondWork, err := DefaultPathWithOptions(second, PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstSummary, err := DefaultSummaryPath(first)
+	firstSummary, err := DefaultSummaryPathWithOptions(first, PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondSummary, err := DefaultSummaryPath(second)
+	secondSummary, err := DefaultSummaryPathWithOptions(second, PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestResolvePathsSingleDBOverride(t *testing.T) {
 	project := t.TempDir()
 	writeCacheModule(t, project, map[string]string{})
 
-	work, summary, err := ResolvePaths(project, ":memory:")
+	work, summary, err := ResolvePathsWithOptions(project, ":memory:", PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestResolvePathsSingleDBOverride(t *testing.T) {
 		t.Fatalf("memory paths = %q, %q", work, summary)
 	}
 
-	work, summary, err = ResolvePaths(project, "custom.db")
+	work, summary, err = ResolvePathsWithOptions(project, "custom.db", PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestResolvePathsSingleDBOverride(t *testing.T) {
 	}
 
 	t.Setenv("GORAY_DB", filepath.Join(t.TempDir(), "env.db"))
-	work, summary, err = ResolvePaths(project, "")
+	work, summary, err = ResolvePathsWithOptions(project, "", PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,19 +103,19 @@ func TestWorkingDBPathVariesByBuildTags(t *testing.T) {
 	project := t.TempDir()
 	writeCacheModule(t, project, map[string]string{})
 
-	plain, err := ResolvePathWithTags(project, "", nil)
+	plain, err := ResolvePathWithOptions(project, "", PathOptions{Tags: nil})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ab, err := ResolvePathWithTags(project, "", []string{"a", "b"})
+	ab, err := ResolvePathWithOptions(project, "", PathOptions{Tags: []string{"a", "b"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ba, err := ResolvePathWithTags(project, "", []string{"b", "a"})
+	ba, err := ResolvePathWithOptions(project, "", PathOptions{Tags: []string{"b", "a"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	integration, err := ResolvePathWithTags(project, "", []string{"integration"})
+	integration, err := ResolvePathWithOptions(project, "", PathOptions{Tags: []string{"integration"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,11 +126,11 @@ func TestWorkingDBPathVariesByBuildTags(t *testing.T) {
 		t.Fatalf("tag order changed the working DB: %q != %q", ab, ba)
 	}
 
-	plainSummary, err := DefaultSummaryPathWithTags(project, nil)
+	plainSummary, err := DefaultSummaryPathWithOptions(project, PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	taggedSummary, err := DefaultSummaryPathWithTags(project, []string{"integration"})
+	taggedSummary, err := DefaultSummaryPathWithOptions(project, PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,14 +149,14 @@ func TestResolvePathsWorkspace(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "go.work"), []byte("go 1.23\n\nuse (\n\t./first\n\t./second\n)\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	work, summary, err := ResolvePaths(root, "")
+	work, summary, err := ResolvePathsWithOptions(root, "", PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if work == "" || summary == "" {
 		t.Fatalf("workspace paths = %q, %q", work, summary)
 	}
-	firstSummary, err := DefaultSummaryPath(first)
+	firstSummary, err := DefaultSummaryPathWithOptions(first, PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

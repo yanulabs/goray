@@ -100,7 +100,7 @@ func setupDBModule(t *testing.T, module string) (string, string, string) {
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module "+module+"\n\ngo 1.23\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	working, summary, err := cache.ResolvePaths(root, "")
+	working, summary, err := cache.ResolvePathsWithOptions(root, "", cache.PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +293,7 @@ func TestDBPruneCLI(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module "+module+"\n\ngo 1.23\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		working, summary, err := cache.ResolvePaths(root, "")
+		working, summary, err := cache.ResolvePathsWithOptions(root, "", cache.PathOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -314,7 +314,7 @@ func TestDBPruneCLI(t *testing.T) {
 	_, aliveDB := makeModule("example.com/prunealive")
 	orphanRoot, orphanDB := makeModule("example.com/pruneorphan")
 	summaryRoot, _ := makeModule("example.com/prunesummary")
-	_, summaryDB, err := cache.ResolvePaths(summaryRoot, "")
+	_, summaryDB, err := cache.ResolvePathsWithOptions(summaryRoot, "", cache.PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +399,7 @@ func Work() int {
 
 func seedCLITransferSummary(t *testing.T, root string) {
 	t.Helper()
-	working, summary, err := cache.ResolvePaths(root, "")
+	working, summary, err := cache.ResolvePathsWithOptions(root, "", cache.PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +408,7 @@ func seedCLITransferSummary(t *testing.T, root string) {
 		t.Fatal(err)
 	}
 	defer func() { _ = store.Close() }()
-	idx, err := index.Build(root)
+	idx, err := index.BuildWithOptionsContext(context.Background(), root, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -513,7 +513,7 @@ func TestDBExportImportSummariesCLI(t *testing.T) {
 		t.Fatalf("info after import = cached %d states %+v", stats.CachedSummaries, stats.SummaryStates)
 	}
 
-	working, summaryPath, err := cache.ResolvePaths(root, "")
+	working, summaryPath, err := cache.ResolvePathsWithOptions(root, "", cache.PathOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,7 +521,8 @@ func TestDBExportImportSummariesCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cached, err := store.Lookup(context.Background(), "sym:"+cliTransferModule+"/a.Work")
+	allCached, err := store.LookupAll(context.Background())
+	cached := allCached["sym:"+cliTransferModule+"/a.Work"]
 	_ = store.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -610,7 +611,7 @@ func TestDBSummaryTransferExplicitDB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	idx, err := index.Build(root)
+	idx, err := index.BuildWithOptionsContext(context.Background(), root, index.BuildOptions{})
 	if err != nil {
 		_ = store.Close()
 		t.Fatal(err)

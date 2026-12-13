@@ -137,7 +137,7 @@ func TestCompactProjectionsIncludeCachedModuleSummaries(t *testing.T) {
 func toolMapWithSummaries(t *testing.T, idx *index.Index, summaries Summaries) map[string]mcp.Tool {
 	t.Helper()
 	out := map[string]mcp.Tool{}
-	for _, tool := range New(staticIndexer{idx: idx}, render.NewRegistry(), summaries) {
+	for _, tool := range NewWithPolicy(staticIndexer{idx: idx}, render.NewRegistry(), summaries, nil, Policy{}) {
 		out[tool.Name] = tool
 	}
 	return out
@@ -273,10 +273,10 @@ func TestTagged(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tools := New(staticIndexer{
+	tools := NewWithPolicy(staticIndexer{
 		idx:    &index.Index{RootDir: dir},
 		status: index.Status{BuildTags: []string{"integration"}},
-	}, render.NewRegistry(), nil)
+	}, render.NewRegistry(), nil, nil, Policy{})
 	var runTool func(context.Context, map[string]any) (string, bool)
 	for _, tool := range tools {
 		if tool.Name == "run_tests" {

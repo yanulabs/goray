@@ -36,6 +36,14 @@ type builder struct {
 	canonicalStack  []types.Type
 	canonicalCycles int
 
+	// go/types indirections for the guarded helpers in panics.go; tests
+	// replace a field to inject a panic. Nil means the real go/types entry
+	// point (see newBuilder).
+	implementsFunc          func(types.Type, *types.Interface) bool
+	instantiateFunc         func(*types.Context, types.Type, []types.Type, bool) (types.Type, error)
+	newMethodSetFunc        func(types.Type) *types.MethodSet
+	lookupFieldOrMethodFunc func(types.Type, bool, *types.Package, string) (types.Object, []int, bool)
+
 	externalRequirements map[string]*ExternalRequirement
 	externalModules      map[string]externalModuleRef
 	externalTransitive   map[string]bool
@@ -44,23 +52,30 @@ type builder struct {
 }
 
 func newBuilder(idx *Index, absRoot string) *builder {
+	// Recovered panics describe this build only, even when an incremental
+	// build reuses a previous snapshot.
+	idx.RecoveredPanics = nil
 	return &builder{
-		modPath:       idx.ModulePath,
-		modulePaths:   append([]string{}, idx.ModulePaths...),
-		absRoot:       absRoot,
-		revImports:    map[string]map[string]struct{}{},
-		callers:       map[string]map[string]struct{}{},
-		callees:       map[string]map[string]struct{}{},
-		edgeKinds:     map[string]CallEdge{},
-		modOut:        map[string]map[string]map[string]struct{}{},
-		modIn:         map[string]map[string]map[string]struct{}{},
-		ifaceOwner:    map[types.Object]string{},
-		ifaceMethod:   map[string][]string{},
-		fieldOwners:   map[*ast.Ident]string{},
-		fieldVarOwner: map[*types.Var]string{},
-		symbolIDs:     map[types.Object]string{},
-		facts:         map[string]fileFacts{},
-		idx:           idx,
+		implementsFunc:          types.Implements,
+		instantiateFunc:         types.Instantiate,
+		newMethodSetFunc:        types.NewMethodSet,
+		lookupFieldOrMethodFunc: types.LookupFieldOrMethod,
+		modPath:                 idx.ModulePath,
+		modulePaths:             append([]string{}, idx.ModulePaths...),
+		absRoot:                 absRoot,
+		revImports:              map[string]map[string]struct{}{},
+		callers:                 map[string]map[string]struct{}{},
+		callees:                 map[string]map[string]struct{}{},
+		edgeKinds:               map[string]CallEdge{},
+		modOut:                  map[string]map[string]map[string]struct{}{},
+		modIn:                   map[string]map[string]map[string]struct{}{},
+		ifaceOwner:              map[types.Object]string{},
+		ifaceMethod:             map[string][]string{},
+		fieldOwners:             map[*ast.Ident]string{},
+		fieldVarOwner:           map[*types.Var]string{},
+		symbolIDs:               map[types.Object]string{},
+		facts:                   map[string]fileFacts{},
+		idx:                     idx,
 
 		externalRequirements: map[string]*ExternalRequirement{},
 		externalModules:      map[string]externalModuleRef{},

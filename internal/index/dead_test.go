@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -85,7 +86,7 @@ package gen
 func NonStandardDead() {}
 `,
 	})
-	idx, err := Build(dir)
+	idx, err := BuildWithOptionsContext(context.Background(), dir, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +175,7 @@ var _ ext.Pinger = Impl{}
 func TrulyDead() {}
 `,
 	})
-	idx, err := Build(dir)
+	idx, err := BuildWithOptionsContext(context.Background(), dir, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

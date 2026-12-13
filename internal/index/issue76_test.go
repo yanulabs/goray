@@ -1,6 +1,9 @@
 package index
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestUnexportedInterfaceMethodsResolveImplementations(t *testing.T) {
 	dir := writeGoModule(t, map[string]string{
@@ -20,7 +23,7 @@ func (*memoryStore) profile(id int) string    { return "" }
 var _ Store = (*memoryStore)(nil)
 `,
 	})
-	idx, err := Build(dir)
+	idx, err := BuildWithOptionsContext(context.Background(), dir, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

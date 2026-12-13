@@ -24,8 +24,8 @@ func storeRequeueModule(t *testing.T) (root, aFile, bFile string) {
 
 func TestStoreRequeuesFailedPendingChanges(t *testing.T) {
 	root, aFile, bFile := storeRequeueModule(t)
-	store := NewStore(root, nil)
-	store.Start()
+	store := NewStoreWithOptions(root, nil, BuildOptions{})
+	store.StartContext(context.Background())
 	if _, err := store.Wait(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -68,8 +68,8 @@ func TestStoreRequeuesFailedPendingChanges(t *testing.T) {
 
 func TestStoreMarkDirtyWithoutPathsForcesFullRebuild(t *testing.T) {
 	root, aFile, _ := storeRequeueModule(t)
-	store := NewStore(root, nil)
-	store.Start()
+	store := NewStoreWithOptions(root, nil, BuildOptions{})
+	store.StartContext(context.Background())
 	if _, err := store.Wait(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -114,8 +114,8 @@ func Run() int { return mid.Use() }
 		"s2/s.go": "package s2\n\nfunc Value() int { return 2 }\n",
 		"s3/s.go": "package s3\n\nfunc Value() int { return 3 }\n",
 	})
-	store := NewStore(root, nil)
-	store.Start()
+	store := NewStoreWithOptions(root, nil, BuildOptions{})
+	store.StartContext(context.Background())
 	if _, err := store.Wait(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestExternalLeaf(t *testing.T) { _ = leaf.Value() }
 		"s2/s.go": "package s2\n\nfunc Value() int { return 2 }\n",
 		"s3/s.go": "package s3\n\nfunc Value() int { return 3 }\n",
 	})
-	prev, err := Build(root)
+	prev, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestExternalLeaf(t *testing.T) { _ = leaf.Value() }
 	incrementalLoadHook = func(paths []string) { loaded = append([]string{}, paths...) }
 	defer func() { incrementalLoadHook = nil }()
 
-	next, used, count, err := BuildIncremental(root, BuildOptions{}, prev, []string{leafFile})
+	next, used, count, err := BuildIncrementalContext(context.Background(), root, BuildOptions{}, prev, []string{leafFile})
 	if err != nil {
 		t.Fatal(err)
 	}

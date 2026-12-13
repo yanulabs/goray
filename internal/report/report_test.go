@@ -62,7 +62,7 @@ func upsertReportSummary(t *testing.T, c *cache.Cache, idx *index.Index, id, int
 func TestHTMLReportEmptyAndPopulated(t *testing.T) {
 	dir := t.TempDir()
 	writeReportModule(t, dir)
-	idx, err := index.Build(dir)
+	idx, err := index.BuildWithOptionsContext(context.Background(), dir, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func Caller() {
 			t.Fatal(err)
 		}
 	}
-	idx, err = index.Build(dir)
+	idx, err = index.BuildWithOptionsContext(context.Background(), dir, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func Caller() {
 func TestMarkdownSummaries(t *testing.T) {
 	dir := t.TempDir()
 	writeReportModule(t, dir)
-	idx, err := index.Build(dir)
+	idx, err := index.BuildWithOptionsContext(context.Background(), dir, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestHuge(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	idx, err := index.Build(dir)
+	idx, err := index.BuildWithOptionsContext(context.Background(), dir, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,22 +9,6 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
-// Build loads the module rooted at rootDir and computes a complete index.
-func Build(rootDir string) (*Index, error) {
-	return BuildContext(context.Background(), rootDir)
-}
-
-// BuildContext is Build with a cancellation context for package loading.
-func BuildContext(ctx context.Context, rootDir string) (*Index, error) {
-	return BuildWithOptionsContext(ctx, rootDir, BuildOptions{})
-}
-
-// BuildWithOptions loads a module (or go.work workspace) and computes a
-// complete index with the requested build tags.
-func BuildWithOptions(rootDir string, opts BuildOptions) (*Index, error) {
-	return BuildWithOptionsContext(context.Background(), rootDir, opts)
-}
-
 // BuildWithOptionsContext is BuildWithOptions with cancellation.
 func BuildWithOptionsContext(ctx context.Context, rootDir string, opts BuildOptions) (*Index, error) {
 	start := time.Now()

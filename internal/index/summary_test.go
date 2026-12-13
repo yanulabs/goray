@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -29,7 +30,7 @@ func buildTestModule(t *testing.T, files map[string]string) (*Index, string) {
 	t.Helper()
 	dir := t.TempDir()
 	writeModule(t, dir, files)
-	idx, err := Build(dir)
+	idx, err := BuildWithOptionsContext(context.Background(), dir, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +200,7 @@ func UsePayload(x Payload) {}
 		"a/a.go":     reformatted,
 		"a/types.go": "package a\ntype OrderID int64\ntype Payload int64\n",
 	})
-	idx, err := Build(dir)
+	idx, err := BuildWithOptionsContext(context.Background(), dir, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +216,7 @@ func UsePayload(x Payload) {}
 		"a/a.go":     strings.Replace(reformatted, "//go:noinline", "//go:nosplit", 1),
 		"a/types.go": "package a\ntype OrderID int64\ntype Payload int64\n",
 	})
-	idx, err = Build(dir)
+	idx, err = BuildWithOptionsContext(context.Background(), dir, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +229,7 @@ func UsePayload(x Payload) {}
 		"a/a.go":     reformatted,
 		"a/types.go": "package a\ntype OrderID int64\ntype Payload string\n",
 	})
-	idx, err = Build(dir)
+	idx, err = BuildWithOptionsContext(context.Background(), dir, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +266,7 @@ func B(n int) int {
 
 	edited := strings.Replace(files["a/a.go"], "return B(n - 1)", "return B(n-1) + 1", 1)
 	writeModule(t, dir, map[string]string{"a/a.go": edited})
-	idx, err := Build(dir)
+	idx, err := BuildWithOptionsContext(context.Background(), dir, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,10 +362,10 @@ type Defined Concrete
 		t.Fatal("mutually recursive types must retain distinct identities")
 	}
 
-	if _, err := Build(dir); err != nil {
+	if _, err := BuildWithOptionsContext(context.Background(), dir, BuildOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	idx2, err := Build(dir)
+	idx2, err := BuildWithOptionsContext(context.Background(), dir, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +379,7 @@ type Defined Concrete
 func TestBuildRejectsTypeErrors(t *testing.T) {
 	dir := t.TempDir()
 	writeModule(t, dir, map[string]string{"a/a.go": "package a\n\nfunc Broken() int { return missingName }\n"})
-	if _, err := Build(dir); err == nil {
+	if _, err := BuildWithOptionsContext(context.Background(), dir, BuildOptions{}); err == nil {
 		t.Fatal("type error should fail the build")
 	} else {
 		var loadErr *LoadError

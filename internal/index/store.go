@@ -78,6 +78,9 @@ type Status struct {
 	WatchError       string   `json:"watch_error,omitempty"`
 	WatchSkipped     []string `json:"watch_skipped,omitempty"`
 	LastRebuildAt    string   `json:"last_rebuild_at,omitempty"`
+	// RecoveredPanics lists panics recovered by guarded helpers during the
+	// current build; omitted when the build was clean.
+	RecoveredPanics []RecoveredPanic `json:"recovered_panics,omitempty"`
 }
 
 // WatchStatus is the watcher coverage reported alongside index status. A nil
@@ -124,11 +127,6 @@ type Store struct {
 	watchStatus func() WatchStatus
 }
 
-// NewStore creates a store using the default build options.
-func NewStore(root string, logger *slog.Logger) *Store {
-	return NewStoreWithOptions(root, logger, BuildOptions{})
-}
-
 // NewStoreWithOptions creates a store that loads with the given build tags and
 // workspace mode.
 func NewStoreWithOptions(root string, logger *slog.Logger, opts BuildOptions) *Store {
@@ -169,11 +167,6 @@ func (s *Store) SetCacheError(err error) {
 	if err != nil {
 		s.cacheFailures++
 	}
-}
-
-// Start builds the index in the background.
-func (s *Store) Start() {
-	s.StartContext(context.Background())
 }
 
 // StartContext builds the index in the background with cancellation.
@@ -303,11 +296,6 @@ func (s *Store) AutoRebuild(ctx context.Context) {
 // WaitForBuild blocks until any active rebuild completes.
 func (s *Store) WaitForBuild() {
 	s.buildWG.Wait()
-}
-
-// Rebuild performs a clean full rebuild. Builds are serialized.
-func (s *Store) Rebuild() error {
-	return s.RebuildContext(context.Background())
 }
 
 // RebuildContext is Rebuild with cancellation.
@@ -565,6 +553,7 @@ func (s *Store) Status() Status {
 		status.Symbols = len(s.idx.Symbols)
 		status.XRefs = s.idx.TotalXRefs()
 		status.BuildMS = s.idx.BuildDuration.Milliseconds()
+		status.RecoveredPanics = append([]RecoveredPanic{}, s.idx.RecoveredPanics...)
 		if !s.idx.BuiltAt.IsZero() {
 			status.LastRebuildAt = s.idx.BuiltAt.UTC().Format(time.RFC3339)
 		}

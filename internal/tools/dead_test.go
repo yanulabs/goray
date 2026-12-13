@@ -68,7 +68,7 @@ func noisyDead() {}
 			t.Fatal(err)
 		}
 	}
-	idx, err := index.Build(dir)
+	idx, err := index.BuildWithOptionsContext(context.Background(), dir, index.BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func noisyDead() {}
 
 func namedTool(t *testing.T, name string) mcp.Tool {
 	t.Helper()
-	for _, tool := range New(staticIndexer{idx: buildToolFixture(t)}, render.NewRegistry(), nil) {
+	for _, tool := range NewWithPolicy(staticIndexer{idx: buildToolFixture(t)}, render.NewRegistry(), nil, nil, Policy{}) {
 		if tool.Name == name {
 			return tool
 		}
@@ -159,7 +159,7 @@ func TestDeadCodeToolFiltersAndGrouping(t *testing.T) {
 	// The registry count changed because get_hotspots is registered later;
 	// verify the dead-code tool itself is still present exactly once.
 	count := 0
-	for _, item := range New(staticIndexer{idx: buildToolFixture(t)}, render.NewRegistry(), nil) {
+	for _, item := range NewWithPolicy(staticIndexer{idx: buildToolFixture(t)}, render.NewRegistry(), nil, nil, Policy{}) {
 		if item.Name == "get_dead_code" {
 			count++
 		}

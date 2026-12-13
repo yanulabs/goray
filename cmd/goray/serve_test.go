@@ -23,10 +23,11 @@ import (
 )
 
 func TestListenLocalAndBanner(t *testing.T) {
-	ln, err := listenLocal(0)
+	listenResult, err := listenConfigured(listenConfig{port: 0, portRange: 21, host: defaultServeHost})
 	if err != nil {
 		t.Fatal(err)
 	}
+	ln := listenResult.listener
 	defer func() { _ = ln.Close() }()
 	addr, ok := ln.Addr().(*net.TCPAddr)
 	if !ok {
@@ -287,11 +288,11 @@ func TestReportSnapshotInvalidatesOnCacheGeneration(t *testing.T) {
 	}
 	defer func() { _ = summaries.Close() }()
 	logger := slog.New(slog.DiscardHandler)
-	store := index.NewStore(root, logger)
+	store := index.NewStoreWithOptions(root, logger, index.BuildOptions{})
 	store.SetBuildHook(func(idx *index.Index) error {
 		return summaries.Sync(context.Background(), idx)
 	})
-	store.Start()
+	store.StartContext(context.Background())
 	defer store.WaitForBuild()
 
 	snapshot := &reportSnapshot{}
@@ -348,14 +349,14 @@ func TestReportHandler(t *testing.T) {
 	}
 	defer func() { _ = summaries.Close() }()
 	logger := slog.New(slog.DiscardHandler)
-	store := index.NewStore(root, logger)
+	store := index.NewStoreWithOptions(root, logger, index.BuildOptions{})
 	store.SetBuildHook(func(idx *index.Index) error {
 		return summaries.Sync(context.Background(), idx)
 	})
-	store.Start()
+	store.StartContext(context.Background())
 	defer store.WaitForBuild()
 
-	handler := reportHandler(store, summaries, logger)
+	handler := reportHandlerFromSource(staticReportProjectSource{store: store, summaries: summaries}, logger, reportHandlerOptions{})
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
 	if recorder.Code != http.StatusOK {
@@ -445,13 +446,13 @@ func TestReportAPIETagAndStableGeneratedAt(t *testing.T) {
 	}
 	defer func() { _ = summaries.Close() }()
 	logger := slog.New(slog.DiscardHandler)
-	store := index.NewStore(root, logger)
+	store := index.NewStoreWithOptions(root, logger, index.BuildOptions{})
 	store.SetBuildHook(func(idx *index.Index) error {
 		return summaries.Sync(context.Background(), idx)
 	})
-	store.Start()
+	store.StartContext(context.Background())
 	defer store.WaitForBuild()
-	handler := reportHandler(store, summaries, logger)
+	handler := reportHandlerFromSource(staticReportProjectSource{store: store, summaries: summaries}, logger, reportHandlerOptions{})
 
 	get := func(headers map[string]string) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(http.MethodGet, "/api/report", nil)

@@ -1,6 +1,7 @@
 package index
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -66,7 +67,7 @@ func TestModuleCyclesFindsAllElementaryCycles(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := tc.idx.ModuleCycles()
+			got := tc.idx.ModuleCycleReport().Cycles
 			if len(got) != len(tc.want) {
 				t.Fatalf("cycles = %v, want %v", got, tc.want)
 			}
@@ -97,7 +98,7 @@ func MiddleSentinel() int  { return UseSentinel() }
 func TopSentinel() int     { return MiddleSentinel() }
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +174,7 @@ func HandleRequest() {}
 var DefaultConfig = 1
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +236,7 @@ func TestHuge(t *testing.T) {
 }
 `,
 	})
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +306,7 @@ func UntrackedGeneratedThree() int { return 101 }
 	}
 	gitRun(t, root, "add", "go.mod", "app/app.go", "lib/lib.go", "lib/generated_gen.go")
 
-	idx, err := Build(root)
+	idx, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +386,7 @@ import "testing"
 func TestOther(t *testing.T) {}
 `,
 	})
-	plain, err := Build(root)
+	plain, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +398,7 @@ func TestOther(t *testing.T) {}
 		t.Fatalf("plain test metrics = %+v", pkg)
 	}
 
-	tagged, err := BuildWithOptions(root, BuildOptions{Tags: []string{"integration"}})
+	tagged, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{Tags: []string{"integration"}})
 	if err != nil {
 		t.Fatal(err)
 	}

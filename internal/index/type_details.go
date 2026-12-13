@@ -159,7 +159,7 @@ func (b *builder) addTypeDetail(p *packages.Package, gen *ast.GenDecl, spec *ast
 	if isInterface {
 		detail.MethodSet = interfaceMethodSet(detail.Methods)
 	} else {
-		detail.MethodSet = typeMethodSet(t, q)
+		detail.MethodSet = b.typeMethodSet(t, q)
 	}
 	detail.MethodCount = len(detail.MethodSet.Value) + len(detail.MethodSet.Pointer)
 	b.idx.TypeDetails[sym.ID] = detail
@@ -228,7 +228,7 @@ func (b *builder) structFieldDetails(root types.Type, typeID string, q types.Qua
 
 	pkg := detailNamedTypePackage(lookupRoot, root)
 	for _, name := range nested {
-		obj, index, ok := lookupFieldOrMethod(lookupRoot, pkg, name)
+		obj, index, ok := b.lookupFieldOrMethod(lookupRoot, pkg, name)
 		if !ok || len(index) < 2 {
 			continue
 		}
@@ -335,13 +335,18 @@ func promotedPath(root types.Type, index []int, q types.Qualifier) string {
 	return strings.Join(parts, ".")
 }
 
-func lookupFieldOrMethod(t types.Type, pkg *types.Package, name string) (obj types.Object, index []int, ok bool) {
+func (b *builder) lookupFieldOrMethod(t types.Type, pkg *types.Package, name string) (obj types.Object, index []int, ok bool) {
 	defer func() {
-		if recover() != nil {
+		if recovered := recover(); recovered != nil {
+			b.recordRecoveredPanic("lookupFieldOrMethod", panicTarget(t), recovered)
 			obj, index, ok = nil, nil, false
 		}
 	}()
-	obj, index, _ = types.LookupFieldOrMethod(t, false, pkg, name)
+	lookup := b.lookupFieldOrMethodFunc
+	if lookup == nil {
+		lookup = types.LookupFieldOrMethod
+	}
+	obj, index, _ = lookup(t, false, pkg, name)
 	return obj, index, true
 }
 
@@ -431,13 +436,18 @@ func interfaceMethodSet(methods []InterfaceMethodDetail) MethodSetDetail {
 	return MethodSetDetail{Value: value, Pointer: []MethodDetail{}}
 }
 
-func typeMethodSet(root types.Type, q types.Qualifier) (out MethodSetDetail) {
+func (b *builder) typeMethodSet(root types.Type, q types.Qualifier) (out MethodSetDetail) {
 	defer func() {
-		if recover() != nil {
+		if recovered := recover(); recovered != nil {
+			b.recordRecoveredPanic("typeMethodSet", panicTarget(root), recovered)
 			out = MethodSetDetail{Value: []MethodDetail{}, Pointer: []MethodDetail{}}
 		}
 	}()
-	valueSet := types.NewMethodSet(root)
+	newMethodSet := b.newMethodSetFunc
+	if newMethodSet == nil {
+		newMethodSet = types.NewMethodSet
+	}
+	valueSet := newMethodSet(root)
 	value := make([]MethodDetail, 0, valueSet.Len())
 	valueIDs := make(map[string]bool, valueSet.Len())
 	for i := 0; i < valueSet.Len(); i++ {
@@ -449,7 +459,7 @@ func typeMethodSet(root types.Type, q types.Qualifier) (out MethodSetDetail) {
 	}
 
 	pointer := make([]MethodDetail, 0)
-	pointerSet := types.NewMethodSet(types.NewPointer(root))
+	pointerSet := newMethodSet(types.NewPointer(root))
 	for i := 0; i < pointerSet.Len(); i++ {
 		detail := methodDetail(root, pointerSet.At(i), q)
 		if valueIDs[detail.ID] && detail.ID != "" {

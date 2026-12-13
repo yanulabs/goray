@@ -154,10 +154,10 @@ func TestModuleCycleReportIsMemoizedAndTrackedViewIsIndependent(t *testing.T) {
 	if view == idx {
 		t.Fatal("TrackedView returned the source snapshot")
 	}
-	if cycles := view.ModuleCycles(); len(cycles) != 0 {
+	if cycles := view.ModuleCycleReport().Cycles; len(cycles) != 0 {
 		t.Fatalf("tracked view inherited stale cycles: %v", cycles)
 	}
-	if got := idx.ModuleCycles(); len(got) != 1 {
+	if got := idx.ModuleCycleReport().Cycles; len(got) != 1 {
 		t.Fatalf("source snapshot cycles changed: %v", got)
 	}
 }
