@@ -40,6 +40,7 @@ type Watcher struct {
 	wg       sync.WaitGroup
 
 	mu        sync.Mutex
+	roots     map[string]bool
 	watched   map[string]bool
 	skipped   []string
 	closed    bool
@@ -82,8 +83,12 @@ func NewWithRoots(roots []string, logger *slog.Logger, onChange func([]string)) 
 	if err != nil {
 		return nil, err
 	}
+	configuredRoots := make(map[string]bool, len(absRoots))
+	for _, root := range absRoots {
+		configuredRoots[root] = true
+	}
 	watcher := &Watcher{
-		w: w, watched: map[string]bool{},
+		w: w, roots: configuredRoots, watched: map[string]bool{},
 		log: logger, onChange: onChange, done: make(chan struct{}),
 	}
 	for index, root := range absRoots {
@@ -161,7 +166,7 @@ func (w *Watcher) addTree(root string) error {
 		if !entry.IsDir() {
 			return nil
 		}
-		if path != root && ignoredDir(entry.Name()) {
+		if !w.isConfiguredRoot(path) && ignoredDir(entry.Name()) {
 			return filepath.SkipDir
 		}
 		if w.isWatched(path) {
@@ -203,6 +208,12 @@ func (w *Watcher) unwatchTree(root string) {
 			w.log.Warn("unwatch directory", "path", path, "err", err)
 		}
 	}
+}
+
+func (w *Watcher) isConfiguredRoot(path string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.roots[path]
 }
 
 func (w *Watcher) isWatched(path string) bool {
