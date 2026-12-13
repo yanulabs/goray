@@ -309,11 +309,12 @@ func TestQueuedToolCallHonorsCancellation(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			var wg sync.WaitGroup
+			sink := stdioSink{server: srv}
 			srv.callTool(ctx, Request{
 				ID:     json.RawMessage("42"),
 				Method: "tools/call",
 				Params: json.RawMessage(`{"name":"queued","arguments":{}}`),
-			}, false, &wg)
+			}, "", false, sink, &wg)
 
 			if tc.cancelServer {
 				cancel()
@@ -321,7 +322,7 @@ func TestQueuedToolCallHonorsCancellation(t *testing.T) {
 				srv.handle(context.Background(), Request{
 					Method: "notifications/cancelled",
 					Params: json.RawMessage(`{"requestId":42}`),
-				}, &sync.WaitGroup{})
+				}, "", sink, &sync.WaitGroup{})
 			}
 
 			done := make(chan struct{})
@@ -427,7 +428,7 @@ func TestCanonicalRequestID(t *testing.T) {
 func TestSendFallsBackToInternalError(t *testing.T) {
 	var out bytes.Buffer
 	srv := NewServer(strings.NewReader(""), &out, nil)
-	srv.send(Response{ID: json.RawMessage("9"), Result: make(chan int)})
+	srv.send(stdioSink{server: srv}, Response{ID: json.RawMessage("9"), Result: make(chan int)})
 
 	responses := decodeResponses(t, out.String())
 	response, ok := responses["9"]

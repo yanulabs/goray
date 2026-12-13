@@ -37,7 +37,7 @@ func TestListenLocalAndBanner(t *testing.T) {
 		t.Fatalf("url = %q, want suffix %q", url, want)
 	}
 	var banner bytes.Buffer
-	printServeBanner(&banner, url)
+	printServeBanner(&banner, url, "")
 	for _, want := range []string{"goray dev", "Local:", url, "MCP:", "stdio"} {
 		if !strings.Contains(banner.String(), want) {
 			t.Fatalf("banner missing %q:\n%s", want, banner.String())

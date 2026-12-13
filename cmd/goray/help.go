@@ -12,7 +12,7 @@ Usage:
   goray <command> [arguments]
 
 Commands:
-  serve [path]                 Run the MCP stdio server + local report UI (default: .)
+  serve [path]                 Run MCP (stdio + optional HTTP) and the report UI (default: .)
   export <html|md|dot> [path]  Export an architecture report or dependency graph
   db <info|path|rm|prune|gc|export-summaries|import-summaries> [path]
                                Inspect, locate, remove, maintain, or transfer SQLite caches
@@ -39,10 +39,15 @@ Environment:
   GORAY_BUILD_TAGS    Go build tags (comma- or space-separated)
   GORAY_SUMMARY_TTL   summary retention TTL (default: 720h; never disables)
   GORAY_SUMMARY_CAPACITY  max unreferenced summaries (default: 50000; 0 disables)
+  GORAY_MCP_HTTP      serve MCP over streamable HTTP at host:port (default: off)
+  GORAY_MCP_TOKEN     bearer token for the HTTP MCP transport
+  GORAY_MCP_HTTP_NON_LOOPBACK  allow a non-loopback HTTP MCP bind (requires token)
 
 Examples:
   goray serve
   goray serve /path/to/repo --open
+  goray serve --mcp-http 127.0.0.1:4331
+  goray serve --mcp-http 127.0.0.1:4331 --mcp-token "$GORAY_MCP_TOKEN"
   goray export html --open
   goray export html -o report.html
   goray export dot | dot -Tsvg > deps.svg
@@ -65,9 +70,10 @@ func printServeHelp(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
   goray serve [flags] [path]
 
-Run the MCP stdio server and a local architecture report UI for the nearest Go
-module. The path defaults to ".". The report URL is printed to stderr so stdout
-stays reserved for MCP JSON-RPC.
+Run the MCP stdio server, an optional shared streamable-HTTP MCP endpoint, and a
+local architecture report UI for the nearest Go module. The path defaults to
+".". The report URL is printed to stderr so stdout stays reserved for MCP
+JSON-RPC. Stdio remains the default transport.
 
 Flags:
   --db <path>          SQLite cache path (default: user cache directory; env GORAY_DB)
@@ -90,6 +96,12 @@ Flags:
   --disable-tools <list>  Comma- or space-separated MCP tools to remove; conflicts with --enable-tools
   --allowed-roots <list>  Directories that root_dir, switch_project, and report switches must stay within
   --no-watch           Disable fsnotify watching and background reindexing
+  --mcp-http <host:port>  Also serve the same tool registry over streamable HTTP at /mcp
+                          (default: off; env GORAY_MCP_HTTP; empty host = 127.0.0.1)
+  --mcp-token <token>  Require Authorization: Bearer <token> for HTTP MCP
+                          (env GORAY_MCP_TOKEN; required for non-loopback binds)
+  --mcp-http-non-loopback  Explicitly allow a non-loopback --mcp-http bind
+                          (env GORAY_MCP_HTTP_NON_LOOPBACK; requires --mcp-token)
   -h, --help           Show this help
 
 Examples:
@@ -105,6 +117,9 @@ Examples:
   goray serve --partial=false --no-watch
   goray serve --read-only
   goray serve --disable-tools run_tests,run_lint --allowed-roots ~/src
+  goray serve --mcp-http 127.0.0.1:4331
+  goray serve --mcp-http 127.0.0.1:4331 --mcp-token "$GORAY_MCP_TOKEN"
+  goray serve --mcp-http 0.0.0.0:4331 --mcp-http-non-loopback --mcp-token "$GORAY_MCP_TOKEN"
 `)
 }
 

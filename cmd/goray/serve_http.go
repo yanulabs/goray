@@ -141,8 +141,14 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func printServeBanner(w io.Writer, url string) {
-	_, _ = fmt.Fprintf(w, "\n  goray dev\n\n  ➜  Local:   %s\n  ➜  MCP:     stdio\n  ➜  Press Ctrl+C to stop\n\n", url)
+func printServeBanner(w io.Writer, url, mcpHTTPURL string) {
+	_, _ = fmt.Fprintf(w, "\n  goray dev\n\n  ➜  Local:   %s\n", url)
+	if mcpHTTPURL == "" {
+		_, _ = fmt.Fprint(w, "  ➜  MCP:     stdio\n")
+	} else {
+		_, _ = fmt.Fprintf(w, "  ➜  MCP:     stdio + %s\n", mcpHTTPURL)
+	}
+	_, _ = fmt.Fprint(w, "  ➜  Press Ctrl+C to stop\n\n")
 }
 
 // reportProjectSource resolves the active project for each report request so

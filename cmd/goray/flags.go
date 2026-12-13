@@ -163,7 +163,7 @@ func envInt(key string, fallback int) int {
 	return parsed
 }
 
-func envBool(key string, fallback bool) bool {
+func envBool(key string) bool {
 	value := strings.TrimSpace(strings.ToLower(os.Getenv(key)))
 	switch value {
 	case "1", "true", "yes", "on":
@@ -171,7 +171,7 @@ func envBool(key string, fallback bool) bool {
 	case "0", "false", "no", "off":
 		return false
 	default:
-		return fallback
+		return false
 	}
 }
 

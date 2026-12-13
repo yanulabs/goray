@@ -39,6 +39,8 @@ Anti-patterns:
    opencode mcp list
    ```
 
+   To share one index across clients, start `goray serve --mcp-http 127.0.0.1:4331` and point HTTP-capable MCP clients at `http://127.0.0.1:4331/mcp`. Stdio clients can still use `goray serve`.
+
 3. Check `index_state`:
    - `ready`: use the snapshot.
    - `partial`: `serve` built from the packages that loaded and excluded the rest. Use the snapshot but treat `get_dead_code`, `get_impact_analysis`, `get_hotspots`, and coverage/test-reachability claims as incomplete; inspect `excluded_packages` and `get_diagnostics` for the failed packages and their reverse importers.
@@ -194,6 +196,7 @@ Generated files and `_test.go` symbols are never summary-eligible.
 - Verify with `run_tests` / `run_lint` instead of shell commands when available.
 - Build tags and workspaces: `goray serve|index|export|db|diff|impact` accept `--tags` / `GORAY_BUILD_TAGS` and `--workspace` for the active `go.work`.
 - Shared or untrusted agents: start `goray serve --read-only` for query-only access, narrow tools with `--enable-tools`/`--disable-tools`, and confine project switching with `--allowed-roots`. Removed tools return `disabled by server policy`; outside roots fail with `outside --allowed-roots`.
+- Shared HTTP transport: one `goray serve --mcp-http 127.0.0.1:4331` can back multiple MCP clients at `http://127.0.0.1:4331/mcp`, so they share one index, watcher, project sessions, and SQLite cache. Stdio still works from the same process. Non-loopback binds require `--mcp-http-non-loopback` and `--mcp-token`; send `Authorization: Bearer <token>` and echo `Mcp-Session-Id` if the client receives one so cancellations stay isolated.
 - Timeouts: `goray index|export` accept `--timeout` (default: none); `goray diff` defaults to `2m`. `0` disables the deadline.
 - Partial indexes: `serve` defaults to `--partial=true`; `index`, `diff`, and `impact` stay strict unless `--partial` is passed. When `index_state` is `partial`, read `excluded_packages` and downgrade dead-code/impact/hotspot/coverage conclusions accordingly.
 - CI architecture gate: `goray diff [base-ref|base..head] [path] --fail-on cycles,dead_code,breaking_api,untested_hotspots`. Use `base..head` or `--head <ref>` to compare two commits without touching the working tree; `-o <file>` writes atomically. `get_architecture_diff` runs the same comparison over MCP (with `head_ref` for two commits) and identical JSON field names.

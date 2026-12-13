@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -25,31 +26,35 @@ var serveValueFlags = map[string]bool{
 	"host": true, "port-range": true, "port-file": true,
 	"summary-ttl": true, "summary-capacity": true,
 	"enable-tools": true, "disable-tools": true, "allowed-roots": true,
+	"mcp-http": true, "mcp-token": true,
 }
 
 type serveOptions struct {
-	path            string
-	dbPath          string
-	logLevel        string
-	tags            string
-	host            string
-	portFile        string
-	summaryTTL      string
-	summaryCapacity string
-	enableTools     []string
-	disableTools    []string
-	allowedRoots    []string
-	workspace       bool
-	readOnly        bool
-	port            int
-	portRange       int
-	strictPort      bool
-	noWatch         bool
-	retainPackages  bool
-	partial         bool
-	open            bool
-	reportSwitch    bool
-	retention       cache.Retention
+	path               string
+	dbPath             string
+	logLevel           string
+	tags               string
+	host               string
+	portFile           string
+	summaryTTL         string
+	summaryCapacity    string
+	enableTools        []string
+	disableTools       []string
+	allowedRoots       []string
+	mcpHTTPAddr        string
+	mcpToken           string
+	workspace          bool
+	readOnly           bool
+	port               int
+	portRange          int
+	strictPort         bool
+	noWatch            bool
+	retainPackages     bool
+	partial            bool
+	open               bool
+	reportSwitch       bool
+	mcpHTTPNonLoopback bool
+	retention          cache.Retention
 	// reportSwitchSet distinguishes an explicit --report-switch=false (or
 	// GORAY_REPORT_SWITCH=false) from the loopback default.
 	reportSwitchSet bool
@@ -67,15 +72,18 @@ func parseServeArgs(args []string) (serveOptions, error) {
 	fs.StringVar(&opts.portFile, "port-file", os.Getenv("GORAY_PORT_FILE"), "write chosen URL and PID")
 	fs.StringVar(&opts.summaryTTL, "summary-ttl", "", "summary TTL or never")
 	fs.StringVar(&opts.summaryCapacity, "summary-capacity", "", "unreferenced summary limit; 0 disables")
-	fs.BoolVar(&opts.strictPort, "strict-port", envBool("GORAY_STRICT_PORT", false), "fail instead of moving to another port")
+	fs.StringVar(&opts.mcpHTTPAddr, "mcp-http", os.Getenv("GORAY_MCP_HTTP"), "optional streamable-HTTP MCP listen address (host:port)")
+	fs.StringVar(&opts.mcpToken, "mcp-token", os.Getenv("GORAY_MCP_TOKEN"), "bearer token required by the HTTP MCP transport")
+	fs.BoolVar(&opts.mcpHTTPNonLoopback, "mcp-http-non-loopback", envBool("GORAY_MCP_HTTP_NON_LOOPBACK"), "allow --mcp-http on a non-loopback address (requires --mcp-token)")
+	fs.BoolVar(&opts.strictPort, "strict-port", envBool("GORAY_STRICT_PORT"), "fail instead of moving to another port")
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
 	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
 	fs.BoolVar(&opts.noWatch, "no-watch", false, "disable watching")
 	fs.BoolVar(&opts.retainPackages, "retain-packages", false, "retain type-checked packages for faster incremental rebuilds (uses more memory)")
 	fs.BoolVar(&opts.partial, "partial", true, "serve an index from packages that load when others fail (default: true)")
 	fs.BoolVar(&opts.open, "open", false, "open local report")
-	fs.BoolVar(&opts.reportSwitch, "report-switch", envBool("GORAY_REPORT_SWITCH", false), "enable project switching in the report UI (default: loopback only)")
-	fs.BoolVar(&opts.readOnly, "read-only", envBool("GORAY_READ_ONLY", false), "remove command-executing and state-changing MCP tools (env GORAY_READ_ONLY)")
+	fs.BoolVar(&opts.reportSwitch, "report-switch", envBool("GORAY_REPORT_SWITCH"), "enable project switching in the report UI (default: loopback only)")
+	fs.BoolVar(&opts.readOnly, "read-only", envBool("GORAY_READ_ONLY"), "remove command-executing and state-changing MCP tools (env GORAY_READ_ONLY)")
 	var enableTools, disableTools, allowedRoots string
 	fs.StringVar(&enableTools, "enable-tools", "", "comma- or space-separated allowlist of MCP tool names")
 	fs.StringVar(&disableTools, "disable-tools", "", "comma- or space-separated MCP tool names to remove")
@@ -116,6 +124,9 @@ func parseServeArgs(args []string) (serveOptions, error) {
 		return serveOptions{}, usagef("%s", err)
 	}
 	opts.retention = retention
+	if _, err := resolveMCPHTTPOptions(opts); err != nil {
+		return serveOptions{}, err
+	}
 	return opts, nil
 }
 
@@ -158,6 +169,10 @@ func serveContext(ctx context.Context, opts serveOptions, stdin io.Reader, stdou
 	}
 	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: level}))
 	formats := render.NewRegistry()
+	mcpCfg, err := resolveMCPHTTPOptions(opts)
+	if err != nil {
+		return err
+	}
 
 	projects, err := newServeProjects(ctx, opts, tags, logger)
 	if err != nil {
@@ -168,6 +183,22 @@ func serveContext(ctx context.Context, opts serveOptions, stdin io.Reader, stdou
 	if active == nil {
 		return errors.New("no active project")
 	}
+
+	var summaries tools.Summaries
+	if active.summaries != nil {
+		summaries = active.summaries
+	}
+	policy := tools.Policy{
+		ReadOnly:      opts.readOnly,
+		EnabledTools:  opts.enableTools,
+		DisabledTools: opts.disableTools,
+		AllowedRoots:  projects.allowedRoots,
+	}
+	registry := tools.NewWithPolicy(active.store, formats, summaries, projects, policy)
+	server := mcp.NewServer(stdin, stdout, registry)
+	server.SetDisabledTools(tools.DisabledToolNames(registry))
+	server.SetVersion(buildVersion())
+	server.SetLogger(logger)
 
 	listenCfg := listenConfig{
 		port: opts.port, portRange: opts.portRange, host: opts.host, strict: opts.strictPort,
@@ -188,8 +219,28 @@ func serveContext(ctx context.Context, opts serveOptions, stdin io.Reader, stdou
 	if !isLoopbackHost(opts.host) && switchEnabled {
 		_, _ = fmt.Fprintln(stderr, "  warning: report project switching is enabled on a non-loopback bind")
 	}
-	printServeBanner(stderr, url)
+	var mcpHTTPServer *http.Server
+	mcpHTTPURL := ""
+	if mcpCfg.enabled {
+		mcpHTTPServer, mcpHTTPURL, err = startMCPHTTPServer(ctx, mcpCfg, server, logger)
+		if err != nil {
+			_ = listener.Close()
+			return err
+		}
+		defer func() {
+			shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			_ = mcpHTTPServer.Shutdown(shutdownCtx)
+		}()
+		if mcpCfg.nonLoopback {
+			_, _ = fmt.Fprintf(stderr, "  warning: MCP HTTP is network-accessible on %s; bearer token required\n", mcpHTTPURL)
+		}
+	}
+	printServeBanner(stderr, url, mcpHTTPURL)
 	_, _ = fmt.Fprintf(stderr, "  GORAY_REPORT_URL=%s\n", url)
+	if mcpHTTPURL != "" {
+		_, _ = fmt.Fprintf(stderr, "  GORAY_MCP_HTTP_URL=%s\n", mcpHTTPURL)
+	}
 	if opts.portFile != "" {
 		if err := writePortFile(opts.portFile, url); err != nil {
 			_ = listener.Close()
@@ -217,21 +268,6 @@ func serveContext(ctx context.Context, opts serveOptions, stdin io.Reader, stdou
 		_ = reportServer.Shutdown(shutdownCtx)
 	}()
 
-	var summaries tools.Summaries
-	if active.summaries != nil {
-		summaries = active.summaries
-	}
-	policy := tools.Policy{
-		ReadOnly:      opts.readOnly,
-		EnabledTools:  opts.enableTools,
-		DisabledTools: opts.disableTools,
-		AllowedRoots:  projects.allowedRoots,
-	}
-	registry := tools.NewWithPolicy(active.store, formats, summaries, projects, policy)
-	server := mcp.NewServer(stdin, stdout, registry)
-	server.SetDisabledTools(tools.DisabledToolNames(registry))
-	server.SetVersion(buildVersion())
-	server.SetLogger(logger)
 	err = server.Serve(ctx)
 	// Serve can return while ctx is still alive (stdin EOF or MCP shutdown).
 	// Cancel before the deferred waits run so AutoRebuild, in-flight builds, and
