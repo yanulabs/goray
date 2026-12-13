@@ -6,19 +6,52 @@ import (
 	"errors"
 )
 
+// preparedSummary is one validated upsert ready for the write transaction.
+type preparedSummary struct {
+	index   int
+	sym     *WorkingSymbol
+	raw     []byte
+	modelID string
+}
+
 // UpsertSummaries validates and stores client-produced summaries. Reads of
 // working_symbols happen before the write transaction so the transaction only
 // ever modifies summary tables.
 func (c *Cache) UpsertSummaries(ctx context.Context, items []SummaryInput) ([]UpsertResult, error) {
-	type preparedSummary struct {
-		index   int
-		sym     *WorkingSymbol
-		raw     []byte
-		modelID string
-	}
 	results := make([]UpsertResult, len(items))
-	prepared := make([]preparedSummary, 0, len(items))
+	prepared, err := c.prepareSummaries(ctx, items, results)
+	if err != nil {
+		return nil, err
+	}
+	if len(prepared) == 0 {
+		return results, nil
+	}
 
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := c.writePreparedSummaries(ctx, tx, prepared, results); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	c.generation.Add(1)
+	for _, item := range prepared {
+		c.forgetTouch(item.sym.ContentHash)
+	}
+	c.maybeGC(ctx)
+	return results, nil
+}
+
+// prepareSummaries validates each item against the current working tree,
+// recording per-item statuses in results and returning the items ready for
+// the write transaction.
+func (c *Cache) prepareSummaries(ctx context.Context, items []SummaryInput, results []UpsertResult) ([]preparedSummary, error) {
+	prepared := make([]preparedSummary, 0, len(items))
 	for i, item := range items {
 		results[i] = UpsertResult{SymbolID: item.SymbolID, Status: "validation_error"}
 		sym, err := c.workingSymbol(ctx, item.SymbolID)
@@ -50,16 +83,12 @@ func (c *Cache) UpsertSummaries(ctx context.Context, items []SummaryInput) ([]Up
 		}
 		prepared = append(prepared, preparedSummary{index: i, sym: sym, raw: raw, modelID: item.ModelID})
 	}
-	if len(prepared) == 0 {
-		return results, nil
-	}
+	return prepared, nil
+}
 
-	tx, err := c.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
+// writePreparedSummaries stores each prepared summary and its history row
+// inside tx, recording per-item statuses in results.
+func (c *Cache) writePreparedSummaries(ctx context.Context, tx *sql.Tx, prepared []preparedSummary, results []UpsertResult) error {
 	for _, item := range prepared {
 		now := nowString()
 		res, err := tx.ExecContext(ctx, `
@@ -75,11 +104,11 @@ ON CONFLICT(content_hash, prompt_version) DO UPDATE SET
     last_accessed_at = excluded.last_accessed_at`,
 			item.sym.ContentHash, PromptVersion, item.sym.SelfHash, item.sym.DepHash, item.sym.Kind, item.modelID, string(item.raw), now, now)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		affected, err := res.RowsAffected()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if affected == 0 {
 			results[item.index].Status = "validation_error"
@@ -95,19 +124,11 @@ ON CONFLICT(symbol_id, prompt_version) DO UPDATE SET
     last_dep_hash = excluded.last_dep_hash,
     updated_at = excluded.updated_at`,
 			item.sym.ID, PromptVersion, item.sym.ContentHash, item.sym.SelfHash, item.sym.DepHash, now); err != nil {
-			return nil, err
+			return err
 		}
 		results[item.index].Status = "updated"
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	c.generation.Add(1)
-	for _, item := range prepared {
-		c.forgetTouch(item.sym.ContentHash)
-	}
-	c.maybeGC(ctx)
-	return results, nil
+	return nil
 }
 
 // forgetTouch drops a pending LRU timestamp for a key that was just written so

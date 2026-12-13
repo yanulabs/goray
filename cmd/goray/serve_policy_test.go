@@ -63,6 +63,23 @@ func TestParseServePolicyFlags(t *testing.T) {
 	if !opts.readOnly {
 		t.Fatal("GORAY_READ_ONLY was not honored")
 	}
+
+	opts, err = parseServeArgs([]string{"--run-tests-max-timeout", "900"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.runTestsMaxTimeout != 900 {
+		t.Fatalf("run tests max timeout = %d, want 900", opts.runTestsMaxTimeout)
+	}
+
+	t.Setenv("GORAY_RUN_TESTS_MAX_TIMEOUT", "77")
+	opts, err = parseServeArgs(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.runTestsMaxTimeout != 77 {
+		t.Fatalf("env run tests max timeout = %d, want 77", opts.runTestsMaxTimeout)
+	}
 }
 
 func TestParseServePolicyCanonicalizesAllowedRoots(t *testing.T) {
@@ -99,6 +116,7 @@ func TestParseServePolicyRejections(t *testing.T) {
 		{"unknown disable", []string{"--disable-tools", "nope"}, "unknown tool"},
 		{"read-only enable executing", []string{"--read-only", "--enable-tools", "run_tests"}, "--read-only cannot enable"},
 		{"read-only enable switch", []string{"--read-only", "--enable-tools", "switch_project"}, "--read-only cannot enable"},
+		{"negative run tests timeout", []string{"--run-tests-max-timeout=-5"}, "--run-tests-max-timeout must not be negative"},
 		{"missing root", []string{"--allowed-roots", filepath.Join(t.TempDir(), "missing")}, "--allowed-roots"},
 		{"file root", []string{"--allowed-roots", file}, "not a directory"},
 	} {
