@@ -298,7 +298,7 @@ func (b *builder) recordExternalUse(p *packages.Package, srcMod string, id *ast.
 	if b.inModule(pkgPath) {
 		return
 	}
-	kind, symbol := externalSymbol(pkgPath, obj, b.fieldOwners[id])
+	kind, symbol := externalSymbol(pkgPath, obj, b.refs.fieldOwners[id])
 	if symbol == "" {
 		return
 	}
