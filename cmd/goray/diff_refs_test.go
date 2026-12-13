@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -77,6 +78,45 @@ func TestParseDiffArgsRangeHeadAndOutputFlags(t *testing.T) {
 	}
 	if opts.format != "sarif" {
 		t.Fatalf("format = %q, want sarif", opts.format)
+	}
+}
+
+func TestDiffFromLinkedWorktree(t *testing.T) {
+	binary := buildTestCLI(t)
+	root := setupDiffRepo(t)
+	linked := filepath.Join(t.TempDir(), "linked")
+	gitRun(t, root, "worktree", "add", linked, "HEAD")
+	defer func() {
+		_ = exec.Command("git", "-C", root, "worktree", "remove", "--force", linked).Run()
+	}()
+	// One visible change so the diff has content.
+	writeDiffFile(t, linked, "api/api.go", `package api
+
+type Removed struct{}
+
+func Stable(x int64) int64 { return x }
+`)
+	countWorktrees := func() int {
+		return strings.Count(gitRun(t, root, "worktree", "list", "--porcelain"), "\nworktree ") + 1
+	}
+	if got := countWorktrees(); got != 2 {
+		t.Fatalf("worktrees before diff = %d, want 2 (main + linked)", got)
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := cliEnv(t.TempDir(), map[string]string{"GORAY_DB": ":memory:"})
+	stdout, stderr, err := runTestCLI(t, binary, cwd, env, "diff", "HEAD", linked)
+	if err != nil {
+		t.Fatalf("diff from linked worktree: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "Stable") {
+		t.Fatalf("diff output missing changed symbol:\n%s", stdout)
+	}
+	if got := countWorktrees(); got != 2 {
+		t.Fatalf("worktrees after diff = %d, want 2 (temp worktree leaked)", got)
 	}
 }
 
