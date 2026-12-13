@@ -492,8 +492,14 @@ tree is never read or modified. JSON reports the input labels in `base_ref` and
 `head_ref` and the resolved commit SHAs in `base_commit` and `head`. Markdown
 shows both refs and commits.
 
-`--fail-on` accepts `cycles`, `dead_code`, `breaking_api`, `undocumented_api`,
-`untested_hotspots`, and `layering` (comma-separated). `undocumented_api` fails
+`--fail-on` accepts `cycles`, `dead_code`, `dead_code_unreachable`,
+`breaking_api`, `undocumented_api`, `untested_hotspots`, and `layering`
+(comma-separated). `dead_code_unreachable` computes the `dead_code` section
+in reachability mode — symbols not reachable from entry points,
+initializers, tests, or exported open-world API, including
+mutually-recursive clusters that plain reference counting keeps live; the
+MCP `get_dead_code` tool exposes the same via `mode=unreachable` (plus a
+`kinds` filter for type/var/const/field candidates). `undocumented_api` fails
 only when head adds an exported symbol that has no leading doc comment;
 documentation debt that already existed in `base-ref`, generated files, and test
 files never trigger it. The `layering` gate reads `.goray.yml` once (or
@@ -749,7 +755,7 @@ exported symbols.
 | `get_impact_analysis` | Kind-aware blast radius: implementations, test mocks, direct refs, composite literals, transitive callers, test packages, and concrete `tests_to_run` names for `go test -run` |
 | `get_tests_for` | Static test reachability in both directions: production symbol to runnable test entries with deterministic shortest `path` and `file:line`, or test entry to the production symbols it reaches; `direction`, `depth`, `limit`/`offset` |
 | `get_change_impact` | Changed symbols for `base_ref` or the working tree, with bounded callers, implementations, exported/breaking API flags, concrete reaching tests, covering test packages, and untested changes; reuses the live snapshot and matches `goray impact --format json` |
-| `get_dead_code` | Unreferenced functions/methods with closed-world, interface, generated, module, and grouped filters |
+| `get_dead_code` | Dead functions/methods (unreferenced by default; `mode=unreachable` for reachability, `kinds` for type/var/const/field candidates) with closed-world, interface, generated, module, and grouped filters |
 | `get_hotspots` | Rank funcs/files/types by risk, complexity, LOC, or fan-in; static test reachability and module/generated/untracked filters |
 | `get_function_body` | Source body, LOC, and cyclomatic complexity for funcs, methods, and type declarations; batched `symbol_ids` (max 10) and optional doc comments |
 

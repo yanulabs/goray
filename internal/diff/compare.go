@@ -13,16 +13,19 @@ const maxDiffHotspotDeltas = 10
 
 // Gate names accepted by --fail-on and get_architecture_diff.
 const (
-	GateCycles           = "cycles"
-	GateDeadCode         = "dead_code"
-	GateBreakingAPI      = "breaking_api"
-	GateUndocumentedAPI  = "undocumented_api"
-	GateUntestedHotspots = "untested_hotspots"
-	GateLayering         = "layering"
+	GateCycles   = "cycles"
+	GateDeadCode = "dead_code"
+	// GateDeadCodeUnreachable gates on the Dead section computed in
+	// reachability mode (see Options/CompareWithLayeringMode).
+	GateDeadCodeUnreachable = "dead_code_unreachable"
+	GateBreakingAPI         = "breaking_api"
+	GateUndocumentedAPI     = "undocumented_api"
+	GateUntestedHotspots    = "untested_hotspots"
+	GateLayering            = "layering"
 )
 
 // GateNames lists every supported gate in canonical order.
-var GateNames = []string{GateCycles, GateDeadCode, GateBreakingAPI, GateUndocumentedAPI, GateUntestedHotspots, GateLayering}
+var GateNames = []string{GateCycles, GateDeadCode, GateDeadCodeUnreachable, GateBreakingAPI, GateUndocumentedAPI, GateUntestedHotspots, GateLayering}
 
 // ValidGate reports whether gate is a supported fail-on gate.
 func ValidGate(gate string) bool {
@@ -57,9 +60,11 @@ func NormalizeGates(values []string) ([]string, error) {
 	return out, nil
 }
 
-// Compare computes every architectural delta between base and head. The
-// returned Report has no ref metadata; BuildContext fills it in.
-func Compare(base, head *index.Index) Report {
+// compare computes every architectural delta between base and head. The
+// returned Report has no ref metadata; BuildContext fills it in. The Dead
+// section uses the dead-code mode selected by deadMode (empty =
+// unreferenced).
+func compare(base, head *index.Index, deadMode string) Report {
 	return Report{
 		Summary: Counters{
 			Packages: len(head.Packages), PackagesBase: len(base.Packages),
@@ -73,15 +78,17 @@ func Compare(base, head *index.Index) Report {
 		API:             compareAPI(base, head),
 		UndocumentedAPI: compareUndocumentedAPI(base, head),
 		Hotspots:        compareHotspots(base, head),
-		Dead:            compareDeadCode(base, head),
+		Dead:            compareDeadCode(base, head, deadMode),
 	}
 }
 
-// CompareWithLayering compares indexes and evaluates architecture rules against
-// both sides with the same config. Rules are validated against the head index;
-// the base side may legitimately lack packages that a new layer targets.
-func CompareWithLayering(base, head *index.Index, cfg layering.Config, configPath string, configured bool) (Report, error) {
-	report := Compare(base, head)
+// CompareWithLayeringMode compares indexes and evaluates architecture rules
+// against both sides with the same config, using the given dead-code mode
+// (index.DeadCodeUnreferenced or index.DeadCodeUnreachable) for the Dead
+// section. Rules are validated against the head index; the base side may
+// legitimately lack packages that a new layer targets.
+func CompareWithLayeringMode(base, head *index.Index, cfg layering.Config, configPath string, configured bool, deadMode string) (Report, error) {
+	report := compare(base, head, deadMode)
 	analyzer, err := layering.New(cfg, configPath, configured)
 	if err != nil {
 		return Report{}, err
@@ -246,9 +253,9 @@ func compareHotspots(base, head *index.Index) Hotspots {
 	return out
 }
 
-func compareDeadCode(base, head *index.Index) DeadCode {
+func compareDeadCode(base, head *index.Index, deadMode string) DeadCode {
 	var out DeadCode
-	deadOpts := index.DeadCodeOptions{}
+	deadOpts := index.DeadCodeOptions{Mode: deadMode}
 	baseDead := deadSet(base.DeadCode(deadOpts))
 	headDead := deadSet(head.DeadCode(deadOpts))
 	for id, item := range headDead {
@@ -435,7 +442,7 @@ func GateTriggered(report Report, gate string) bool {
 	switch gate {
 	case GateCycles:
 		return len(report.Cycles.New) > 0 || len(report.Cycles.NewSCCEdges) > 0
-	case GateDeadCode:
+	case GateDeadCode, GateDeadCodeUnreachable:
 		return len(report.Dead.New) > 0
 	case GateBreakingAPI:
 		return len(report.API.Removed) > 0 || len(report.API.Modified) > 0

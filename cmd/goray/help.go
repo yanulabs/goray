@@ -298,7 +298,7 @@ Flags:
   --format <md|json|sarif>  Output format (default: md; sarif is SARIF 2.1.0
                             for GitHub code scanning, one result per finding)
   --fail-on <gates>   Comma-separated gates that exit 1 when triggered:
-                      cycles, dead_code, breaking_api, undocumented_api,
+                      cycles, dead_code, dead_code_unreachable, breaking_api, undocumented_api,
                       untested_hotspots, layering
   --config <file>     Architecture rules config (default: .goray.yml; relative
                       to the indexed root)
