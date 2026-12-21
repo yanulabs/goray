@@ -19,25 +19,33 @@ import (
 var diffValueFlags = map[string]bool{
 	"format": true, "fail-on": true, "tags": true, "head": true,
 	"o": true, "out": true, "timeout": true, "config": true,
-	"goos": true, "goarch": true,
+	"goos": true, "goarch": true, "hotspot-complexity": true,
+	"ignore": true, "baseline": true,
 }
 
 const defaultDiffTimeout = 2 * time.Minute
 
 type diffOptions struct {
-	baseRef    string
-	headRef    string
-	path       string
-	format     string
-	failOn     []string
-	tags       string
-	goos       string
-	goarch     string
-	out        string
-	timeout    time.Duration
-	workspace  bool
-	partial    bool
-	configPath string
+	baseRef           string
+	headRef           string
+	path              string
+	format            string
+	failOn            []string
+	failOnSet         bool
+	hotspotComplexity int
+	ignore            []string
+	ignoreSet         bool
+	baselinePath      string
+	baselineSet       bool
+	writeBaseline     bool
+	tags              string
+	goos              string
+	goarch            string
+	out               string
+	timeout           time.Duration
+	workspace         bool
+	partial           bool
+	configPath        string
 }
 
 func parseDiffArgs(args []string) (diffOptions, error) {
@@ -46,8 +54,13 @@ func parseDiffArgs(args []string) (diffOptions, error) {
 	opts := diffOptions{baseRef: diff.DefaultBaseRef, path: ".", format: "md", timeout: defaultDiffTimeout}
 	fs.StringVar(&opts.format, "format", "md", "output format: md, json, or sarif")
 	var failOn string
-	fs.StringVar(&failOn, "fail-on", "", "comma-separated gates: cycles, dead_code, breaking_api, undocumented_api, untested_hotspots, layering")
-	fs.StringVar(&opts.configPath, "config", "", "architecture rules config file (default: .goray.yml)")
+	fs.StringVar(&failOn, "fail-on", "", "comma-separated gates: cycles, dead_code, dead_code_unreachable, breaking_api, undocumented_api, untested_hotspots, layering")
+	fs.StringVar(&opts.configPath, "config", "", "config file (default: .goray.yml or .goray.json)")
+	fs.IntVar(&opts.hotspotComplexity, "hotspot-complexity", 0, "untested hotspot cyclomatic complexity threshold (overrides diff.hotspot_complexity)")
+	var ignore string
+	fs.StringVar(&ignore, "ignore", "", "comma-separated path/package globs excluded from findings (overrides config ignore)")
+	fs.StringVar(&opts.baselinePath, "baseline", "", "baseline file of accepted findings (overrides config baseline; relative to indexed root)")
+	fs.BoolVar(&opts.writeBaseline, "write-baseline", false, "snapshot current findings to the baseline file and exit 0")
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
 	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS for indexing both sides (default: host; env GORAY_GOOS)")
 	fs.StringVar(&opts.goarch, "goarch", os.Getenv("GORAY_GOARCH"), "target GOARCH for indexing both sides (default: host; env GORAY_GOARCH)")
@@ -61,6 +74,15 @@ func parseDiffArgs(args []string) (diffOptions, error) {
 	if err != nil {
 		return diffOptions{}, err
 	}
+	visited := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
+	opts.failOnSet = visited["fail-on"]
+	opts.ignoreSet = visited["ignore"]
+	opts.baselineSet = visited["baseline"]
+	if visited["hotspot-complexity"] && opts.hotspotComplexity < 1 {
+		return diffOptions{}, usagef("--hotspot-complexity must be >= 1")
+	}
+	opts.ignore = splitCommaList(ignore)
 	switch opts.format {
 	case "md", "json", "sarif":
 	default:
@@ -107,6 +129,9 @@ func parseDiffArgs(args []string) (diffOptions, error) {
 			}
 		}
 	}
+	if opts.writeBaseline && opts.headRef != "" {
+		return diffOptions{}, usagef("--write-baseline requires a working-tree diff; omit --head and base..head")
+	}
 	for _, gate := range strings.Split(failOn, ",") {
 		gate = strings.TrimSpace(gate)
 		if gate == "" {
@@ -118,6 +143,16 @@ func parseDiffArgs(args []string) (diffOptions, error) {
 		opts.failOn = append(opts.failOn, gate)
 	}
 	return opts, nil
+}
+
+func splitCommaList(value string) []string {
+	var out []string
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 // parseDiffRange splits base..head syntax. A value without ".." is a plain
@@ -159,6 +194,9 @@ func runDiff(args []string, stdout, stderr io.Writer) error {
 	report, err := buildDiff(opts, stderr)
 	if err != nil {
 		return err
+	}
+	if opts.writeBaseline && stderr != nil && report.BaselinePath != "" {
+		_, _ = fmt.Fprintf(stderr, "goray diff: wrote baseline %s\n", report.BaselinePath)
 	}
 	if err := writeDiffOutput(stdout, report, opts); err != nil {
 		return err
@@ -212,16 +250,23 @@ func buildDiff(opts diffOptions, stderr io.Writer) (diff.Report, error) {
 // be canceled.
 func buildDiffContext(ctx context.Context, opts diffOptions, stderr io.Writer) (diff.Report, error) {
 	report, err := diff.BuildContext(ctx, diff.Options{
-		BaseRef:    opts.baseRef,
-		HeadRef:    opts.headRef,
-		Path:       opts.path,
-		Tags:       buildTags(opts.tags),
-		GOOS:       opts.goos,
-		GOARCH:     opts.goarch,
-		Workspace:  opts.workspace,
-		FailOn:     opts.failOn,
-		Partial:    opts.partial,
-		ConfigPath: opts.configPath,
+		BaseRef:           opts.baseRef,
+		HeadRef:           opts.headRef,
+		Path:              opts.path,
+		Tags:              buildTags(opts.tags),
+		GOOS:              opts.goos,
+		GOARCH:            opts.goarch,
+		Workspace:         opts.workspace,
+		FailOn:            opts.failOn,
+		FailOnSet:         opts.failOnSet,
+		HotspotComplexity: opts.hotspotComplexity,
+		Ignore:            opts.ignore,
+		IgnoreSet:         opts.ignoreSet,
+		BaselinePath:      opts.baselinePath,
+		BaselinePathSet:   opts.baselineSet,
+		WriteBaseline:     opts.writeBaseline,
+		Partial:           opts.partial,
+		ConfigPath:        opts.configPath,
 	})
 	if err != nil {
 		var usage *diff.UsageError
