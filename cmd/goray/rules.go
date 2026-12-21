@@ -29,7 +29,7 @@ type rulesOptions struct {
 func newRulesFlagSet(opts *rulesOptions) *flag.FlagSet {
 	fs := flag.NewFlagSet("rules", flag.ContinueOnError)
 	quietFlagSet(fs)
-	fs.StringVar(&opts.configPath, "config", "", "architecture rules config file (default: .goray.yml)")
+	fs.StringVar(&opts.configPath, "config", "", "config file (default: .goray.yml or .goray.json)")
 	fs.StringVar(&opts.format, "format", "md", "output format: md or json")
 	bindIndexFlags(fs, indexFlagValues{
 		tags:      &opts.tags,
