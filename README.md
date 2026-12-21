@@ -55,6 +55,21 @@ Download Linux, macOS, or Windows archives (amd64/arm64) from
 [GitHub Releases](https://github.com/yanulabs/goray/releases). Each release
 includes `checksums.txt` with SHA-256 digests.
 
+### Register MCP clients and install the skill
+
+Installed binaries can configure MCP clients and install the embedded agent
+skill without a checkout, `make`, or Python:
+
+```sh
+goray install mcp --client claude                # register in Claude Code
+goray install mcp --client opencode,cursor       # several clients
+goray install mcp --client detected              # only detected clients
+goray install mcp --client all --dry-run         # preview exact edits
+goray uninstall mcp --client claude              # remove only the goray entry
+goray install skill --target opencode            # install embedded SKILL.md
+goray uninstall skill --target opencode
+```
+
 ### From a local checkout
 
 ```sh
@@ -68,6 +83,8 @@ make install-mcp      # installs the binary and registers the MCP server; prompt
 target numbers or names, comma/space-separated lists, `detected`, `installed`,
 `all`, or an explicit path. The MCP installer detects OpenCode, Claude Code,
 Codex, Cursor, Gemini CLI, Antigravity, and the shared `~/.agents` directory.
+The Makefile targets delegate to the installed binary's `install mcp` /
+`install skill` subcommands.
 
 ## Quick start
 
@@ -80,15 +97,33 @@ goray export html --open
 
 ## MCP client setup
 
-`make install-mcp` installs the binary, discovers installed clients, and prompts
-for one or more targets. `make uninstall-mcp` removes the `goray` entry using the
-same selection syntax.
+`goray install mcp` discovers installed clients, registers the `goray` server
+in one or more client configs, and works from any installed binary.
+`goray uninstall mcp` removes only the `goray` entry using the same selection
+syntax. `--dry-run` prints the exact file edits without writing them, and
+repeated installs are idempotent.
+
+```sh
+goray install mcp --client claude                # one client
+goray install mcp --client opencode,cursor       # several clients
+goray install mcp --client antigravity           # Antigravity App/IDE
+goray install mcp --client all                   # every supported client
+goray install mcp --client detected              # only detected clients
+goray install mcp --scope project                # project-local configs in $PWD
+goray install mcp --args 'serve /absolute/path/to/repo'  # pin a repository
+goray install mcp --client codex --scope project --dry-run
+goray install mcp --config /tmp/mcp.json --format claude
+goray uninstall mcp --client claude
+```
+
+From a repository checkout, `make install-mcp` installs the binary and
+delegates to `goray install mcp`; `make uninstall-mcp` delegates to
+`goray uninstall mcp`. The Makefile variables keep working:
 
 ```sh
 make install-mcp                                  # interactive target picker
 make install-mcp MCP_TARGET=claude                # one client
 make install-mcp MCP_TARGET=opencode,cursor       # several clients
-make install-mcp MCP_TARGET=antigravity           # Antigravity App/IDE
 make install-mcp MCP_TARGET=all                   # every supported client
 make install-mcp MCP_TARGET=detected              # only detected clients
 make install-mcp MCP_SCOPE=project                # project-local configs in $PWD
@@ -108,27 +143,51 @@ Supported targets:
 | `antigravity` | `~/.gemini/config/mcp_config.json` | `./.agents/mcp_config.json` | `mcpServers.<name>` |
 | `agents` | `~/.agents/mcp.json` | `./.agents/mcp.json` | `mcpServers.<name>` |
 
-`MCP_NAME` defaults to `goray` and `MCP_ARGS` defaults to `serve`; names are
-restricted to letters, digits, `_`, and `-`. `MCP_FORMAT` overrides format
-inference for `MCP_CONFIG` (`opencode`, `claude`, `codex`, `cursor`, `gemini`,
-`antigravity`, `agents`, or `generic`). `OPENCODE_CONFIG` remains available as an
-OpenCode-only override. `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are honored.
-Project-scoped Codex configs load only for trusted projects.
+On Windows, OpenCode's global config and skills live under
+`%APPDATA%\opencode\` and the other clients use `%USERPROFILE%\.claude`,
+`.codex`, `.cursor`, `.gemini`, and `.agents`; the installer resolves these via
+`APPDATA` and `USERPROFILE`. `--name` defaults to `goray`, `--args` defaults to
+`serve`, and names are restricted to letters, digits, `_`, and `-`. `--cwd`
+sets Antigravity's working directory. `--config` selects an explicit file and
+`--format` overrides format inference (`opencode`, `claude`, `codex`, `cursor`,
+`gemini`, `antigravity`, `agents`, or `generic`); `--bin` overrides the binary
+path registered in the entry (default: the running executable). `XDG_CONFIG_HOME`,
+`OPENCODE_CONFIG`, `CLAUDE_CONFIG_DIR`, and `CODEX_HOME` are honored.
+Project-scoped Codex configs load only for trusted projects; the installer
+prints a trust note after writing `./.codex/config.toml`.
 
 Antigravity App/IDE never reads Gemini CLI's `~/.gemini/settings.json`; it reads
 `~/.gemini/config/mcp_config.json` globally and `.agents/mcp_config.json` per
 workspace. Antigravity also spawns MCP servers with cwd `/`, so the installer
 writes `args: ["serve", "${workspaceFolder}"]` for `goray`. If your Antigravity
 build passes `${workspaceFolder}` through literally, pin the repo with
-`MCP_CWD=/absolute/path/to/repo`; that writes a `cwd` entry and omits the
-positional `${workspaceFolder}` argument so the literal value cannot override
-it. Restart Antigravity or use **Customizations → Installed → MCP Servers →
-Restart** after installing.
+`--cwd /absolute/path/to/repo` (or `MCP_CWD=...` with `make install-mcp`); that
+writes a `cwd` entry and omits the positional `${workspaceFolder}` argument so
+the literal value cannot override it. Restart Antigravity or use
+**Customizations → Installed → MCP Servers → Restart** after installing.
 
-The installer edits JSON/TOML files with `python3` and follows symlinked config
-files. It refuses to rewrite JSONC files; use the client's own command for those.
-When stdin is not a terminal and no target is supplied, `make install-mcp`
-defaults to `opencode` for backwards compatibility.
+The installer is native Go (no Python dependency), edits JSON/TOML atomically,
+follows symlinked config files, cleans up empty containers on uninstall, and
+refuses to rewrite JSONC files; use the client's own command for those. When
+stdin is not a terminal and no target is supplied, `goray install mcp` defaults
+to `opencode` for backwards compatibility (matching `make install-mcp`).
+
+### Agent skill setup
+
+`goray install skill` writes the embedded `SKILL.md` (kept in sync with
+`.opencode/skills/goray/SKILL.md` by a test) for one or more clients. `--target`
+accepts `opencode`, `claude`, `codex`, `cursor`, `gemini`, `agents`, `all`,
+`detected`, `installed`, numbers, comma/space-separated lists, or a custom
+destination directory. `--dir` sets an explicit destination base directory,
+`--mode copy|link` chooses a copied directory or symlink, and `--dry-run`
+previews the exact file edits. `make install-skill` / `make uninstall-skill`
+delegate to the same subcommands.
+
+```sh
+goray install skill --target opencode
+goray install skill --target all --mode copy
+goray uninstall skill --target opencode
+```
 
 Equivalent per-client commands:
 
@@ -157,7 +216,7 @@ OpenCode V2 reads servers from `mcp.servers` (not directly under `mcp`). The gen
 
 The local server's `cwd` defaults to the OpenCode workspace. Set `"cwd": "/path/to/repo"` only if you want a fixed repository.
 
-The repository also includes `.opencode/skills/goray/SKILL.md`, which OpenCode discovers automatically (or loads via `@goray`).
+The repository also includes `.opencode/skills/goray/SKILL.md`, which OpenCode discovers automatically (or loads via `@goray`). The same file is embedded in the binary and installed by `goray install skill`.
 
 ## CLI
 
@@ -177,6 +236,8 @@ goray <command> [flags] [path]
 | `goray diff [base-ref|base..head] [path]` | Deterministic architectural delta vs a git ref or between two refs, with CI gates |
 | `goray rules [path]` | Evaluate `.goray.yml` architecture layering rules and report file:line violations |
 | `goray impact [base-ref] [path]` | Changed symbols, callers, exported API, and tests for a git ref or working tree |
+| `goray install <mcp|skill> [flags]` | Register the MCP server in client configs or install the embedded agent skill |
+| `goray uninstall <mcp|skill> [flags]` | Remove the MCP server entry or uninstall the agent skill |
 | `goray version` | Print version (`-v` / `--version` also accepted) |
 | `goray help [command]` | Show help for root or a specific command |
 
@@ -794,9 +855,11 @@ internal/tools           MCP tool registry and handlers
 internal/report          HTML report view-model builder
 internal/render          Markdown/DOT/HTML renderers and embedded web assets
 internal/render/dist     Committed single-file Vite build (report.html)
+internal/install         Cross-platform MCP config and skill installers
+internal/skill           Embedded agent skill (SKILL.md)
 web                      Quarantined React/TypeScript/Tailwind report source
-.opencode/skills/goray   OpenCode skill definition
-scripts/mcp-config.py    MCP client config installer for make install-mcp
+.opencode/skills/goray   OpenCode skill definition (source copy)
+scripts/homebrew-formula Release formula generator
 
 ```
 
