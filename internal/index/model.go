@@ -235,6 +235,9 @@ type Index struct {
 	// UntrackedFiles holds relative paths reported as untracked by git. The
 	// index never excludes these files; callers decide whether to filter them.
 	UntrackedFiles map[string]bool
+	// ChurnWindow is the default git history window used for hotspot churn.
+	// Zero means DefaultChurnWindow (90 days).
+	ChurnWindow time.Duration
 
 	// pkgs and testPkgs retain type-checked artifacts so incremental rebuilds
 	// can reload only affected packages.
