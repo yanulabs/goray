@@ -36,6 +36,11 @@ type Policy struct {
 	// RunTestsMaxTimeoutSeconds bounds the timeout_seconds argument accepted
 	// by run_tests. Zero keeps the default bound.
 	RunTestsMaxTimeoutSeconds int
+	// CoverProfile and CoverProfiles configure default executed test coverage
+	// for tools that accept executed coverage (get_hotspots,
+	// get_architecture_diff). A per-call coverprofile argument overrides them.
+	CoverProfile  string
+	CoverProfiles []string
 }
 
 // ReadOnlyTools returns the tool names removed by read-only mode.

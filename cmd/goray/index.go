@@ -14,18 +14,19 @@ import (
 	"github.com/yanulabs/goray/internal/index"
 )
 
-var indexValueFlags = map[string]bool{"db": true, "tags": true, "timeout": true, "goos": true, "goarch": true}
+var indexValueFlags = map[string]bool{"db": true, "tags": true, "timeout": true, "goos": true, "goarch": true, "coverprofile": true}
 
 type indexOptions struct {
-	path      string
-	dbPath    string
-	tags      string
-	goos      string
-	goarch    string
-	timeout   time.Duration
-	workspace bool
-	partial   bool
-	json      bool
+	path         string
+	dbPath       string
+	tags         string
+	goos         string
+	goarch       string
+	coverProfile string
+	timeout      time.Duration
+	workspace    bool
+	partial      bool
+	json         bool
 }
 
 type indexResult struct {
@@ -49,6 +50,9 @@ type indexResult struct {
 	Synced           int                     `json:"synced"`
 	CoveragePercent  float64                 `json:"coverage_percent"`
 	Warnings         int                     `json:"warnings"`
+	CoverageProfile  string                  `json:"coverage_profile,omitempty"`
+	CoverageMode     string                  `json:"coverage_mode,omitempty"`
+	CoverageWarnings []string                `json:"coverage_warnings,omitempty"`
 	DurationMS       int64                   `json:"duration_ms"`
 	CacheError       string                  `json:"cache_error,omitempty"`
 	CacheQuarantined []cache.QuarantineEvent `json:"cache_quarantined,omitempty"`
@@ -62,6 +66,7 @@ func parseIndexArgs(args []string) (indexOptions, error) {
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
 	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS for indexing (default: host; env GORAY_GOOS)")
 	fs.StringVar(&opts.goarch, "goarch", os.Getenv("GORAY_GOARCH"), "target GOARCH for indexing (default: host; env GORAY_GOARCH)")
+	fs.StringVar(&opts.coverProfile, "coverprofile", os.Getenv("GORAY_COVERPROFILE"), "Go cover profile for executed statement coverage (env GORAY_COVERPROFILE)")
 	fs.DurationVar(&opts.timeout, "timeout", 0, "indexing timeout (0 disables)")
 	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
 	fs.BoolVar(&opts.partial, "partial", false, "index the packages that load when others fail")
@@ -99,7 +104,10 @@ func indexOnce(ctx context.Context, opts indexOptions, stdout, stderr io.Writer)
 	tags := buildTags(opts.tags)
 	// Build before opening SQLite. Strict production load errors must leave any
 	// existing healthy working state untouched; --partial publishes what loaded.
-	idx, err := index.BuildWithOptionsContext(ctx, root, index.BuildOptions{Tags: tags, Workspace: opts.workspace, Partial: opts.partial, GOOS: opts.goos, GOARCH: opts.goarch})
+	idx, err := index.BuildWithOptionsContext(ctx, root, index.BuildOptions{
+		Tags: tags, Workspace: opts.workspace, Partial: opts.partial,
+		GOOS: opts.goos, GOARCH: opts.goarch, CoverProfile: opts.coverProfile,
+	})
 	if err != nil {
 		return err
 	}
@@ -107,6 +115,9 @@ func indexOnce(ctx context.Context, opts indexOptions, stdout, stderr io.Writer)
 		return err
 	}
 	for _, warning := range idx.TestLoadErrors {
+		_, _ = fmt.Fprintf(stderr, "warning: %s\n", warning)
+	}
+	for _, warning := range idx.CoverageWarnings {
 		_, _ = fmt.Fprintf(stderr, "warning: %s\n", warning)
 	}
 	if idx.Partial {
@@ -177,9 +188,19 @@ func indexOnce(ctx context.Context, opts indexOptions, stdout, stderr io.Writer)
 		Eligible:         coverage.Totals.Eligible,
 		Synced:           coverage.Totals.Synced,
 		CoveragePercent:  coverage.Totals.CoveragePct,
-		Warnings:         len(idx.TestLoadErrors),
+		Warnings:         len(idx.TestLoadErrors) + len(idx.CoverageWarnings),
+		CoverageProfile:  opts.coverProfile,
+		CoverageWarnings: append([]string(nil), idx.CoverageWarnings...),
 		DurationMS:       time.Since(start).Milliseconds(),
 		CacheQuarantined: quarantine,
+	}
+	if idx.HasCoverage() && idx.Coverage != nil {
+		result.CoverageMode = idx.Coverage.Mode
+	}
+	if result.CoverageProfile == "" && idx.HasCoverage() {
+		if profiles := idx.Coverage.Profiles; len(profiles) > 0 {
+			result.CoverageProfile = profiles[0]
+		}
 	}
 	if cacheErr != nil {
 		result.CacheError = cacheErr.Error()
@@ -217,6 +238,15 @@ func printIndexResult(w io.Writer, result indexResult, elapsed time.Duration) er
 	}
 	if result.Partial {
 		if _, err := fmt.Fprintf(w, "  Partial:   true (%d packages excluded)\n", len(result.ExcludedPackages)); err != nil {
+			return err
+		}
+	}
+	if result.CoverageProfile != "" {
+		mode := result.CoverageMode
+		if mode == "" {
+			mode = "unavailable"
+		}
+		if _, err := fmt.Fprintf(w, "  Cover:     %s (%s)\n", result.CoverageProfile, mode); err != nil {
 			return err
 		}
 	}

@@ -57,7 +57,7 @@ func compactCodebaseResponse(idx *index.Index, detail string, summaryOnly bool, 
 	for _, pkg := range idx.Packages {
 		untrackedFiles += pkg.UntrackedFiles
 	}
-	return compactCodebase{
+	out := compactCodebase{
 		ModulePath: idx.ModulePath, Packages: len(idx.Packages), ModuleCount: len(idx.Modules),
 		Symbols: len(idx.Symbols), GeneratedFiles: generatedFiles, GeneratedSymbols: generatedSymbols,
 		GeneratedLOC: generatedLOC, UntrackedFiles: untrackedFiles, Detail: detail, SummaryOnly: summaryOnly, SortBy: sortBy,
@@ -65,6 +65,18 @@ func compactCodebaseResponse(idx *index.Index, detail string, summaryOnly bool, 
 		Modules:     shown, TotalModules: totalModules, OmittedModules: omittedModules, OmittedCount: omittedModules,
 		TotalCount: totalModules, ReturnedCount: len(shown), IndexState: state,
 		Partial: partial, ExcludedPackages: excluded,
+	}
+	fillCompactCoverage(idx, &out.CoverageMode, &out.CoverageProfiles, &out.CoverageWarnings)
+	return out
+}
+
+func fillCompactCoverage(idx *index.Index, mode *string, profiles, warnings *[]string) {
+	if idx.HasCoverage() {
+		*mode = idx.Coverage.Mode
+		*profiles = append([]string(nil), idx.Coverage.Profiles...)
+	}
+	if len(idx.CoverageWarnings) > 0 {
+		*warnings = append([]string(nil), idx.CoverageWarnings...)
 	}
 }
 
@@ -239,12 +251,23 @@ func compactCodebaseMarkdown(out compactCodebase) string {
 		}
 	}
 	if len(out.TopHotspots) > 0 {
-		b.WriteString("\n## Top Hotspots (max 10)\n\n| Risk | Name | Module | File | LOC | Complexity | Fan-in |\n|---:|---|---|---|---:|---:|---:|\n")
-		for _, hotspot := range out.TopHotspots {
-			fmt.Fprintf(&b, "| %d | `%s` | `%s` | `%s` | %d | %d | %d |\n",
-				hotspot.RiskScore, hotspotDisplayName(hotspot), hotspot.Module, hotspot.File, hotspot.LOC, hotspot.Complexity, hotspot.FanIn)
+		if hotspotHasCoverage(out.TopHotspots) {
+			b.WriteString("\n## Top Hotspots (max 10)\n\n| Risk | Name | Module | File | LOC | Complexity | Fan-in | Test covered | Executed | Coverage |\n|---:|---|---|---|---:|---:|---:|:---:|:---:|---:|\n")
+			for _, hotspot := range out.TopHotspots {
+				fmt.Fprintf(&b, "| %d | `%s` | `%s` | `%s` | %d | %d | %d | %s | %s | %s |\n",
+					hotspot.RiskScore, hotspotDisplayName(hotspot), hotspot.Module, hotspot.File, hotspot.LOC,
+					hotspot.Complexity, hotspot.FanIn, hotspotTestCoveredLabel(hotspot),
+					hotspotExecutedLabel(hotspot), hotspotCoverageLabel(hotspot))
+			}
+		} else {
+			b.WriteString("\n## Top Hotspots (max 10)\n\n| Risk | Name | Module | File | LOC | Complexity | Fan-in |\n|---:|---|---|---|---:|---:|---:|\n")
+			for _, hotspot := range out.TopHotspots {
+				fmt.Fprintf(&b, "| %d | `%s` | `%s` | `%s` | %d | %d | %d |\n",
+					hotspot.RiskScore, hotspotDisplayName(hotspot), hotspot.Module, hotspot.File, hotspot.LOC, hotspot.Complexity, hotspot.FanIn)
+			}
 		}
 	}
+	writeCompactCoverageWarnings(&b, out.CoverageWarnings)
 	writePayloadFooter(&b, out.Truncated, out.TotalCount, out.Hint)
 	return b.String()
 }

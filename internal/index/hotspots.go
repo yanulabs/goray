@@ -17,6 +17,27 @@ type HotspotOptions struct {
 	IncludeGenerated bool
 	TrackedOnly      bool
 	UntestedOnly     bool
+	// Executed filters functions by executed coverage when a cover profile is
+	// loaded (true = executed at least once, false = never executed).
+	Executed *bool
+	// ExecutedOnly and UnexecutedOnly are shorthand filters for Executed.
+	ExecutedOnly   bool
+	UnexecutedOnly bool
+}
+
+func (opts HotspotOptions) executedFilter() *bool {
+	if opts.Executed != nil {
+		return opts.Executed
+	}
+	if opts.ExecutedOnly && !opts.UnexecutedOnly {
+		value := true
+		return &value
+	}
+	if opts.UnexecutedOnly && !opts.ExecutedOnly {
+		value := false
+		return &value
+	}
+	return nil
 }
 
 func (opts HotspotOptions) selected(module string, generated, untracked bool) bool {
@@ -62,10 +83,15 @@ type Hotspot struct {
 	FanIn           int    `json:"fan_in"`
 	RiskScore       int    `json:"risk_score"`
 	TestCovered     *bool  `json:"test_covered,omitempty"`
-	Fields          int    `json:"fields,omitempty"`
-	Methods         int    `json:"methods,omitempty"`
-	Generated       bool   `json:"generated,omitempty"`
-	Untracked       bool   `json:"untracked,omitempty"`
+	// CoveragePct and Executed are populated only when a Go cover profile is
+	// loaded. Pointers preserve explicit false/0 values while omitting the
+	// fields entirely for no-profile output.
+	CoveragePct *float64 `json:"coverage_pct,omitempty"`
+	Executed    *bool    `json:"executed,omitempty"`
+	Fields      int      `json:"fields,omitempty"`
+	Methods     int      `json:"methods,omitempty"`
+	Generated   bool     `json:"generated,omitempty"`
+	Untracked   bool     `json:"untracked,omitempty"`
 	// DirectEffects, TransitiveEffects, and Effects are additive deterministic
 	// facts for function and method hotspots. Pure functions report ["none"].
 	DirectEffects     []string `json:"direct_effects,omitempty"`
@@ -124,6 +150,7 @@ func riskScore(complexity, fanIn int) int {
 
 func (idx *Index) funcHotspots(opts HotspotOptions) []Hotspot {
 	items := make([]Hotspot, 0)
+	executedFilter := opts.executedFilter()
 	for _, sym := range idx.Symbols {
 		if sym.Kind != "func" && sym.Kind != "method" {
 			continue
@@ -135,12 +162,28 @@ func (idx *Index) funcHotspots(opts HotspotOptions) []Hotspot {
 		if opts.UntestedOnly && covered {
 			continue
 		}
+		var coveragePct *float64
+		var executed *bool
+		if idx.Coverage != nil {
+			cov, _ := idx.CoverageForSymbol(sym.ID)
+			pct := cov.CoveragePct
+			exec := cov.Executed
+			coveragePct = &pct
+			executed = &exec
+		}
+		if executedFilter != nil {
+			isExecuted := executed != nil && *executed
+			if isExecuted != *executedFilter {
+				continue
+			}
+		}
 		fanIn := len(idx.Callers[sym.ID])
 		items = append(items, Hotspot{
 			ID: sym.ID, CanonicalID: sym.CanonicalID(), Name: sym.Name, RecvType: sym.RecvType, Kind: sym.Kind,
 			File: sym.File, Line: sym.Line, Module: sym.ModuleArea,
 			LOC: sym.LOC, Complexity: sym.Cyclomatic, FanIn: fanIn,
 			RiskScore: riskScore(sym.Cyclomatic, fanIn), TestCovered: &covered,
+			CoveragePct: coveragePct, Executed: executed,
 			Generated: sym.Generated, Untracked: sym.Untracked,
 		})
 	}
@@ -241,6 +284,17 @@ func (idx *Index) typeHotspots(opts HotspotOptions) []Hotspot {
 }
 
 func sortHotspots(items []Hotspot, sortBy string) {
+	if sortBy == "coverage" || sortBy == "coverage_pct" {
+		sort.Slice(items, func(i, j int) bool {
+			left := coverageSortValue(items[i])
+			right := coverageSortValue(items[j])
+			if left != right {
+				return left < right
+			}
+			return items[i].ID < items[j].ID
+		})
+		return
+	}
 	score := func(item Hotspot) int {
 		switch sortBy {
 		case "complexity":
@@ -259,4 +313,11 @@ func sortHotspots(items []Hotspot, sortBy string) {
 		}
 		return items[i].ID < items[j].ID
 	})
+}
+
+func coverageSortValue(item Hotspot) float64 {
+	if item.CoveragePct != nil {
+		return *item.CoveragePct
+	}
+	return 0
 }

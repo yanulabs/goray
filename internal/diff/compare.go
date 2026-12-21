@@ -205,7 +205,8 @@ func compareHotspots(base, head *index.Index) Hotspots {
 	headHotspots := complexFunctions(head)
 	baseHotspots := complexFunctions(base)
 	for id, after := range headHotspots {
-		if head.TestCovered[id] {
+		headCovered := hotspotCovered(head, id)
+		if headCovered {
 			continue
 		}
 		before, existed := baseHotspots[id]
@@ -218,7 +219,7 @@ func compareHotspots(base, head *index.Index) Hotspots {
 		// Improvements (lower CC/LOC with tests still present) must pass the
 		// gate. Regressions and newly lost test coverage must not.
 		regressed := deltaCC > 0 || deltaLOC > 0
-		coverageLost := before.TestCovered && !head.TestCovered[id]
+		coverageLost := hotspotCovered(base, id) && !headCovered
 		if !regressed && !coverageLost {
 			continue
 		}
@@ -373,10 +374,12 @@ func complexFunctions(idx *index.Index) map[string]Hotspot {
 		if sym.IsTest || (sym.Kind != "func" && sym.Kind != "method") || sym.Cyclomatic < 10 {
 			continue
 		}
-		out[id] = Hotspot{
+		item := Hotspot{
 			ID: id, Name: sym.Name, File: sym.File, Line: sym.Line, Module: sym.ModuleArea,
 			AfterCC: sym.Cyclomatic, AfterLOC: sym.LOC, TestCovered: idx.TestCovered[id],
 		}
+		item.CoveragePct, item.Executed = hotspotCoverage(idx, id)
+		out[id] = item
 	}
 	return out
 }
@@ -387,11 +390,34 @@ func untestedHotspotCount(idx *index.Index) int {
 		if sym.IsTest || (sym.Kind != "func" && sym.Kind != "method") || sym.Cyclomatic < 10 {
 			continue
 		}
-		if !idx.TestCovered[id] {
+		if !hotspotCovered(idx, id) {
 			count++
 		}
 	}
 	return count
+}
+
+// hotspotCovered reports whether a hotspot counts as tested: executed
+// coverage when a profile is loaded, otherwise static test reachability.
+func hotspotCovered(idx *index.Index, id string) bool {
+	if idx == nil {
+		return false
+	}
+	if idx.HasCoverage() {
+		cov, _ := idx.CoverageForSymbol(id)
+		return cov.Executed
+	}
+	return idx.TestCovered[id]
+}
+
+func hotspotCoverage(idx *index.Index, id string) (*float64, *bool) {
+	if idx == nil || !idx.HasCoverage() {
+		return nil, nil
+	}
+	cov, _ := idx.CoverageForSymbol(id)
+	pct := cov.CoveragePct
+	executed := cov.Executed
+	return &pct, &executed
 }
 
 func deadSet(items []*index.Symbol) map[string]DeadItem {

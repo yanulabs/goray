@@ -40,6 +40,7 @@ Environment:
   GORAY_PORT_FILE     write the chosen report URL and PID to a file
   GORAY_READ_ONLY     remove command-executing and state-changing MCP tools
   GORAY_BUILD_TAGS    Go build tags (comma- or space-separated)
+  GORAY_COVERPROFILE  Go cover profile for executed statement coverage
   GORAY_SUMMARY_TTL   summary retention TTL (default: 720h; never disables)
   GORAY_SUMMARY_CAPACITY  max unreferenced summaries (default: 50000; 0 disables)
   GORAY_MCP_HTTP      serve MCP over streamable HTTP at host:port (default: off)
@@ -92,6 +93,8 @@ Flags:
   --tags <list>        Go build tags (env GORAY_BUILD_TAGS)
   --goos <os>          Target GOOS for indexing (default: host; env GORAY_GOOS)
   --goarch <arch>      Target GOARCH for indexing (default: host; env GORAY_GOARCH)
+  --coverprofile <file>  Go cover profile for executed statement coverage
+                      (env GORAY_COVERPROFILE; relative paths also try the project root)
   --summary-ttl <d>    Summary retention TTL or "never" (default: 720h; env GORAY_SUMMARY_TTL)
   --summary-capacity <n>  Unreferenced summary limit; 0 disables (default: 50000; env GORAY_SUMMARY_CAPACITY)
   --workspace          Index all modules in the active go.work
@@ -149,6 +152,8 @@ Flags:
   --tags <list>     Go build tags (comma- or space-separated; env GORAY_BUILD_TAGS)
   --goos <os>       Target GOOS for indexing (default: host; env GORAY_GOOS)
   --goarch <arch>   Target GOARCH for indexing (default: host; env GORAY_GOARCH)
+  --coverprofile <file>  Go cover profile for executed statement coverage
+                    (env GORAY_COVERPROFILE)
   --timeout <dur>   Indexing timeout (default: none; 0 disables)
   --workspace       Index all modules in the active go.work
   --module <name>   Scope to one module area (md/json: module page; dot/mermaid:
@@ -261,6 +266,8 @@ Flags:
   --tags <list>  Go build tags (comma- or space-separated; env GORAY_BUILD_TAGS)
   --goos <os>    Target GOOS for indexing (default: host; env GORAY_GOOS)
   --goarch <arch> Target GOARCH for indexing (default: host; env GORAY_GOARCH)
+  --coverprofile <file>  Go cover profile for executed statement coverage
+                 (env GORAY_COVERPROFILE)
   --timeout <dur> Indexing timeout (default: none; 0 disables)
   --workspace    Index all modules in the active go.work
   --partial      Index packages that load when others fail (default: false)
@@ -308,6 +315,8 @@ Flags:
   --tags <list>       Go build tags (comma- or space-separated)
   --goos <os>         Target GOOS for indexing both sides (default: host; env GORAY_GOOS)
   --goarch <arch>     Target GOARCH for indexing both sides (default: host; env GORAY_GOARCH)
+  --coverprofile <file>  Go cover profile for executed coverage on the head side
+                      (env GORAY_COVERPROFILE; used by untested_hotspots)
   --workspace         Index all modules in the active go.work
   --partial           Compare partial indexes instead of failing on broken packages (default: false)
   -h, --help          Show this help

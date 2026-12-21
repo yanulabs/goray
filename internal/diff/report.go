@@ -31,6 +31,9 @@ type Report struct {
 	// failed to load. ExcludedPackages lists the omitted production packages.
 	Partial          bool     `json:"partial,omitempty"`
 	ExcludedPackages []string `json:"excluded_packages,omitempty"`
+	// CoverageWarnings lists non-fatal cover profile warnings when executed
+	// coverage was supplied to the diff.
+	CoverageWarnings []string `json:"coverage_warnings,omitempty"`
 }
 
 // Counters reports package, file, LOC, symbol, module-edge, and hotspot totals.
@@ -86,19 +89,23 @@ type Hotspots struct {
 
 // Hotspot is one complexity/test-coverage delta.
 type Hotspot struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	File         string `json:"file"`
-	Line         int    `json:"line"`
-	Module       string `json:"module"`
-	BeforeLOC    int    `json:"before_loc,omitempty"`
-	AfterLOC     int    `json:"after_loc"`
-	BeforeCC     int    `json:"before_complexity,omitempty"`
-	AfterCC      int    `json:"after_complexity"`
-	DeltaLOC     int    `json:"delta_loc"`
-	DeltaCC      int    `json:"delta_complexity"`
-	TestCovered  bool   `json:"test_covered"`
-	CoverageLost bool   `json:"coverage_lost,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	File        string `json:"file"`
+	Line        int    `json:"line"`
+	Module      string `json:"module"`
+	BeforeLOC   int    `json:"before_loc,omitempty"`
+	AfterLOC    int    `json:"after_loc"`
+	BeforeCC    int    `json:"before_complexity,omitempty"`
+	AfterCC     int    `json:"after_complexity"`
+	DeltaLOC    int    `json:"delta_loc"`
+	DeltaCC     int    `json:"delta_complexity"`
+	TestCovered bool   `json:"test_covered"`
+	// CoveragePct and Executed are populated only when a Go cover profile was
+	// supplied to the diff. TestCovered remains static test reachability.
+	CoveragePct  *float64 `json:"coverage_pct,omitempty"`
+	Executed     *bool    `json:"executed,omitempty"`
+	CoverageLost bool     `json:"coverage_lost,omitempty"`
 }
 
 // DeadCode reports newly dead and newly removed dead symbols.

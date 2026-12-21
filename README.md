@@ -185,7 +185,8 @@ goray <command> [flags] [path]
 ```sh
 goray serve [path] [--db <path>] [--log-level off|error|info] \
   [--port <n>] [--port-range <n>] [--strict-port] [--host <addr>] \
-  [--port-file <path>] [--tags <list>] [--workspace] [--retain-packages] \
+  [--port-file <path>] [--tags <list>] [--goos <os>] [--goarch <arch>] \
+  [--coverprofile <file>] [--workspace] [--retain-packages] \
   [--partial] [--summary-ttl <duration|never>] [--summary-capacity <n>] \
   [--open] [--report-switch] [--no-watch] \
   [--read-only] [--enable-tools <list>] [--disable-tools <list>] [--allowed-roots <paths>] \
@@ -202,6 +203,7 @@ goray serve [path] [--db <path>] [--log-level off|error|info] \
 * `--port-file <path>` — write the chosen URL and PID to a file and remove it on clean shutdown (env `GORAY_PORT_FILE`). Useful for following a moved port from the Vite dev proxy.
 * `--tags <list>` — Go build tags, comma- or space-separated (env `GORAY_BUILD_TAGS`).
 * `--goos <os>` / `--goarch <arch>` — target platform for indexing (default: host; env `GORAY_GOOS`/`GORAY_GOARCH`). Platform-suffixed files (`x_windows.go`) are indexed for the requested target on any host; working databases are keyed by the normalized (GOOS, GOARCH, tags) set, with the host target keeping the historical path. Also accepted by `index`, `export`, `diff`, and `db`; MCP diff tools reuse the server target, and `project_info` reports `goos`/`goarch`.
+* `--coverprofile <file>` — ingest a Go cover profile (`go test -coverprofile` output) to add executed statement coverage to hotspots, reports, and the `untested_hotspots` gate (env `GORAY_COVERPROFILE`). Without it, coverage behavior is unchanged and only static `test_covered` is reported. See [Static vs executed test coverage](#static-vs-executed-test-coverage).
 * `--workspace` — index every module in the active `go.work` as one semantic graph.
 * `--summary-ttl <value>` — summary retention TTL as a Go duration or `never` (default: `720h`; env `GORAY_SUMMARY_TTL`). `0` also disables age-based eviction.
 * `--summary-capacity <n>` — maximum unreferenced summaries retained; `0` disables capacity eviction (default: `50000`; env `GORAY_SUMMARY_CAPACITY`).
@@ -261,13 +263,15 @@ Server-side restrictions are opt-in and leave the default behavior unchanged. `-
 ### `export`
 
 ```sh
-goray export <html|md|dot|json|mermaid> [path] [-o <file>] [--db <path>] [--tags <list>] [--goos <os>] [--goarch <arch>] [--timeout <duration>] [--workspace] [--module <name>|--package <path>] [--open]
+goray export <html|md|dot|json|mermaid> [path] [-o <file>] [--db <path>] [--tags <list>] [--goos <os>] [--goarch <arch>] [--coverprofile <file>] [--timeout <duration>] [--workspace] [--module <name>|--package <path>] [--open]
 
 ```
 
 * `-o, --out <file>` — write to a file instead of `stdout`.
 * `--db <path>` — SQLite cache path used to enrich `html`/`md` exports with cached summaries.
 * `--tags <list>` / `--workspace` — same build-tag and `go.work` semantics as `serve`/`index`.
+* `--goos <os>` / `--goarch <arch>` — target platform for indexing (default: host; env `GORAY_GOOS`/`GORAY_GOARCH`).
+* `--coverprofile <file>` — include executed coverage (`coverage_pct`, `executed`) on exported symbol rows and hotspots where applicable (env `GORAY_COVERPROFILE`); missing or stale profiles warn on stderr.
 * `--timeout <duration>` — indexing deadline (for example `10m`). The default is no timeout; `0` also disables it.
 * `--module <name>` / `--package <path>` — scope non-HTML exports (mutually exclusive): `md`/`json` render the module page (for `--package`, its owning module); `dot`/`mermaid` render a package subgraph (all module packages, or the package plus its transitive intra-module dependencies for `--package`).
 * `--open` — open the generated report in the default browser (`html` only). Without `-o`, writes to `$TMPDIR/goray-<repo-slug>-report.html` and prints the path to `stderr`.
@@ -429,13 +433,17 @@ invalidate old cache keys.
 ### `index`
 
 ```sh
-goray index [path] [--db <path>] [--tags <list>] [--timeout <duration>] [--workspace] [--partial] [--json]
+goray index [path] [--db <path>] [--tags <list>] [--goos <os>] [--goarch <arch>] [--coverprofile <file>] [--timeout <duration>] [--workspace] [--partial] [--json]
 ```
 
 Builds the semantic index exactly once and syncs `working_symbols` and
 `working_edges` to SQLite. It does not start fsnotify, the MCP stdio server, or
 the local report UI. `--timeout <duration>` bounds the build (for example
-`10m`); the default is no timeout, and `0` also disables it.
+`10m`); the default is no timeout, and `0` also disables it. `--coverprofile
+<file>` (or `GORAY_COVERPROFILE`) additionally ingests executed statement
+coverage and reports a `Cover:` line plus the `coverage_profile`,
+`coverage_mode`, and `coverage_warnings` JSON fields; profile problems print a
+warning and never fail the build.
 
 ```sh
 goray index
@@ -444,9 +452,11 @@ goray index --db :memory: .
 ```
 
 `--json` emits a single object with `root`, `module_path`, `module_paths`,
-`build_tags`, `workspace`, `partial`, `excluded_packages`, `build_mode`,
-`db_path`, `summary_db_path`, `packages`, `files`, `symbols`, `edges`,
-`eligible`, `synced`, `coverage_percent`, `warnings`, and `duration_ms`.
+`build_tags`, `goos`, `goarch`, `workspace`, `partial`, `excluded_packages`,
+`build_mode`, `db_path`, `summary_db_path`, `packages`, `files`, `symbols`,
+`edges`, `eligible`, `synced`, `coverage_percent`, `warnings`,
+`coverage_profile`, `coverage_mode`, `coverage_warnings`, and `duration_ms`.
+The three coverage fields are additive and omitted when no profile is used.
 
 Build tags accept comma- or space-separated values and `GORAY_BUILD_TAGS`.
 Normalized tag sets get a distinct working DB (order-independent), so
@@ -469,7 +479,7 @@ state, print warnings to stderr, and exit `0` in both modes.
 ### `diff`
 
 ```sh
-goray diff [base-ref|base..head] [path] [--head <ref>] [--format md|json|sarif] [--fail-on <gates>] [--config <file>] [-o <file>] [--timeout <duration>] [--tags <list>] [--goos <os>] [--goarch <arch>] [--workspace] [--partial]
+goray diff [base-ref|base..head] [path] [--head <ref>] [--format md|json|sarif] [--fail-on <gates>] [--config <file>] [-o <file>] [--timeout <duration>] [--tags <list>] [--goos <os>] [--goarch <arch>] [--coverprofile <file>] [--workspace] [--partial]
 ```
 
 Indexes the working tree against a temporary detached git worktree of
@@ -485,6 +495,15 @@ Indexes the working tree against a temporary detached git worktree of
 * new and resolved `.goray.yml` architecture layering violations, each with the
   exact importing `file:line`;
 * package, file, LOC, symbol, cross-module edge, and untested-hotspot counters.
+
+`--coverprofile <file>` (or `GORAY_COVERPROFILE`) attaches executed statement
+coverage to the head side of the comparison. `untested_hotspots` then treats a
+complex function as tested only when the profile observed at least one executed
+statement (in addition to new hotspots, deltas from static test-covered base
+functions to unexecuted head functions are reported as `coverage_lost`).
+Without a profile the gate uses static test reachability exactly as before.
+Hotspot entries add `coverage_pct` and `executed` when coverage is loaded, and
+profile warnings appear in `coverage_warnings` and on stderr.
 
 `base..head` (or `base-ref --head <ref>`) compares two committed revisions.
 Both revisions are indexed in detached temporary worktrees, and the working
@@ -522,6 +541,7 @@ goray diff v0.3.0 --head v0.4.0
 goray diff origin/main . --format json -o diff.json
 goray diff main --timeout 5m
 goray diff main --format sarif --fail-on cycles,dead_code,breaking_api,undocumented_api,untested_hotspots,layering -o goray.sarif
+goray diff main --coverprofile cover.out --fail-on untested_hotspots
 ```
 
 With `--format sarif`, the report is emitted as SARIF 2.1.0 (one result per
@@ -726,18 +746,52 @@ and module overview) includes generated exports in coverage. Percentages are
 rounded to one decimal place and are `0` when a package or module has no
 exported symbols.
 
+### Static vs executed test coverage
+
+`test_covered` is computed statically: goray walks the type-checked call graph
+from `*_test.go` functions and marks production functions that are reachable.
+This works without running tests, but a statically reachable function can still
+never execute (branches, skipped paths, mocks, or tests filtered by build tags).
+
+Supplying `--coverprofile <file>` (or `GORAY_COVERPROFILE`) on `serve`,
+`index`, `export`, or `diff` adds executed statement coverage parsed from Go
+cover profile output (`mode: set`, `count`, or `atomic`). Profile blocks are
+merged across files/packages and mapped onto indexed function line ranges, then
+exposed alongside the unchanged static field:
+
+* `coverage_pct` — executed statement percentage for the function (`0` when no
+  block matched or every matched block had count `0`);
+* `executed` — true only when the profile observed at least one executed block
+  for the function (false for a statically reachable function with count `0`);
+* `test_covered` — the existing static reachability flag, unchanged.
+
+Without a profile, output is identical and `coverage_pct`/`executed` are
+omitted. Missing, unreadable, malformed, or stale profiles (unknown files or
+unmatched function line ranges) never fail the command; they produce clear
+warnings (stderr for CLIs, `coverage_warnings` in JSON/MCP responses,
+`project_info.coverage_warnings` for serve) and fall back gracefully. MCP
+`get_hotspots` and `get_architecture_diff` accept a per-call `coverprofile`
+argument (string or array) that overrides the server-configured profile.
+
+`get_hotspots` supports `sort_by=coverage` (lowest coverage first; also accepts
+`coverage_pct`), `executed=true|false`, `executed_only`, and `unexecuted_only`.
+The legacy `untested_only` filter remains static test unreachability. When a
+profile is supplied to `diff` or `get_architecture_diff`, the
+`untested_hotspots` gate evaluates executed coverage instead of static
+reachability.
+
 ### Architecture and dependencies
 
 | Tool | Purpose |
 | --- | --- |
 | `project_info` | Index state, module path, working and summary DB paths, watcher status (`watching`, `watch_error`, `last_rebuild_at`), active serve policy (`read_only`, `enabled_tools`/`disabled_tools`, `allowed_roots`), last summary GC result, symbol counts, load errors |
 | `get_diagnostics` | Structured `package`/`file`/`line`/`col`/`kind`/`message` compile diagnostics with `include_tests` and `package` filters; production errors keep the last healthy snapshot |
-| `get_codebase_map` | Compact module scorecard with generated, untracked, and `doc_coverage` rollups (`exported`, `documented`, `undocumented`, `coverage_percent`), cached module summaries, cross-module edge counts, cycles, large files, top hotspots, pagination metadata; `detail`, `summary_only`, `top_modules`, `sort_by`, `tracked_only` (`md`/`json`/`dot`/`mermaid`) |
-| `get_module_overview` | Compact package rollups with per-package `doc_coverage`, dependency edges, large files, top hotspots, and the cached module summary with `include_generated`; `detail=full` for the legacy projection (`md`/`json`) |
+| `get_codebase_map` | Compact module scorecard with generated, untracked, and `doc_coverage` rollups (`exported`, `documented`, `undocumented`, `coverage_percent`), cached module summaries, cross-module edge counts, cycles, large files, top hotspots (with optional `coverprofile` executed coverage), pagination metadata; `detail`, `summary_only`, `top_modules`, `sort_by`, `tracked_only` (`md`/`json`/`dot`/`mermaid`) |
+| `get_module_overview` | Compact package rollups with per-package `doc_coverage`, dependency edges, large files, top hotspots with optional `coverprofile` executed coverage, and the cached module summary with `include_generated`; `detail=full` for the legacy projection (`md`/`json`) |
 | `get_dependency_graph` | Package BFS dependency graph and fan-in/fan-out ranking (`json`/`mermaid`/`dot`) |
 | `explain_dependency` | Exact imports, `file:line` symbol usages, blank/dot imports, enclosing callers, and counters behind a module/package edge |
 | `get_external_dependencies` | go.mod/go.work direct and indirect requirements with import counts and fan-in, exact `file:line` external symbol usages and enclosing callers, direct/transitive usage and declared-but-unused flags, indirect-imported-directly detection, optional stdlib, pagination, and vulnerable-symbol reachability |
-| `get_architecture_diff` | Deterministic architecture diff against `base_ref` (default `HEAD`) and either the live working tree or an optional `head_ref` commit, including newly added `undocumented_api` exports and optional `fail_on` gates including `layering` and `config`; reuses the live working-tree snapshot unless `head_ref` is set, and returns CLI-identical JSON |
+| `get_architecture_diff` | Deterministic architecture diff against `base_ref` (default `HEAD`) and either the live working tree or an optional `head_ref` commit, including newly added `undocumented_api` exports, optional `fail_on` gates including `layering` and `config`, and optional `coverprofile` executed coverage for `untested_hotspots`; reuses the live working-tree snapshot unless `head_ref` is set, and returns CLI-identical JSON |
 | `get_architecture_rules` | Validates and evaluates `.goray.yml` layering rules: named package/module layers, deny/allow dependency edges, and optional test-only-import rejection; returns every current violation with exact importing `file:line` (`format`, `config`, plus per-call `root_dir`/`workspace`) |
 
 ### Symbols, calls, and impact
@@ -757,7 +811,7 @@ exported symbols.
 | `get_change_impact` | Changed symbols for `base_ref` or the working tree, with bounded callers, implementations, exported/breaking API flags, concrete reaching tests, covering test packages, and untested changes; reuses the live snapshot and matches `goray impact --format json` |
 | `get_dead_code` | Dead functions/methods (unreferenced by default; `mode=unreachable` for reachability, `kinds` for type/var/const/field candidates) with closed-world, interface, generated, module, and grouped filters |
 | `get_symbol_cycles` | Intra-package symbol cycles (strongly connected components of mutually dependent types/functions) plus per-package cohesion rollups; `package_prefix`/`module`, `min_size`, test/generated inclusion, and component `limit` filters |
-| `get_hotspots` | Rank funcs/files/types by risk, complexity, LOC, or fan-in; static test reachability and module/generated/untracked filters |
+| `get_hotspots` | Rank funcs/files/types by risk, complexity, LOC, fan-in, or lowest executed coverage; static test reachability, optional `coverprofile`, `coverage_pct`/`executed` fields, `executed`/`executed_only`/`unexecuted_only` filters, and module/generated/untracked filters |
 | `get_function_body` | Source body, LOC, and cyclomatic complexity for funcs, methods, and type declarations; batched `symbol_ids` (max 10) and optional doc comments |
 
 Test reachability is retained at build time as a per-test symbol set behind `test_covered`. Each walk is capped at 5,000 nodes and each test records at most 2,000 production symbols; impact results cap concrete tests at 200. On this repository that mapping currently holds about 725 tests and 175k links (roughly 2.8 MiB of string headers plus map buckets). Test-to-symbol queries are map lookups; symbol-to-test queries are one bounded reverse walk. `get_tests_for` and `get_impact_analysis` paginate or truncate with explicit `truncated`/`tests_to_run_truncated` flags.

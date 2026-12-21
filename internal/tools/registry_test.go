@@ -155,7 +155,8 @@ func TestSkillDocCoversAllRegisteredTools(t *testing.T) {
 		"`include_generated`", "`offset`", "`generated_omitted`",
 		"`documented`", "`doc_coverage`",
 		"`returned`", "`next_offset`", "`symbol_ids`", "`include_doc`",
-		"`root_dir`", "`tests_to_run`",
+		"`root_dir`", "`tests_to_run`", "`coverprofile`", "`coverage_pct`",
+		"`executed`", "`executed_only`", "`unexecuted_only`",
 	} {
 		if !strings.Contains(doc, required) {
 			t.Errorf("SKILL.md is missing critical parameter %s", required)

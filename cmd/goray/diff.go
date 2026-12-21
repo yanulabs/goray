@@ -19,25 +19,26 @@ import (
 var diffValueFlags = map[string]bool{
 	"format": true, "fail-on": true, "tags": true, "head": true,
 	"o": true, "out": true, "timeout": true, "config": true,
-	"goos": true, "goarch": true,
+	"goos": true, "goarch": true, "coverprofile": true,
 }
 
 const defaultDiffTimeout = 2 * time.Minute
 
 type diffOptions struct {
-	baseRef    string
-	headRef    string
-	path       string
-	format     string
-	failOn     []string
-	tags       string
-	goos       string
-	goarch     string
-	out        string
-	timeout    time.Duration
-	workspace  bool
-	partial    bool
-	configPath string
+	baseRef      string
+	headRef      string
+	path         string
+	format       string
+	failOn       []string
+	tags         string
+	goos         string
+	goarch       string
+	coverProfile string
+	out          string
+	timeout      time.Duration
+	workspace    bool
+	partial      bool
+	configPath   string
 }
 
 func parseDiffArgs(args []string) (diffOptions, error) {
@@ -51,6 +52,7 @@ func parseDiffArgs(args []string) (diffOptions, error) {
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
 	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS for indexing both sides (default: host; env GORAY_GOOS)")
 	fs.StringVar(&opts.goarch, "goarch", os.Getenv("GORAY_GOARCH"), "target GOARCH for indexing both sides (default: host; env GORAY_GOARCH)")
+	fs.StringVar(&opts.coverProfile, "coverprofile", os.Getenv("GORAY_COVERPROFILE"), "Go cover profile for executed coverage on the head side (env GORAY_COVERPROFILE)")
 	fs.StringVar(&opts.headRef, "head", "", "git revision for the head side (two-commit diff)")
 	fs.StringVar(&opts.out, "o", "", "output file (atomic replace)")
 	fs.StringVar(&opts.out, "out", "", "output file (atomic replace)")
@@ -212,16 +214,17 @@ func buildDiff(opts diffOptions, stderr io.Writer) (diff.Report, error) {
 // be canceled.
 func buildDiffContext(ctx context.Context, opts diffOptions, stderr io.Writer) (diff.Report, error) {
 	report, err := diff.BuildContext(ctx, diff.Options{
-		BaseRef:    opts.baseRef,
-		HeadRef:    opts.headRef,
-		Path:       opts.path,
-		Tags:       buildTags(opts.tags),
-		GOOS:       opts.goos,
-		GOARCH:     opts.goarch,
-		Workspace:  opts.workspace,
-		FailOn:     opts.failOn,
-		Partial:    opts.partial,
-		ConfigPath: opts.configPath,
+		BaseRef:      opts.baseRef,
+		HeadRef:      opts.headRef,
+		Path:         opts.path,
+		Tags:         buildTags(opts.tags),
+		GOOS:         opts.goos,
+		GOARCH:       opts.goarch,
+		Workspace:    opts.workspace,
+		FailOn:       opts.failOn,
+		Partial:      opts.partial,
+		ConfigPath:   opts.configPath,
+		CoverProfile: opts.coverProfile,
 	})
 	if err != nil {
 		var usage *diff.UsageError
@@ -229,6 +232,11 @@ func buildDiffContext(ctx context.Context, opts diffOptions, stderr io.Writer) (
 			return diff.Report{}, usagef("%s", usage.Message)
 		}
 		return diff.Report{}, err
+	}
+	if stderr != nil {
+		for _, warning := range report.CoverageWarnings {
+			_, _ = fmt.Fprintf(stderr, "warning: %s\n", warning)
+		}
 	}
 	if stderr != nil {
 		_, _ = fmt.Fprintf(stderr, "goray diff: base %s (%d symbols) -> %s (%d symbols)\n",

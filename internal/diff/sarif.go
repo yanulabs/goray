@@ -157,7 +157,14 @@ func reportSARIFResults(report Report) []sarifResult {
 		add("goray/dead_code", fmt.Sprintf("newly dead code: %s (%s)", item.ID, item.Kind), item.File, item.Line)
 	}
 	for _, item := range report.Hotspots.New {
-		add("goray/untested_hotspots", fmt.Sprintf("new untested hotspot %s (complexity %d, %d LOC, test-covered=%v)", item.ID, item.AfterCC, item.AfterLOC, item.TestCovered), item.File, item.Line)
+		message := fmt.Sprintf("new untested hotspot %s (complexity %d, %d LOC, test-covered=%v)", item.ID, item.AfterCC, item.AfterLOC, item.TestCovered)
+		if item.Executed != nil {
+			message += fmt.Sprintf(" executed=%t", *item.Executed)
+		}
+		if item.CoveragePct != nil {
+			message += fmt.Sprintf(" coverage_pct=%.1f", *item.CoveragePct)
+		}
+		add("goray/untested_hotspots", message, item.File, item.Line)
 	}
 	for _, violation := range report.Layering.New {
 		message := violation.Message
