@@ -87,7 +87,7 @@ The report UI exposes the active root, workspace flag, index state, and a `not w
 | `get_hotspots` | `target` (`func` default, `file`, `type`), `sort_by` (`risk` default, `complexity`, `loc`, `fan_in`), `untested_only`, `module`, `exclude_modules`, `min_complexity`, `min_loc`, `tracked_only`, `include_generated`, `limit` (max `100`). `partial`/`excluded_packages` flag incomplete test-reachability ranking. |
 | `get_function_body` | `symbol_id` (single) or `symbol_ids` (batch array, max 10), `include_doc` (default `false`), `max_chars` (batch budget, default `40000`). Exact source with line numbers, LOC, and cyclomatic complexity for functions, methods, and type/struct/interface declarations. Batch output returns `bodies` and `truncated_ids`; single `symbol_id` output stays plain text. |
 | `list_stale_summaries` | `kind`, `module`, `package`, `limit`, plus stale filters. Excludes `synced`, `not_eligible`, and dead symbols by default. |
-| `get_summary_context` | `symbol_id` (single) or `symbol_ids` (required array, max 25), `max_chars` (default `40000`). PREPARES RAW CONTEXT FOR WRITING/UPDATING SUMMARIES, not for reading cached summaries. Returns contexts, hashes, schema, `not_eligible` parent package/module IDs, and `truncated_ids`. |
+| `get_summary_context` | `symbol_id` (single) or `symbol_ids` (required array, max 25), `max_chars` (default `40000`). PREPARES RAW CONTEXT FOR WRITING/UPDATING SUMMARIES, not for reading cached summaries. Returns contexts, hashes, schema, `not_eligible` parent package/module IDs, `truncated_ids`, and — for stale or advisory contexts — `stale_reasons` entries with `reason` (`signature`, `behavior`, `implementation_set`, `content`, `self_changed`, `deps_changed`), `severity` (`high`/`low`), `dependency_id`, `dependency_kind`, `edge_kind`, optional `member`, and `detail`. |
 | `upsert_summaries` | `items` (required array of `symbol_id`, `summary`, `expected_self_hash`, `expected_dep_hash`), `model_id`. Use hashes returned by `get_summary_context`. |
 | `get_summary_coverage` | `module` (optional; accepts `mod:<name>`). Coverage totals and grouped counts. |
 | `get_diagnostics` | `package` (optional package path, relative package path, or module name), `include_tests` (default `true`). Returns structured `diagnostics` (`package`, `file`, `line`, `col`, `kind` = `list`/`parse`/`type`, `message`, `is_test`), `counts_by_kind`, `index_state`, `partial`, `excluded_packages`, and `last_healthy_snapshot`. Production compile errors keep the last healthy index snapshot available; partial builds list exclusion reasons; test-only errors are captured on successful builds. |
@@ -145,7 +145,7 @@ The server never generates prose. The client generates summaries.
    ```json
    {"symbol_ids":["sym:...","sym:..."],"max_chars":40000}
    ```
-   Responses include `contexts` and `truncated_ids`. Fetch truncated IDs later. The first requested context is always returned. Func/method contexts also include `suggested_side_effects` (v2 enum, `["none"]` when pure), `inferred_effects`, and `suggested_concurrency` from the deterministic call graph.
+   Responses include `contexts` and `truncated_ids`. Fetch truncated IDs later. The first requested context is always returned. Func/method contexts also include `suggested_side_effects` (v2 enum, `["none"]` when pure), `inferred_effects`, and `suggested_concurrency` from the deterministic call graph. Stale contexts include `reason`, `deps_changed`, `changed_dependencies`, and machine-readable `stale_reasons` (each with `reason`, `severity`, `dependency_id`/`dependency_kind`, `edge_kind`, optional `member`, and `detail`); `implementation_set` reasons are low-severity advisories and do not make a symbol stale.
 3. Build the summary using the exact `schema` returned for that symbol kind. Do not add fields. Copy `suggested_side_effects` unless source inspection proves a narrower set; unexplained omissions trigger warnings.
    Function/method:
    ```json
@@ -186,9 +186,9 @@ The server never generates prose. The client generates summaries.
 
 ## Staleness rules
 
-- `synced`: exact content hash hit.
-- `soft_stale`: code unchanged, dependencies or children changed. The previous summary is returned with `deps_changed` and `changed_dependencies`.
-- `hard_stale`: self changed; use the previous summary only as a baseline.
+- `synced`: exact content hash hit. May still carry low-severity advisory `stale_reasons` (for example `implementation_set` after adding/removing an interface implementation) without changing `sync_state`.
+- `soft_stale`: code unchanged, dependency signatures/types, callee behavior/effects, or children changed. The previous summary is returned with `deps_changed`, `changed_dependencies`, and `stale_reasons` (`signature`, `behavior`, `content`, or fallback `deps_changed`). Prompt version `v3` hashes callee effect fingerprints and interface method signatures, so callee behavior changes propagate while interface implementation churn is reported only as a low-severity `implementation_set` marker.
+- `hard_stale`: self changed; use the previous summary only as a baseline. `stale_reasons` includes `self_changed` and any changed dependency components.
 - `missing`: never summarized.
 - `not_eligible`: do not summarize. Use `source` from the context.
 

@@ -1,6 +1,7 @@
 package index
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/token"
 	"sort"
@@ -279,34 +280,205 @@ func (s *summaryBuild) computeHashes() {
 	for id, decl := range s.decls {
 		sigByID[id] = decl.sym.SigHash
 	}
+	behaviorByID := s.behaviorFingerprints()
 	for _, decl := range s.decls {
-		decl.sym.DepHash = s.declarationDepHash(decl, sigByID)
+		deps := s.declarationDependencies(decl, sigByID, behaviorByID)
+		decl.sym.DepHash = hashSorted(manifestHashLines(deps))
+		decl.sym.DepManifest = marshalManifest(deps)
 		decl.sym.ContentHash = contentHash(decl.sym.SelfHash, decl.sym.DepHash)
 	}
 }
 
-func (s *summaryBuild) declarationDepHash(decl *summaryDecl, sigByID map[string]string) string {
-	lines := make([]string, 0)
+// summaryBehaviorDepth bounds the callee behavior propagation used in
+// dependency hashes. It matches the default transitive effect depth.
+const summaryBehaviorDepth = EffectDefaultDepth
+
+// behaviorFingerprints computes deterministic effect-set fingerprints for
+// every function/method reachable through direct and function-value edges.
+// Interface dispatch edges are intentionally excluded: an interface call site
+// is hashed by its method signature, and implementation-set changes are
+// reported as low-severity markers instead of staling every caller.
+func (s *summaryBuild) behaviorFingerprints() map[string]string {
+	sets := map[string]map[string]struct{}{}
+	for id, evidence := range s.b.idx.DirectEffects {
+		set := sets[id]
+		if set == nil {
+			set = map[string]struct{}{}
+			sets[id] = set
+		}
+		for _, ev := range evidence {
+			if ev.Effect != "" && ev.Effect != EffectNone {
+				set[ev.Effect] = struct{}{}
+			}
+		}
+	}
+	for depth := 0; depth < summaryBehaviorDepth; depth++ {
+		changed := false
+		for caller, callees := range s.b.idx.Callees {
+			set := sets[caller]
+			if set == nil {
+				set = map[string]struct{}{}
+				sets[caller] = set
+			}
+			for _, callee := range callees {
+				if edge, ok := s.b.idx.CallEdgeKinds[caller+"\x00"+callee]; ok && edge.Kind == "interface_dispatch" {
+					continue
+				}
+				for effect := range sets[callee] {
+					if _, ok := set[effect]; !ok {
+						set[effect] = struct{}{}
+						changed = true
+					}
+				}
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	out := make(map[string]string, len(sets))
+	for id, set := range sets {
+		if len(set) == 0 {
+			out[id] = EffectNone
+			continue
+		}
+		names := make([]string, 0, len(set))
+		for name := range set {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		out[id] = strings.Join(names, ",")
+	}
+	return out
+}
+
+func (s *summaryBuild) declarationDependencies(decl *summaryDecl, sigByID, behaviorByID map[string]string) []SummaryDependency {
+	deps := make([]SummaryDependency, 0)
+	seen := map[string]struct{}{}
+	add := func(dep SummaryDependency) {
+		if dep.ID == "" {
+			return
+		}
+		key := dep.ID + "\x00" + dep.EdgeKind + "\x00" + dep.Member
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		deps = append(deps, dep)
+	}
 	if decl.isType {
 		for _, methodID := range s.methodsByType[decl.existingID] {
 			if sig := sigByID[methodID]; sig != "" {
-				lines = append(lines, "method:"+methodID+":"+sig)
+				add(SummaryDependency{ID: methodID, Kind: "method", EdgeKind: "method", SignatureHash: sig})
 			}
 		}
 	} else {
-		for _, callee := range decl.calleeIDs {
-			calleeID := s.byExisting[callee]
-			if sig := sigByID[calleeID]; sig != "" {
-				lines = append(lines, "callee:"+calleeID+":"+sig)
+		for _, site := range decl.dispatchSites {
+			ifaceID := site.iface
+			if canonical := s.byExisting[site.iface]; canonical != "" {
+				ifaceID = canonical
 			}
+			implLines := make([]string, 0, len(site.impls))
+			for _, raw := range site.impls {
+				id := s.byExisting[raw]
+				if id == "" {
+					id = raw
+				}
+				implLines = append(implLines, "impl:"+id)
+			}
+			add(SummaryDependency{
+				ID: ifaceID, Kind: "interface", EdgeKind: "interface_dispatch",
+				Member: site.method, SignatureHash: site.sigHash,
+				ImplementationSetHash: hashSorted(implLines),
+			})
+		}
+		for _, callee := range decl.calleeIDs {
+			edge, hasEdge := s.b.idx.CallEdgeKinds[decl.existingID+"\x00"+callee]
+			if hasEdge && edge.Kind == "interface_dispatch" {
+				continue
+			}
+			calleeID := s.byExisting[callee]
+			sig := sigByID[calleeID]
+			if sig == "" {
+				continue
+			}
+			edgeKind := "direct"
+			if hasEdge && edge.Kind != "" {
+				edgeKind = edge.Kind
+			}
+			behavior := behaviorByID[callee]
+			if behavior == "" {
+				behavior = EffectNone
+			}
+			kind := "func"
+			if sym := s.b.idx.Symbols[callee]; sym != nil && sym.Kind != "" {
+				kind = sym.Kind
+			}
+			add(SummaryDependency{
+				ID: calleeID, Kind: kind, EdgeKind: edgeKind,
+				SignatureHash: sig, Behavior: behavior,
+			})
 		}
 	}
 	for ref := range decl.typeRefs {
 		if sig := sigByID[ref]; sig != "" {
-			lines = append(lines, "type:"+ref+":"+sig)
+			add(SummaryDependency{ID: ref, Kind: "type", EdgeKind: "type_ref", SignatureHash: sig})
 		}
 	}
-	return hashSorted(lines)
+	sortManifest(deps)
+	return deps
+}
+
+func sortManifest(deps []SummaryDependency) {
+	sort.Slice(deps, func(i, j int) bool {
+		if deps[i].ID != deps[j].ID {
+			return deps[i].ID < deps[j].ID
+		}
+		if deps[i].EdgeKind != deps[j].EdgeKind {
+			return deps[i].EdgeKind < deps[j].EdgeKind
+		}
+		if deps[i].Member != deps[j].Member {
+			return deps[i].Member < deps[j].Member
+		}
+		return deps[i].Kind < deps[j].Kind
+	})
+}
+
+func marshalManifest(deps []SummaryDependency) string {
+	if deps == nil {
+		deps = []SummaryDependency{}
+	}
+	sortManifest(deps)
+	raw, err := json.Marshal(deps)
+	if err != nil {
+		return "[]"
+	}
+	return string(raw)
+}
+
+// manifestHashLines is the single source of truth for turning dependency
+// components into the sorted lines hashed into dep_hash.
+func manifestHashLines(deps []SummaryDependency) []string {
+	lines := make([]string, 0, len(deps))
+	for _, dep := range deps {
+		switch dep.EdgeKind {
+		case "method":
+			lines = append(lines, "method:"+dep.ID+":"+dep.SignatureHash)
+		case "type_ref":
+			lines = append(lines, "type:"+dep.ID+":"+dep.SignatureHash)
+		case "interface_dispatch":
+			lines = append(lines, "dispatch:"+dep.ID+":"+dep.Member+":"+dep.SignatureHash)
+		case "child":
+			lines = append(lines, "child:"+dep.ID+":"+dep.ContentHash)
+		case "file":
+			lines = append(lines, "file:"+dep.ID+":"+dep.ContentHash)
+		case "package":
+			lines = append(lines, "pkg:"+dep.ID+":"+dep.ContentHash)
+		default:
+			lines = append(lines, "callee:"+dep.ID+":"+dep.SignatureHash+":"+dep.Behavior)
+		}
+	}
+	return lines
 }
 
 func (s *summaryBuild) rollupFiles() {
@@ -315,11 +487,15 @@ func (s *summaryBuild) rollupFiles() {
 		childrenByFile[decl.sym.ParentID] = append(childrenByFile[decl.sym.ParentID], decl.sym)
 	}
 	for id, fileRec := range s.files {
-		lines := make([]string, 0, len(childrenByFile[id]))
+		deps := make([]SummaryDependency, 0, len(childrenByFile[id]))
 		for _, child := range childrenByFile[id] {
-			lines = append(lines, "child:"+child.ID+":"+child.ContentHash)
+			deps = append(deps, SummaryDependency{
+				ID: child.ID, Kind: child.Kind, EdgeKind: "child", ContentHash: child.ContentHash,
+			})
 		}
-		fileRec.sym.DepHash = hashSorted(lines)
+		sortManifest(deps)
+		fileRec.sym.DepHash = hashSorted(manifestHashLines(deps))
+		fileRec.sym.DepManifest = marshalManifest(deps)
 		fileRec.sym.ContentHash = contentHash(fileRec.sym.SelfHash, fileRec.sym.DepHash)
 	}
 }
@@ -343,24 +519,32 @@ func (s *summaryBuild) rollupPackage(pkgRec *summaryPackage) {
 	}
 	pkgRec.sym.Doc = strings.Join(docTexts, "\n")
 	pkgRec.sym.SelfHash = hashText(strings.Join(docLines, "\n"))
-	lines := make([]string, 0, len(pkgRec.files))
+	deps := make([]SummaryDependency, 0, len(pkgRec.files))
 	for _, fileRec := range pkgRec.files {
 		if strings.HasSuffix(fileRec.sym.FilePath, "_test.go") {
 			continue
 		}
-		lines = append(lines, "file:"+fileRec.sym.ID+":"+fileRec.sym.ContentHash)
+		deps = append(deps, SummaryDependency{
+			ID: fileRec.sym.ID, Kind: "file", EdgeKind: "file", ContentHash: fileRec.sym.ContentHash,
+		})
 	}
-	pkgRec.sym.DepHash = hashSorted(lines)
+	sortManifest(deps)
+	pkgRec.sym.DepHash = hashSorted(manifestHashLines(deps))
+	pkgRec.sym.DepManifest = marshalManifest(deps)
 	pkgRec.sym.ContentHash = contentHash(pkgRec.sym.SelfHash, pkgRec.sym.DepHash)
 }
 
 func (s *summaryBuild) rollupModules() {
 	for _, modRec := range s.modules {
-		lines := make([]string, 0, len(modRec.packages))
+		deps := make([]SummaryDependency, 0, len(modRec.packages))
 		for _, pkgRec := range modRec.packages {
-			lines = append(lines, "pkg:"+pkgRec.sym.ID+":"+pkgRec.sym.ContentHash)
+			deps = append(deps, SummaryDependency{
+				ID: pkgRec.sym.ID, Kind: "package", EdgeKind: "package", ContentHash: pkgRec.sym.ContentHash,
+			})
 		}
-		modRec.sym.DepHash = hashSorted(lines)
+		sortManifest(deps)
+		modRec.sym.DepHash = hashSorted(manifestHashLines(deps))
+		modRec.sym.DepManifest = marshalManifest(deps)
 		modRec.sym.ContentHash = contentHash(modRec.sym.SelfHash, modRec.sym.DepHash)
 	}
 }
