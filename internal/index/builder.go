@@ -30,7 +30,11 @@ type builder struct {
 	ifaceMethod    map[string][]string
 	// refs owns reference indexing state and recording (extracted phase,
 	// #108; see refs.go).
-	refs            *refIndexer
+	refs *refIndexer
+	// summaryDispatch records interface dispatch sites (including sites with
+	// zero in-module implementations) so summary dependency hashes can track
+	// interface method signatures and implementation-set changes independently.
+	summaryDispatch map[string][]summaryDispatchSite
 	symbolIDs       map[types.Object]string
 	facts           map[string]fileFacts
 	testFiles       map[string]map[string]struct{}
@@ -77,6 +81,7 @@ func newBuilder(idx *Index, absRoot string) *builder {
 		modIn:                   map[string]map[string]map[string]struct{}{},
 		ifaceOwner:              map[types.Object]string{},
 		ifaceMethod:             map[string][]string{},
+		summaryDispatch:         map[string][]summaryDispatchSite{},
 		symbolIDs:               map[types.Object]string{},
 		facts:                   map[string]fileFacts{},
 		idx:                     idx,

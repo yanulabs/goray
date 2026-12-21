@@ -39,6 +39,10 @@ type SummarySymbol struct {
 	SelfHash    string
 	DepHash     string
 	ContentHash string
+	// DepManifest is the canonical JSON list of dependency components hashed
+	// into DepHash, plus advisory components such as interface implementation
+	// sets that are reported without changing staleness.
+	DepManifest string `json:"-"`
 
 	Doc        string
 	Signature  string
@@ -53,6 +57,30 @@ type SummaryEdge struct {
 	SrcID string
 	DstID string
 	Kind  string
+}
+
+// SummaryDependency is one canonical entry in a summary symbol's dependency
+// manifest. The manifest preserves enough information to explain why a cached
+// summary became stale (signature, behavior, implementation set, or content)
+// without changing the public hash format.
+type SummaryDependency struct {
+	ID                    string `json:"id"`
+	Kind                  string `json:"kind"`
+	EdgeKind              string `json:"edge_kind,omitempty"`
+	Member                string `json:"member,omitempty"`
+	SignatureHash         string `json:"signature_hash,omitempty"`
+	Behavior              string `json:"behavior,omitempty"`
+	ImplementationSetHash string `json:"implementation_set_hash,omitempty"`
+	ContentHash           string `json:"content_hash,omitempty"`
+}
+
+// summaryDispatchSite is one interface method call site retained for summary
+// dependency hashing, independent of the current implementation expansion.
+type summaryDispatchSite struct {
+	iface   string
+	method  string
+	sigHash string
+	impls   []string
 }
 
 // Get returns a summary symbol by canonical ID, or nil when absent.
@@ -85,12 +113,13 @@ func (s *Symbol) CanonicalID() string {
 }
 
 type summaryDecl struct {
-	sym        *SummarySymbol
-	existingID string
-	calleeIDs  []string
-	typeRefs   map[string]struct{}
-	recvType   string
-	isType     bool
+	sym           *SummarySymbol
+	existingID    string
+	calleeIDs     []string
+	dispatchSites []summaryDispatchSite
+	typeRefs      map[string]struct{}
+	recvType      string
+	isType        bool
 }
 
 type summaryType struct {
