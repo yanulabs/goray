@@ -35,6 +35,42 @@ archives:
       - README.md
       - CHANGELOG.md
 
+nfpms:
+  - id: linux-packages
+    package_name: goray
+    ids:
+      - goray
+    vendor: Yanu Labs
+    homepage: https://github.com/yanulabs/goray
+    maintainer: Yanu Labs <36811836+Yanujz@users.noreply.github.com>
+    description: |-
+      Deterministic Go code intelligence for Go modules
+      Static semantic indexer, MCP stdio and streamable-HTTP server, and offline
+      architecture reporter for Go modules. Uses go/packages and go/types; never
+      calls an LLM at runtime.
+    license: MIT
+    # goray is a developer tool, so use the Debian "devel" section and the
+    # conventional RPM "Development/Tools" group. Packages are optional
+    # installs. The binary is static (CGO_ENABLED=0) and pure Go, so no package
+    # format declares runtime dependencies.
+    section: devel
+    priority: optional
+    bindir: /usr/bin
+    formats:
+      - deb
+      - rpm
+      - apk
+    contents:
+      - src: LICENSE
+        dst: /usr/share/doc/goray/LICENSE
+      - src: README.md
+        dst: /usr/share/doc/goray/README.md
+      - src: CHANGELOG.md
+        dst: /usr/share/doc/goray/CHANGELOG.md
+    rpm:
+      summary: Deterministic Go code intelligence for Go modules
+      group: Development/Tools
+
 checksum:
   name_template: checksums.txt
   algorithm: sha256
