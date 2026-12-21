@@ -4,6 +4,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 )
 
 // BuildOptions controls package loading.
@@ -28,6 +29,9 @@ type BuildOptions struct {
 	// x_windows.go) are only indexed for their matching target (#113).
 	GOOS   string
 	GOARCH string
+	// ChurnWindow overrides the default 90-day git history window used for
+	// hotspot churn. Zero selects DefaultChurnWindow.
+	ChurnWindow time.Duration
 }
 
 // normalizeTarget fills unset GOOS/GOARCH from the host platform so the

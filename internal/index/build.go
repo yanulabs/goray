@@ -68,6 +68,7 @@ func buildFromPackages(ctx context.Context, absRoot string, opts BuildOptions, p
 	idx.GOOS = opts.GOOS
 	idx.GOARCH = opts.GOARCH
 	idx.Workspace = opts.Workspace
+	idx.ChurnWindow = NormalizeChurnWindow(opts.ChurnWindow)
 	if partial != nil && len(partial.excluded) > 0 {
 		idx.Partial = true
 		idx.ExcludedPackages = append([]string{}, partial.excluded...)
