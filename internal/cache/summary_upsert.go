@@ -27,16 +27,20 @@ func (c *Cache) UpsertSummaries(ctx context.Context, items []SummaryInput) ([]Up
 		return results, nil
 	}
 
-	tx, err := c.db.BeginTx(ctx, nil)
+	err = func() error {
+		c.writeMu.Lock()
+		defer c.writeMu.Unlock()
+		tx, err := c.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		if err := c.writePreparedSummaries(ctx, tx, prepared, results); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}()
 	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if err := c.writePreparedSummaries(ctx, tx, prepared, results); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	c.generation.Add(1)

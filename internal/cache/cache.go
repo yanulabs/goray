@@ -36,6 +36,11 @@ type Cache struct {
 	summarySchema string
 	split         bool
 
+	// writeMu serializes write transactions in this process while WAL readers
+	// use the connection pool concurrently. SQLite still enforces its single
+	// writer lock across processes via busy_timeout and immediate transactions.
+	writeMu sync.Mutex
+
 	rootMu sync.RWMutex
 	root   string
 
@@ -309,6 +314,7 @@ func (c *Cache) Close() error {
 		if flushErr := c.FlushTouches(context.Background()); flushErr != nil {
 			c.closeErr = flushErr
 		}
+		c.writeMu.Lock()
 		if c.path != ":memory:" {
 			if checkpointErr := checkpoint(context.Background(), c.db, "main"); checkpointErr != nil && c.closeErr == nil {
 				c.closeErr = checkpointErr
@@ -322,6 +328,7 @@ func (c *Cache) Close() error {
 		if closeErr := c.db.Close(); closeErr != nil && c.closeErr == nil {
 			c.closeErr = closeErr
 		}
+		c.writeMu.Unlock()
 	})
 	return c.closeErr
 }
@@ -351,20 +358,21 @@ func (c *Cache) FlushTouches(ctx context.Context) error {
 		return nil
 	}
 
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
+	defer func() { _ = tx.Rollback() }()
 	stmt, err := tx.PrepareContext(ctx, "UPDATE "+c.summaryTable("summary_cache")+
 		" SET last_accessed_at = ? WHERE content_hash = ? AND prompt_version = ?")
 	if err != nil {
-		_ = tx.Rollback()
 		return err
 	}
 	for key, accessed := range pending {
 		if _, err := stmt.ExecContext(ctx, formatTime(accessed), key.contentHash, key.promptVersion); err != nil {
 			_ = stmt.Close()
-			_ = tx.Rollback()
 			return err
 		}
 	}
