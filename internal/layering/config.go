@@ -16,15 +16,105 @@ import (
 )
 
 // DefaultConfigFile is the config name searched for from the indexed root up to
-// the enclosing repository root.
-const DefaultConfigFile = ".goray.yml"
+// the enclosing repository root. DefaultJSONConfigFile is checked when the YAML
+// name is absent; JSON is valid YAML, so both share one schema and parser.
+const (
+	DefaultConfigFile     = ".goray.yml"
+	DefaultJSONConfigFile = ".goray.json"
+)
 
 // MaxViolations bounds one evaluation. Total reports the untruncated count.
 const MaxViolations = 1000
 
-// Config is the minimal .goray.yml document implemented for architecture rules.
+// Config is the .goray.yml document: architecture layering rules plus optional
+// diff gates, thresholds, ignores, and baseline settings. All sections are
+// optional so rules-only and diff-only files are both valid.
 type Config struct {
-	Rules Rules `yaml:"rules" json:"rules"`
+	Rules    Rules      `yaml:"rules" json:"rules"`
+	Diff     DiffConfig `yaml:"diff,omitempty" json:"diff,omitempty"`
+	Ignore   StringList `yaml:"ignore,omitempty" json:"ignore,omitempty"`
+	Baseline string     `yaml:"baseline,omitempty" json:"baseline,omitempty"`
+}
+
+// DiffConfig holds defaults for goray diff. Explicit CLI flags and MCP
+// arguments override these values.
+type DiffConfig struct {
+	// FailOn lists the gates that fail a diff when triggered.
+	FailOn StringList `yaml:"fail_on,omitempty" json:"fail_on,omitempty"`
+	// HotspotComplexity is the minimum cyclomatic complexity for an untested
+	// function to count as a hotspot. Nil selects the default (10).
+	HotspotComplexity *int `yaml:"hotspot_complexity,omitempty" json:"hotspot_complexity,omitempty"`
+}
+
+// StringList accepts either a scalar string or a YAML/JSON sequence of
+// strings. Comma- and whitespace-separated fail_on values are split later by
+// NormalizeDiffGates; ignore globs are used verbatim.
+type StringList []string
+
+// UnmarshalYAML implements yaml.Unmarshaler for StringList.
+func (l *StringList) UnmarshalYAML(value *yaml.Node) error {
+	switch value.Kind {
+	case yaml.ScalarNode:
+		if value.Tag == "!!null" {
+			*l = nil
+			return nil
+		}
+		var item string
+		if err := value.Decode(&item); err != nil {
+			return err
+		}
+		*l = StringList{item}
+		return nil
+	case yaml.SequenceNode:
+		var items []string
+		if err := value.Decode(&items); err != nil {
+			return err
+		}
+		*l = StringList(items)
+		return nil
+	case yaml.DocumentNode, yaml.MappingNode, yaml.AliasNode:
+		return fmt.Errorf("line %d: expected a string or a list of strings", value.Line)
+	default:
+		return fmt.Errorf("line %d: expected a string or a list of strings", value.Line)
+	}
+}
+
+// DiffGateNames lists every supported diff fail_on gate in canonical order.
+var DiffGateNames = []string{
+	"cycles", "dead_code", "dead_code_unreachable", "breaking_api",
+	"undocumented_api", "untested_hotspots", "layering",
+}
+
+// ValidDiffGate reports whether gate is a supported diff fail_on gate.
+func ValidDiffGate(gate string) bool {
+	for _, name := range DiffGateNames {
+		if gate == name {
+			return true
+		}
+	}
+	return false
+}
+
+// NormalizeDiffGates accepts comma-, space-, or tab-separated gate names,
+// validates each, and collapses duplicates while preserving first-seen order.
+func NormalizeDiffGates(values []string) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	for _, value := range values {
+		for _, gate := range strings.FieldsFunc(value, func(r rune) bool {
+			return r == ',' || r == ' ' || r == '\t' || r == '\n'
+		}) {
+			if gate == "" || seen[gate] {
+				continue
+			}
+			if !ValidDiffGate(gate) {
+				return nil, fmt.Errorf("unknown fail_on gate %q (use %s)", gate, strings.Join(DiffGateNames, ", "))
+			}
+			seen[gate] = true
+			out = append(out, gate)
+		}
+	}
+	return out, nil
 }
 
 // Rules declares named layers plus allow/deny dependency rules.
@@ -55,8 +145,8 @@ func (r Rule) IncludesTest(test bool) bool {
 	return r.IncludeTests == nil || *r.IncludeTests
 }
 
-// ConfigError marks an invalid or unreadable rules config. Callers map it to a
-// usage error (exit 2).
+// ConfigError marks an invalid or unreadable config. Callers map it to a usage
+// error (exit 2).
 type ConfigError struct {
 	Path string
 	Err  error
@@ -72,9 +162,10 @@ func (e *ConfigError) Error() string {
 // Unwrap exposes the underlying parse or validation error.
 func (e *ConfigError) Unwrap() error { return e.Err }
 
-// Load resolves an explicit config path or searches for .goray.yml from root
-// upward. The boolean reports whether a config file was found. A missing
-// default config is not an error; an explicit or unreadable path is.
+// Load resolves an explicit config path or searches for .goray.yml (then
+// .goray.json) from root upward. The boolean reports whether a config file was
+// found. A missing default config is not an error; an explicit or unreadable
+// path is.
 func Load(root, explicit string) (Config, string, bool, error) {
 	if strings.TrimSpace(root) == "" {
 		root = "."
@@ -101,8 +192,9 @@ func Load(root, explicit string) (Config, string, bool, error) {
 	return cfg, path, true, nil
 }
 
-// FindConfig searches root and its parents for .goray.yml, stopping after the
-// first directory that contains a .git entry (the repository root).
+// FindConfig searches root and its parents for .goray.yml or .goray.json,
+// stopping after the first directory that contains a .git entry (the
+// repository root). In each directory .goray.yml wins over .goray.json.
 func FindConfig(root string) (string, bool) {
 	dir, err := filepath.Abs(root)
 	if err != nil {
@@ -115,9 +207,11 @@ func FindConfig(root string) (string, bool) {
 		dir = filepath.Dir(dir)
 	}
 	for {
-		candidate := filepath.Join(dir, DefaultConfigFile)
-		if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
-			return candidate, true
+		for _, name := range []string{DefaultConfigFile, DefaultJSONConfigFile} {
+			candidate := filepath.Join(dir, name)
+			if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
+				return candidate, true
+			}
 		}
 		if _, statErr := os.Stat(filepath.Join(dir, ".git")); statErr == nil {
 			return "", false
@@ -169,12 +263,19 @@ func emptyRules() Rules {
 }
 
 func (c Config) normalize() Config {
-	out := Config{Rules: Rules{
-		Layers:            make(map[string][]string, len(c.Rules.Layers)),
-		Deny:              make([]Rule, 0, len(c.Rules.Deny)),
-		Allow:             make([]Rule, 0, len(c.Rules.Allow)),
-		NoTestOnlyImports: c.Rules.NoTestOnlyImports,
-	}}
+	out := Config{
+		Rules: Rules{
+			Layers:            make(map[string][]string, len(c.Rules.Layers)),
+			Deny:              make([]Rule, 0, len(c.Rules.Deny)),
+			Allow:             make([]Rule, 0, len(c.Rules.Allow)),
+			NoTestOnlyImports: c.Rules.NoTestOnlyImports,
+		},
+		Diff: DiffConfig{
+			FailOn: make(StringList, 0, len(c.Diff.FailOn)),
+		},
+		Ignore:   make(StringList, 0, len(c.Ignore)),
+		Baseline: normalizeGlob(c.Baseline),
+	}
 	for name, globs := range c.Rules.Layers {
 		cleaned := make([]string, 0, len(globs))
 		for _, glob := range globs {
@@ -187,6 +288,18 @@ func (c Config) normalize() Config {
 	}
 	out.Rules.Deny = normalizeRules(c.Rules.Deny)
 	out.Rules.Allow = normalizeRules(c.Rules.Allow)
+	for _, value := range c.Diff.FailOn {
+		if value = strings.TrimSpace(value); value != "" {
+			out.Diff.FailOn = append(out.Diff.FailOn, value)
+		}
+	}
+	if c.Diff.HotspotComplexity != nil {
+		value := *c.Diff.HotspotComplexity
+		out.Diff.HotspotComplexity = &value
+	}
+	for _, glob := range c.Ignore {
+		out.Ignore = append(out.Ignore, normalizeGlob(glob))
+	}
 	return out
 }
 
@@ -243,6 +356,22 @@ func (c Config) validate() error {
 	for i, rule := range c.Rules.Allow {
 		if err := validateRule("allow", i, rule, c.Rules.Layers, names); err != nil {
 			return err
+		}
+	}
+	if c.Diff.HotspotComplexity != nil && *c.Diff.HotspotComplexity < 1 {
+		return fmt.Errorf("diff.hotspot_complexity must be >= 1 (got %d)", *c.Diff.HotspotComplexity)
+	}
+	if len(c.Diff.FailOn) > 0 {
+		if _, err := NormalizeDiffGates([]string(c.Diff.FailOn)); err != nil {
+			return fmt.Errorf("diff.fail_on: %w", err)
+		}
+	}
+	for i, glob := range c.Ignore {
+		if glob == "" {
+			return fmt.Errorf("ignore[%d] must not be empty", i)
+		}
+		if _, err := compileGlob(glob); err != nil {
+			return fmt.Errorf("ignore[%d] has invalid glob %q: %w", i, glob, err)
 		}
 	}
 	return nil
@@ -330,6 +459,58 @@ func compileGlob(glob string) (*regexp.Regexp, error) {
 	}
 	b.WriteString("$")
 	return regexp.Compile(b.String())
+}
+
+// GlobMatcher is a validated set of path/package globs (for example diff
+// ignore entries). Matching uses the same syntax as layer globs: * stays within
+// one path segment, ** crosses segments, and dir/** also matches dir.
+type GlobMatcher struct {
+	patterns []layerGlob
+}
+
+// NewGlobMatcher normalizes, validates, and compiles globs. Empty globs are
+// rejected so typos do not silently match nothing.
+func NewGlobMatcher(globs []string) (*GlobMatcher, error) {
+	matcher := &GlobMatcher{patterns: make([]layerGlob, 0, len(globs))}
+	for i, raw := range globs {
+		glob := normalizeGlob(raw)
+		if glob == "" {
+			return nil, fmt.Errorf("ignore[%d] must not be empty", i)
+		}
+		pattern, err := compileGlob(glob)
+		if err != nil {
+			return nil, fmt.Errorf("ignore[%d] has invalid glob %q: %w", i, glob, err)
+		}
+		matcher.patterns = append(matcher.patterns, layerGlob{text: glob, pattern: pattern})
+	}
+	return matcher, nil
+}
+
+// Match reports whether any value matches any configured glob.
+func (m *GlobMatcher) Match(values ...string) bool {
+	if m == nil || len(m.patterns) == 0 {
+		return false
+	}
+	for _, value := range values {
+		if value == "" {
+			continue
+		}
+		normalized := normalizeGlob(value)
+		for _, glob := range m.patterns {
+			if globMatches(glob.pattern, glob.text, normalized) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Len reports the number of configured globs.
+func (m *GlobMatcher) Len() int {
+	if m == nil {
+		return 0
+	}
+	return len(m.patterns)
 }
 
 // globMatches reports whether pattern matches value, including the implicit
