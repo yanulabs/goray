@@ -248,6 +248,59 @@ func TestCoverProfilePathFormsAndCopyIsolation(t *testing.T) {
 	}
 }
 
+func TestCoverProfilePathValidationAndRootResolution(t *testing.T) {
+	dir := coverFixtureModule(t)
+	line := coverLineOf(t, coverProfileFixtureSource, "return 2")
+	body := "mode: set\n" +
+		"example.com/cov/pkg/pkg.go:" + strconv.Itoa(line) + ".1," + strconv.Itoa(line) + ".9 1 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "cover.out"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Relative profile paths resolve against the indexed module root, even
+	// when the process working directory is elsewhere.
+	idx, err := BuildWithOptionsContext(context.Background(), dir, BuildOptions{CoverProfile: "cover.out"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !idx.HasCoverage() || len(idx.CoverageWarnings) != 0 {
+		t.Fatalf("relative root profile coverage=%+v warnings=%v", idx.Coverage, idx.CoverageWarnings)
+	}
+	cov, _ := idx.CoverageForSymbol("example.com/cov/pkg.StaticCoveredButNotExecuted")
+	if !cov.Executed || cov.CoveragePct != 100 {
+		t.Fatalf("relative root profile mapping = %+v", cov)
+	}
+
+	// Absolute profile paths remain accepted, including paths that need
+	// lexical cleaning.
+	cleaned := filepath.Join(dir, "pkg", "..", "cover.out")
+	idx, err = BuildWithOptionsContext(context.Background(), dir, BuildOptions{CoverProfile: cleaned})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !idx.HasCoverage() || len(idx.CoverageWarnings) != 0 {
+		t.Fatalf("absolute profile coverage=%+v warnings=%v", idx.Coverage, idx.CoverageWarnings)
+	}
+
+	// Relative traversal outside the root is rejected with a warning instead
+	// of reading arbitrary files.
+	for _, traversal := range []string{"../outside.out", "pkg/../../outside.out", ".."} {
+		t.Run(traversal, func(t *testing.T) {
+			idx, err := BuildWithOptionsContext(context.Background(), dir, BuildOptions{CoverProfile: traversal})
+			if err != nil {
+				t.Fatalf("traversal should warn, not fail build: %v", err)
+			}
+			if idx.Coverage != nil {
+				t.Fatalf("traversal loaded coverage: %+v", idx.Coverage)
+			}
+			warnings := strings.Join(idx.CoverageWarnings, " ")
+			if !strings.Contains(warnings, "invalid cover profile path") || !strings.Contains(warnings, traversal) {
+				t.Fatalf("traversal warnings = %v", idx.CoverageWarnings)
+			}
+		})
+	}
+}
+
 func TestCoverProfileWarningsMissingMalformedAndStale(t *testing.T) {
 	dir := coverFixtureModule(t)
 	missing := filepath.Join(dir, "missing.out")
