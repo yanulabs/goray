@@ -4,3 +4,7 @@ internal/render/dist/** linguist-generated=true -diff
 # Formula golden files are compared byte-for-byte after LF normalization.
 scripts/homebrew-formula/testdata/*.rb text eol=lf
 scripts/homebrew-formula/testdata/*.txt text eol=lf
+
+# The embedded skill must stay byte-for-byte identical to the repository copy.
+.opencode/skills/goray/SKILL.md text eol=lf
+internal/skill/SKILL.md text eol=lf

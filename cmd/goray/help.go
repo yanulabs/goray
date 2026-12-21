@@ -22,6 +22,9 @@ Commands:
                                Compare architecture against a git ref (CI gate)
   rules [path]                 Evaluate .goray.yml architecture layering rules
   impact [base-ref] [path]     Changed symbols, callers, and tests for a git ref
+  install <mcp|skill> [flags]  Register goray with MCP clients or install the agent skill
+  uninstall <mcp|skill> [flags]
+                               Remove goray from MCP clients or uninstall the skill
   completion <bash|zsh|fish>   Print a shell completion script
   version                      Print version and exit
   help [command]               Show help for goray or a command
@@ -62,6 +65,9 @@ Examples:
   goray rules --format json
   goray impact main
   goray impact --format json
+  goray install mcp --client claude
+  goray install mcp --client opencode,cursor --scope project
+  goray install skill --target opencode
   sqlite3 "$(goray db path)"
   goray db info
   goray db rm --dry-run
@@ -429,6 +435,155 @@ Examples:
 `)
 }
 
+func printInstallHelp(w io.Writer) {
+	_, _ = fmt.Fprint(w, `Usage:
+  goray install <mcp|skill> [flags]
+
+Commands:
+  mcp     Register the goray MCP server in one or more client configs
+  skill   Install the embedded goray agent skill
+
+Both subcommands work from an installed binary without a checkout, make, or
+Python. Use --dry-run to preview the exact file edits.
+
+Examples:
+  goray install mcp --client claude
+  goray install mcp --client opencode,cursor --scope project
+  goray install skill --target opencode
+  goray install skill --target all --mode copy
+`)
+}
+
+func printUninstallHelp(w io.Writer) {
+	_, _ = fmt.Fprint(w, `Usage:
+  goray uninstall <mcp|skill> [flags]
+
+Commands:
+  mcp     Remove the goray entry from one or more client configs
+  skill   Remove the installed goray agent skill
+
+Examples:
+  goray uninstall mcp --client claude
+  goray uninstall mcp --client all
+  goray uninstall skill --target opencode
+`)
+}
+
+func printInstallMCPHelp(w io.Writer) {
+	_, _ = fmt.Fprint(w, `Usage:
+  goray install mcp [flags]
+
+Register the goray MCP server in one or more client configuration files.
+Without --client in a terminal, an interactive target picker is shown. In a
+non-interactive shell, install defaults to opencode.
+
+Clients:
+  opencode, claude, codex, cursor, gemini, antigravity, agents
+  all, detected, installed, or a comma/space-separated list (numbers accepted)
+  A single custom config path is also accepted.
+
+Flags:
+  --client <name>    Target client, list, all, detected, installed, or path (env MCP_TARGET)
+  --target <name>    Alias for --client
+  --scope <scope>    global (default) or project (env MCP_SCOPE)
+  --name <key>       MCP server key (default goray; env MCP_NAME)
+  --cwd <path>       Antigravity working directory; replaces ${workspaceFolder} (env MCP_CWD)
+  --args <string>    Arguments passed to goray (default serve; env MCP_ARGS)
+  --config <file>    Explicit config file; bypasses target resolution (env MCP_CONFIG)
+  --format <format>  Config format for --config or a custom path: opencode, claude,
+                     codex, cursor, gemini, antigravity, agents, generic (env MCP_FORMAT)
+  --bin <path>       goray binary path to register (default current executable; env MCP_BIN)
+  --dry-run          Print the exact file edits without writing
+  -h, --help         Show this help
+
+Environment:
+  OPENCODE_CONFIG, CLAUDE_CONFIG_DIR, CODEX_HOME, XDG_CONFIG_HOME, APPDATA, USERPROFILE
+
+Examples:
+  goray install mcp --client claude
+  goray install mcp --client opencode,cursor --scope project
+  goray install mcp --client antigravity --cwd /path/to/repo
+  goray install mcp --client codex --scope project --dry-run
+  goray install mcp --config /tmp/mcp.json --format claude
+`)
+}
+
+func printUninstallMCPHelp(w io.Writer) {
+	_, _ = fmt.Fprint(w, `Usage:
+  goray uninstall mcp [flags]
+
+Remove only the goray entry from one or more MCP client configuration files.
+Accepts the same target, scope, name, and config flags as "goray install mcp".
+Without --client in a terminal, an interactive target picker is shown; in a
+non-interactive shell, installed targets are selected when any are found.
+
+Flags:
+  --client <name>    Target client, list, all, detected, installed, or path (env MCP_TARGET)
+  --target <name>    Alias for --client
+  --scope <scope>    global (default) or project (env MCP_SCOPE)
+  --name <key>       MCP server key (default goray; env MCP_NAME)
+  --config <file>    Explicit config file; bypasses target resolution (env MCP_CONFIG)
+  --format <format>  Config format for --config or a custom path (env MCP_FORMAT)
+  --dry-run          Print the exact file edits without writing
+  -h, --help         Show this help
+
+Examples:
+  goray uninstall mcp --client claude
+  goray uninstall mcp --client all
+  goray uninstall mcp --config /tmp/mcp.json --format claude --dry-run
+`)
+}
+
+func printInstallSkillHelp(w io.Writer) {
+	_, _ = fmt.Fprint(w, `Usage:
+  goray install skill [flags]
+
+Install the embedded goray agent skill for one or more clients. The skill is
+shipped inside the binary, so no checkout is required.
+
+Targets:
+  opencode, claude, codex, cursor, gemini, agents, all, detected, installed,
+  numbers, comma/space-separated lists, or a custom destination directory.
+
+Flags:
+  --target <list>   Target(s), detected, installed, all, or path (env SKILL_TARGET)
+  --dir <path>      Explicit destination base directory (env SKILL_DIR)
+  --mode <mode>     copy (default) or link (env SKILL_MODE)
+  --name <name>     Skill directory name (default goray; env SKILL_NAME)
+  --source <dir>    Source skill directory instead of the embedded copy
+  --dry-run         Print the exact file edits without writing
+  -h, --help        Show this help
+
+Examples:
+  goray install skill --target opencode
+  goray install skill --target all --mode copy
+  goray install skill --target ~/.config/opencode/skills --mode link
+  goray install skill --target claude --dry-run
+`)
+}
+
+func printUninstallSkillHelp(w io.Writer) {
+	_, _ = fmt.Fprint(w, `Usage:
+  goray uninstall skill [flags]
+
+Remove the installed goray agent skill from one or more clients. Accepts the
+same target and directory flags as "goray install skill".
+
+Flags:
+  --target <list>   Target(s), detected, installed, all, or path (env SKILL_TARGET)
+  --dir <path>      Explicit destination base directory (env SKILL_DIR)
+  --name <name>     Skill directory name (default goray; env SKILL_NAME)
+  --source <dir>    Source skill directory (skipped if it is the destination)
+  --dry-run         Print what would be removed without deleting
+  -h, --help        Show this help
+
+Examples:
+  goray uninstall skill --target opencode
+  goray uninstall skill --target all
+  goray uninstall skill --target claude --dry-run
+`)
+}
+
 func runHelp(args []string, stdout io.Writer) error {
 	if len(args) == 0 || wantsHelp(args, nil) {
 		printRootHelp(stdout)
@@ -452,6 +607,10 @@ func runHelp(args []string, stdout io.Writer) error {
 		printRulesHelp(stdout)
 	case "impact":
 		printImpactHelp(stdout)
+	case "install":
+		printInstallHelp(stdout)
+	case "uninstall":
+		printUninstallHelp(stdout)
 	case "completion":
 		printCompletionHelp(stdout)
 	case "version":

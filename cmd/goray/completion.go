@@ -47,6 +47,14 @@ var completionCommands = []completionCommand{
 		"format", "files", "depth", "caller-limit", "limit", "offset",
 		"tags", "workspace", "partial", "help",
 	}},
+	{name: "install", flags: []string{
+		"client", "target", "scope", "name", "cwd", "args", "config",
+		"format", "bin", "command", "dir", "mode", "source", "dry-run", "help",
+	}},
+	{name: "uninstall", flags: []string{
+		"client", "target", "scope", "name", "cwd", "args", "config",
+		"format", "bin", "command", "dir", "mode", "source", "dry-run", "help",
+	}},
 	{name: "version", flags: []string{"short", "json", "help"}},
 	{name: "completion", flags: []string{"help"}},
 	{name: "help", flags: []string{}},
