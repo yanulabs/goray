@@ -429,3 +429,148 @@ func TestGetArchitectureDiffRejectsUnknownGate(t *testing.T) {
 		t.Fatalf("gate validation = %q, failed=%v", text, failed)
 	}
 }
+
+func TestGetArchitectureDiffHonorsConfigGatesThresholdAndOverrides(t *testing.T) {
+	root := setupArchRepo(t)
+	modifyArchRepo(t, root)
+	writeArchFile(t, root, ".goray.yml", `diff:
+  fail_on: [cycles, untested_hotspots]
+  hotspot_complexity: 20
+`)
+	live := buildArchIndex(t, root)
+	tool := toolMap(t, live)["get_architecture_diff"]
+
+	report := decodeArchReport(t, mustRunTool(t, tool, map[string]any{"base_ref": "HEAD"}))
+	if len(report.Failed) != 1 || report.Failed[0] != diff.GateCycles {
+		t.Fatalf("config gates = %v, want [cycles]", report.Failed)
+	}
+	if len(report.Hotspots.New) != 0 {
+		t.Fatalf("config threshold 20 not honored: %+v", report.Hotspots.New)
+	}
+
+	// Explicit fail_on overrides config gates but keeps the config threshold.
+	report = decodeArchReport(t, mustRunTool(t, tool, map[string]any{
+		"base_ref": "HEAD",
+		"fail_on":  "untested_hotspots",
+	}))
+	if len(report.Failed) != 0 || len(report.Hotspots.New) != 0 {
+		t.Fatalf("fail_on override = failed %v hotspots %+v", report.Failed, report.Hotspots.New)
+	}
+
+	// Explicit empty fail_on clears config gates too.
+	report = decodeArchReport(t, mustRunTool(t, tool, map[string]any{
+		"base_ref": "HEAD",
+		"fail_on":  []any{},
+	}))
+	if len(report.Failed) != 0 {
+		t.Fatalf("empty fail_on override = %v", report.Failed)
+	}
+}
+
+func TestGetArchitectureDiffConfigWithLayeringRulesAndDiffSettings(t *testing.T) {
+	root := setupArchRepo(t)
+	modifyArchRepo(t, root)
+	writeArchFile(t, root, ".goray.yml", `rules:
+  layers:
+    alpha: ["modules/alpha/**"]
+    beta: ["modules/beta/**"]
+  deny:
+    - name: beta-no-alpha
+      from: beta
+      to: alpha
+diff:
+  fail_on: [layering]
+`)
+	live := buildArchIndex(t, root)
+	tool := toolMap(t, live)["get_architecture_diff"]
+	report := decodeArchReport(t, mustRunTool(t, tool, map[string]any{"base_ref": "HEAD"}))
+	if !report.Layering.Configured {
+		t.Fatalf("layering rules not loaded from combined config: %+v", report.Layering)
+	}
+	if len(report.Failed) != 1 || report.Failed[0] != diff.GateLayering {
+		t.Fatalf("combined config failed gates = %v, want [layering]", report.Failed)
+	}
+	if len(report.Layering.New) != 1 || report.Layering.New[0].Rule != "beta-no-alpha" {
+		t.Fatalf("layering new violations = %+v", report.Layering.New)
+	}
+}
+
+func TestGetArchitectureDiffConfigIgnoreAndBaseline(t *testing.T) {
+	root := setupArchRepo(t)
+	modifyArchRepo(t, root)
+	writeArchFile(t, root, ".goray.yml", `diff:
+  fail_on: [cycles, dead_code, breaking_api, untested_hotspots]
+ignore:
+  - "internal/dead/**"
+baseline: baselines/known.json
+`)
+	if _, err := diff.BuildContext(context.Background(), diff.Options{
+		BaseRef:       "HEAD",
+		Path:          root,
+		WriteBaseline: true,
+	}); err != nil {
+		t.Fatalf("write baseline: %v", err)
+	}
+	live := buildArchIndex(t, root)
+	tool := toolMap(t, live)["get_architecture_diff"]
+	report := decodeArchReport(t, mustRunTool(t, tool, map[string]any{"base_ref": "HEAD"}))
+	if len(report.Failed) != 0 {
+		t.Fatalf("baselined/ignored findings triggered gates: %v", report.Failed)
+	}
+	if report.BaselinePath != "baselines/known.json" || report.BaselinedFindings == 0 || report.IgnoredFindings == 0 {
+		t.Fatalf("baseline metadata = path %q baselined %d ignored %d", report.BaselinePath, report.BaselinedFindings, report.IgnoredFindings)
+	}
+	if len(report.Dead.New) != 0 || len(report.Cycles.New) != 0 || len(report.API.Removed) != 0 || len(report.Hotspots.New) != 0 {
+		t.Fatalf("baselined/ignored findings still reported: %+v", report)
+	}
+
+	// New findings outside ignore/baseline still trigger gates over MCP.
+	writeArchFile(t, root, "internal/fresh/fresh.go", "package fresh\n\nfunc Unused() {}\n")
+	live = buildArchIndex(t, root)
+	tool = toolMap(t, live)["get_architecture_diff"]
+	report = decodeArchReport(t, mustRunTool(t, tool, map[string]any{"base_ref": "HEAD"}))
+	if len(report.Failed) != 1 || report.Failed[0] != diff.GateDeadCode {
+		t.Fatalf("new finding failed gates = %v, want [dead_code]", report.Failed)
+	}
+	if len(report.Dead.New) != 1 || report.Dead.New[0].Name != "Unused" {
+		t.Fatalf("new dead finding = %+v", report.Dead.New)
+	}
+}
+
+func TestGetArchitectureDiffHeadRefHonorsConfig(t *testing.T) {
+	root := setupArchRepo(t)
+	baseCommit := gitArchRun(t, root, "rev-parse", "HEAD")
+	modifyArchRepo(t, root)
+	writeArchFile(t, root, ".goray.yml", `diff:
+  fail_on: [cycles, untested_hotspots]
+  hotspot_complexity: 20
+ignore:
+  - "internal/dead/**"
+`)
+	gitArchRun(t, root, "add", "-A")
+	gitArchRun(t, root, "commit", "-q", "-m", "head with config")
+	headCommit := gitArchRun(t, root, "rev-parse", "HEAD")
+	live := buildArchIndex(t, root)
+	tool := toolMap(t, live)["get_architecture_diff"]
+	report := decodeArchReport(t, mustRunTool(t, tool, map[string]any{
+		"base_ref": baseCommit,
+		"head_ref": headCommit,
+	}))
+	if len(report.Failed) != 1 || report.Failed[0] != diff.GateCycles {
+		t.Fatalf("ref config failed gates = %v, want [cycles]", report.Failed)
+	}
+	if len(report.Hotspots.New) != 0 || len(report.Dead.New) != 0 || report.IgnoredFindings == 0 {
+		t.Fatalf("ref config threshold/ignore = hotspots %+v dead %+v ignored %d", report.Hotspots.New, report.Dead.New, report.IgnoredFindings)
+	}
+	assertNoLeakedWorktrees(t, root)
+}
+
+func TestGetArchitectureDiffRejectsInvalidConfigWithBadKey(t *testing.T) {
+	root := setupArchRepo(t)
+	writeArchFile(t, root, ".goray.yml", "diff:\n  fail_on: [cycles, nope]\n")
+	tool := toolMap(t, buildArchIndex(t, root))["get_architecture_diff"]
+	text, failed := tool.Run(context.Background(), map[string]any{"base_ref": "HEAD"})
+	if !failed || !strings.Contains(text, "architecture_diff_failed") || !strings.Contains(text, "diff.fail_on") || !strings.Contains(text, "nope") {
+		t.Fatalf("invalid config result = %q, failed=%v", text, failed)
+	}
+}
