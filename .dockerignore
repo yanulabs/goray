@@ -1,0 +1,38 @@
+# Version control and CI metadata
+.git
+.gitignore
+.gitattributes
+.github
+.editorconfig
+
+# Local tooling, caches, and worktrees
+.opencode
+.cocoindex_code
+.idea
+.vscode
+.env
+/worktrees/
+/.worktrees/
+/goray
+
+# Build outputs, frontend sources, and dependencies
+/bin/
+/dist/
+/web/
+node_modules/
+**/node_modules/
+
+# Test, coverage, and database artifacts
+*.test
+*.out
+coverage.*
+*.coverprofile
+profile.cov
+*.db
+*.db-shm
+*.db-wal
+
+# OS and Python noise
+.DS_Store
+__pycache__/
+*.pyc
