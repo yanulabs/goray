@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	toml "github.com/pelletier/go-toml/v2"
+
 	"github.com/yanulabs/goray/internal/skill"
 )
 
@@ -29,6 +31,15 @@ func isolateInstallEnv(t *testing.T) (string, string) {
 	}
 	t.Setenv("PATH", "")
 	return home, configHome
+}
+
+func testBinPath(t *testing.T) string {
+	t.Helper()
+	name := "goray"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(t.TempDir(), name)
 }
 
 func readJSONFile(t *testing.T, path string) map[string]any {
@@ -54,9 +65,10 @@ func readFileText(t *testing.T, path string) string {
 }
 
 func TestInstallMCPClaudeLifecycle(t *testing.T) {
+	binPath := testBinPath(t)
 	home, _ := isolateInstallEnv(t)
 	configPath := filepath.Join(home, ".claude.json")
-	code, stdout, stderr := runDirect(t, "install", "mcp", "--client", "claude", "--bin", "/usr/local/bin/goray")
+	code, stdout, stderr := runDirect(t, "install", "mcp", "--client", "claude", "--bin", binPath)
 	if code != 0 {
 		t.Fatalf("install exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -66,11 +78,11 @@ func TestInstallMCPClaudeLifecycle(t *testing.T) {
 	data := readJSONFile(t, configPath)
 	servers := data["mcpServers"].(map[string]any)
 	entry := servers["goray"].(map[string]any)
-	if entry["type"] != "stdio" || entry["command"] != "/usr/local/bin/goray" {
+	if entry["type"] != "stdio" || entry["command"] != binPath {
 		t.Fatalf("entry = %v", entry)
 	}
 	first := readFileText(t, configPath)
-	code, _, stderr = runDirect(t, "install", "mcp", "--client", "claude", "--bin", "/usr/local/bin/goray")
+	code, _, stderr = runDirect(t, "install", "mcp", "--client", "claude", "--bin", binPath)
 	if code != 0 {
 		t.Fatalf("second install exit=%d stderr=%q", code, stderr)
 	}
@@ -92,9 +104,10 @@ func TestInstallMCPClaudeLifecycle(t *testing.T) {
 }
 
 func TestInstallMCPDryRunMatchesWrite(t *testing.T) {
+	binPath := testBinPath(t)
 	home, _ := isolateInstallEnv(t)
 	configPath := filepath.Join(home, ".claude.json")
-	code, stdout, stderr := runDirect(t, "install", "mcp", "--client", "claude", "--bin", "/usr/local/bin/goray", "--dry-run")
+	code, stdout, stderr := runDirect(t, "install", "mcp", "--client", "claude", "--bin", binPath, "--dry-run")
 	if code != 0 {
 		t.Fatalf("dry-run exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -104,7 +117,7 @@ func TestInstallMCPDryRunMatchesWrite(t *testing.T) {
 	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
 		t.Fatalf("dry-run created %s: %v", configPath, err)
 	}
-	code, _, stderr = runDirect(t, "install", "mcp", "--client", "claude", "--bin", "/usr/local/bin/goray")
+	code, _, stderr = runDirect(t, "install", "mcp", "--client", "claude", "--bin", binPath)
 	if code != 0 {
 		t.Fatalf("install exit=%d stderr=%q", code, stderr)
 	}
@@ -125,11 +138,12 @@ func TestInstallMCPDryRunMatchesWrite(t *testing.T) {
 }
 
 func TestInstallMCPProjectOpenCode(t *testing.T) {
+	binPath := testBinPath(t)
 	_, _ = isolateInstallEnv(t)
 	project := t.TempDir()
 	t.Chdir(project)
 	configPath := filepath.Join(project, "opencode.json")
-	code, stdout, stderr := runDirect(t, "install", "mcp", "--client", "opencode", "--scope", "project", "--bin", "/usr/local/bin/goray", "--dry-run")
+	code, stdout, stderr := runDirect(t, "install", "mcp", "--client", "opencode", "--scope", "project", "--bin", binPath, "--dry-run")
 	if code != 0 {
 		t.Fatalf("dry-run exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -139,7 +153,7 @@ func TestInstallMCPProjectOpenCode(t *testing.T) {
 	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
 		t.Fatalf("dry-run created project config: %v", err)
 	}
-	code, _, stderr = runDirect(t, "install", "mcp", "--client", "opencode", "--scope", "project", "--bin", "/usr/local/bin/goray")
+	code, _, stderr = runDirect(t, "install", "mcp", "--client", "opencode", "--scope", "project", "--bin", binPath)
 	if code != 0 {
 		t.Fatalf("install exit=%d stderr=%q", code, stderr)
 	}
@@ -155,7 +169,7 @@ func TestInstallMCPProjectOpenCode(t *testing.T) {
 		t.Fatalf("entry = %v", entry)
 	}
 	command := entry["command"].([]any)
-	if len(command) != 2 || command[0] != "/usr/local/bin/goray" || command[1] != "serve" {
+	if len(command) != 2 || command[0] != binPath || command[1] != "serve" {
 		t.Fatalf("command = %v", command)
 	}
 	code, _, stderr = runDirect(t, "uninstall", "mcp", "--client", "opencode", "--scope", "project")
@@ -172,10 +186,11 @@ func TestInstallMCPProjectOpenCode(t *testing.T) {
 }
 
 func TestInstallMCPConfigAndFormatAliases(t *testing.T) {
+	binPath := testBinPath(t)
 	_, _ = isolateInstallEnv(t)
 	dir := t.TempDir()
 	custom := filepath.Join(dir, "custom.json")
-	code, stdout, stderr := runDirect(t, "install", "mcp", "--config", custom, "--format", "claude", "--bin", "/usr/local/bin/goray")
+	code, stdout, stderr := runDirect(t, "install", "mcp", "--config", custom, "--format", "claude", "--bin", binPath)
 	if code != 0 {
 		t.Fatalf("config install exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -185,7 +200,7 @@ func TestInstallMCPConfigAndFormatAliases(t *testing.T) {
 		t.Fatalf("entry = %v", entry)
 	}
 	inferred := filepath.Join(dir, ".mcp.json")
-	code, _, stderr = runDirect(t, "install", "mcp", "--config", inferred, "--bin", "/usr/local/bin/goray")
+	code, _, stderr = runDirect(t, "install", "mcp", "--config", inferred, "--bin", binPath)
 	if code != 0 {
 		t.Fatalf("inferred config install exit=%d stderr=%q", code, stderr)
 	}
@@ -195,7 +210,7 @@ func TestInstallMCPConfigAndFormatAliases(t *testing.T) {
 		t.Fatalf("inferred claude entry = %v", entry)
 	}
 	pathTarget := filepath.Join(dir, "cursor-path.json")
-	code, _, stderr = runDirect(t, "install", "mcp", "--client", pathTarget, "--format", "cursor", "--bin", "/usr/local/bin/goray")
+	code, _, stderr = runDirect(t, "install", "mcp", "--client", pathTarget, "--format", "cursor", "--bin", binPath)
 	if code != 0 {
 		t.Fatalf("path target install exit=%d stderr=%q", code, stderr)
 	}
@@ -207,9 +222,10 @@ func TestInstallMCPConfigAndFormatAliases(t *testing.T) {
 }
 
 func TestInstallMCPAntigravityCLI(t *testing.T) {
+	binPath := testBinPath(t)
 	home, _ := isolateInstallEnv(t)
 	configPath := filepath.Join(home, ".gemini", "config", "mcp_config.json")
-	code, stdout, stderr := runDirect(t, "install", "mcp", "--client", "antigravity", "--bin", "/usr/local/bin/goray")
+	code, stdout, stderr := runDirect(t, "install", "mcp", "--client", "antigravity", "--bin", binPath)
 	if code != 0 {
 		t.Fatalf("install exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -226,7 +242,7 @@ func TestInstallMCPAntigravityCLI(t *testing.T) {
 		t.Fatalf("unexpected cwd: %v", entry)
 	}
 	cwd := filepath.Join(t.TempDir(), "repo")
-	code, _, stderr = runDirect(t, "install", "mcp", "--client", "antigravity", "--bin", "/usr/local/bin/goray", "--cwd", cwd)
+	code, _, stderr = runDirect(t, "install", "mcp", "--client", "antigravity", "--bin", binPath, "--cwd", cwd)
 	if code != 0 {
 		t.Fatalf("install with cwd exit=%d stderr=%q", code, stderr)
 	}
@@ -242,11 +258,12 @@ func TestInstallMCPAntigravityCLI(t *testing.T) {
 }
 
 func TestInstallMCPCodexProjectTrust(t *testing.T) {
+	binPath := testBinPath(t)
 	_, _ = isolateInstallEnv(t)
 	project := t.TempDir()
 	t.Chdir(project)
 	configPath := filepath.Join(project, ".codex", "config.toml")
-	code, stdout, stderr := runDirect(t, "install", "mcp", "--client", "codex", "--scope", "project", "--bin", "/usr/local/bin/goray", "--dry-run")
+	code, stdout, stderr := runDirect(t, "install", "mcp", "--client", "codex", "--scope", "project", "--bin", binPath, "--dry-run")
 	if code != 0 {
 		t.Fatalf("dry-run exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -256,13 +273,24 @@ func TestInstallMCPCodexProjectTrust(t *testing.T) {
 	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
 		t.Fatalf("dry-run created codex config: %v", err)
 	}
-	code, stdout, stderr = runDirect(t, "install", "mcp", "--client", "codex", "--scope", "project", "--bin", "/usr/local/bin/goray")
+	code, stdout, stderr = runDirect(t, "install", "mcp", "--client", "codex", "--scope", "project", "--bin", binPath)
 	if code != 0 || !strings.Contains(stdout, "trust") {
 		t.Fatalf("install exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 	text := readFileText(t, configPath)
-	if !strings.Contains(text, `[mcp_servers."goray"]`) || !strings.Contains(text, `command = "/usr/local/bin/goray"`) {
-		t.Fatalf("codex config:\n%s", text)
+	if !strings.Contains(text, `[mcp_servers."goray"]`) {
+		t.Fatalf("codex config missing table:\n%s", text)
+	}
+	var decoded struct {
+		MCPServers map[string]struct {
+			Command string `toml:"command"`
+		} `toml:"mcp_servers"`
+	}
+	if err := toml.Unmarshal([]byte(text), &decoded); err != nil {
+		t.Fatalf("invalid codex TOML: %v\n%s", err, text)
+	}
+	if got := decoded.MCPServers["goray"].Command; got != binPath {
+		t.Fatalf("codex command = %q, want %q", got, binPath)
 	}
 	code, _, stderr = runDirect(t, "uninstall", "mcp", "--client", "codex", "--scope", "project")
 	if code != 0 {
@@ -274,11 +302,12 @@ func TestInstallMCPCodexProjectTrust(t *testing.T) {
 }
 
 func TestInstallMCPDetectedAndAll(t *testing.T) {
+	binPath := testBinPath(t)
 	home, configHome := isolateInstallEnv(t)
 	if err := os.MkdirAll(filepath.Join(home, ".cursor"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	code, stdout, stderr := runDirect(t, "install", "mcp", "--client", "detected", "--bin", "/usr/local/bin/goray")
+	code, stdout, stderr := runDirect(t, "install", "mcp", "--client", "detected", "--bin", binPath)
 	if code != 0 {
 		t.Fatalf("detected install exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -288,7 +317,7 @@ func TestInstallMCPDetectedAndAll(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".claude.json")); !os.IsNotExist(err) {
 		t.Fatalf("undetected claude config was created: %v", err)
 	}
-	code, stdout, stderr = runDirect(t, "install", "mcp", "--client", "all", "--bin", "/usr/local/bin/goray")
+	code, stdout, stderr = runDirect(t, "install", "mcp", "--client", "all", "--bin", binPath)
 	if code != 0 {
 		t.Fatalf("all install exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -309,13 +338,14 @@ func TestInstallMCPDetectedAndAll(t *testing.T) {
 }
 
 func TestInstallMCPJSONCRefusalCLI(t *testing.T) {
+	binPath := testBinPath(t)
 	_, _ = isolateInstallEnv(t)
 	project := t.TempDir()
 	t.Chdir(project)
 	if err := os.WriteFile(filepath.Join(project, "opencode.jsonc"), []byte("{}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, stdout, stderr := runDirect(t, "install", "mcp", "--client", "opencode", "--scope", "project", "--bin", "/usr/local/bin/goray")
+	code, stdout, stderr := runDirect(t, "install", "mcp", "--client", "opencode", "--scope", "project", "--bin", binPath)
 	if code == 0 {
 		t.Fatalf("install beside JSONC succeeded: stdout=%q stderr=%q", stdout, stderr)
 	}
@@ -328,10 +358,11 @@ func TestInstallMCPJSONCRefusalCLI(t *testing.T) {
 }
 
 func TestInstallMCPArgsEnvAndOverrides(t *testing.T) {
+	binPath := testBinPath(t)
 	home, _ := isolateInstallEnv(t)
 	custom := filepath.Join(home, "custom-opencode.json")
 	t.Setenv("OPENCODE_CONFIG", custom)
-	code, _, stderr := runDirect(t, "install", "mcp", "--client", "opencode", "--bin", "/usr/local/bin/goray", "--args", `serve "/repo with spaces"`)
+	code, _, stderr := runDirect(t, "install", "mcp", "--client", "opencode", "--bin", binPath, "--args", `serve "/repo with spaces"`)
 	if code != 0 {
 		t.Fatalf("install exit=%d stderr=%q", code, stderr)
 	}
@@ -342,7 +373,7 @@ func TestInstallMCPArgsEnvAndOverrides(t *testing.T) {
 	}
 	codexHome := filepath.Join(home, "codex-home")
 	t.Setenv("CODEX_HOME", codexHome)
-	code, _, stderr = runDirect(t, "install", "mcp", "--client", "codex", "--bin", "/usr/local/bin/goray")
+	code, _, stderr = runDirect(t, "install", "mcp", "--client", "codex", "--bin", binPath)
 	if code != 0 {
 		t.Fatalf("codex install exit=%d stderr=%q", code, stderr)
 	}
@@ -351,7 +382,7 @@ func TestInstallMCPArgsEnvAndOverrides(t *testing.T) {
 	}
 	claudeDir := filepath.Join(home, "claude-home")
 	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
-	code, _, stderr = runDirect(t, "install", "mcp", "--client", "claude", "--bin", "/usr/local/bin/goray")
+	code, _, stderr = runDirect(t, "install", "mcp", "--client", "claude", "--bin", binPath)
 	if code != 0 {
 		t.Fatalf("claude install exit=%d stderr=%q", code, stderr)
 	}
@@ -361,7 +392,7 @@ func TestInstallMCPArgsEnvAndOverrides(t *testing.T) {
 	// Makefile-compatible environment selection.
 	t.Setenv("MCP_TARGET", "cursor")
 	t.Setenv("MCP_ARGS", "serve /pinned")
-	code, _, stderr = runDirect(t, "install", "mcp", "--bin", "/usr/local/bin/goray")
+	code, _, stderr = runDirect(t, "install", "mcp", "--bin", binPath)
 	if code != 0 {
 		t.Fatalf("env target install exit=%d stderr=%q", code, stderr)
 	}
@@ -373,9 +404,10 @@ func TestInstallMCPArgsEnvAndOverrides(t *testing.T) {
 }
 
 func TestInstallMCPNonInteractiveDefaults(t *testing.T) {
+	binPath := testBinPath(t)
 	_, configHome := isolateInstallEnv(t)
 	opencodePath := filepath.Join(configHome, "opencode", "opencode.json")
-	code, stdout, stderr := runDirect(t, "install", "mcp", "--bin", "/usr/local/bin/goray")
+	code, stdout, stderr := runDirect(t, "install", "mcp", "--bin", binPath)
 	if code != 0 {
 		t.Fatalf("default install exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -535,6 +567,7 @@ func TestInstallSkillEnvSelection(t *testing.T) {
 }
 
 func TestInstallUsageAndHelp(t *testing.T) {
+	binPath := testBinPath(t)
 	_, _ = isolateInstallEnv(t)
 	cases := []struct {
 		args []string
@@ -555,7 +588,7 @@ func TestInstallUsageAndHelp(t *testing.T) {
 		{args: []string{"install", "skill", "--target", "opencode", "--mode", "bad"}, code: 2, want: "invalid skill mode"},
 		{args: []string{"install", "skill"}, code: 2, want: "non-interactive"},
 		{args: []string{"uninstall", "skill"}, code: 2, want: "non-interactive"},
-		{args: []string{"install", "mcp", "--client", "claude", "--bin", "/usr/local/bin/goray", "--dry-run", "--help"}, code: 0, want: "Usage:"},
+		{args: []string{"install", "mcp", "--client", "claude", "--bin", binPath, "--dry-run", "--help"}, code: 0, want: "Usage:"},
 		{args: []string{"install", "--help"}, code: 0, want: "Usage:"},
 		{args: []string{"uninstall", "--help"}, code: 0, want: "Usage:"},
 		{args: []string{"help", "install"}, code: 0, want: "Usage:"},
