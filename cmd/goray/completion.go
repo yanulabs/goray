@@ -37,7 +37,8 @@ var completionCommands = []completionCommand{
 		"json", "help",
 	}},
 	{name: "diff", flags: []string{
-		"format", "fail-on", "config", "tags", "goos", "goarch", "head",
+		"format", "fail-on", "hotspot-complexity", "ignore", "baseline",
+		"write-baseline", "config", "tags", "goos", "goarch", "head",
 		"o", "out", "timeout", "workspace", "partial", "help",
 	}},
 	{name: "rules", flags: []string{

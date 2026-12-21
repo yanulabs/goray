@@ -299,9 +299,18 @@ Flags:
                             for GitHub code scanning, one result per finding)
   --fail-on <gates>   Comma-separated gates that exit 1 when triggered:
                       cycles, dead_code, dead_code_unreachable, breaking_api, undocumented_api,
-                      untested_hotspots, layering
-  --config <file>     Architecture rules config (default: .goray.yml; relative
-                      to the indexed root)
+                      untested_hotspots, layering (overrides diff.fail_on)
+  --hotspot-complexity <n>
+                      Minimum cyclomatic complexity for untested hotspots
+                      (overrides diff.hotspot_complexity; default 10)
+  --ignore <globs>    Comma-separated path/package globs excluded from
+                      findings (overrides config ignore)
+  --baseline <file>   Baseline file of accepted findings (overrides config
+                      baseline; relative to the indexed root)
+  --write-baseline    Snapshot current findings to the baseline file and exit 0
+                      (working-tree diff only)
+  --config <file>     Config file (default: .goray.yml, then .goray.json;
+                      relative to the indexed root)
   --head <ref>        Compare against this revision instead of the working tree
   -o, --out <file>    Write the report to a file with an atomic replace
   --timeout <dur>     Indexing timeout (default: 2m; 0 disables)
@@ -312,8 +321,12 @@ Flags:
   --partial           Compare partial indexes instead of failing on broken packages (default: false)
   -h, --help          Show this help
 
-The layering gate compares current .goray.yml violations with the base ref and
-fails only on newly introduced violations. Invalid rules exit 2.
+The .goray.yml (or .goray.json) file may set diff.fail_on,
+diff.hotspot_complexity, ignore globs, and a baseline file in addition to
+layering rules. Explicit flags override file values. Ignored and baselined
+findings are omitted from output and do not trigger gates. The layering gate
+compares current .goray.yml violations with the base ref and fails only on
+newly introduced violations. Invalid config or baseline files exit 2.
 
 Examples:
   goray diff
@@ -322,6 +335,8 @@ Examples:
   goray diff v0.3.0 --head v0.4.0
   goray diff origin/main . --format json -o diff.json
   goray diff main --timeout 5m --fail-on cycles,dead_code,breaking_api,undocumented_api,untested_hotspots,layering
+  goray diff --write-baseline
+  goray diff main --hotspot-complexity 15 --ignore "internal/generated/**"
 `)
 }
 
@@ -329,19 +344,21 @@ func printRulesHelp(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
   goray rules [path] [flags]
 
-Evaluate declarative architecture layering rules from .goray.yml. The config is
-searched from the indexed root upward to the enclosing git root; pass --config
-to select another file. Rules use named layers (package or module globs) and
-deny/allow package dependency edges. Violations report the exact importing
-file:line.
+Evaluate declarative architecture layering rules from .goray.yml (or
+.goray.json). The config is searched from the indexed root upward to the
+enclosing git root; pass --config to select another file. Rules use named
+layers (package or module globs) and deny/allow package dependency edges.
+Violations report the exact importing file:line. The same config may also
+contain diff.fail_on, diff.hotspot_complexity, ignore, and baseline settings
+used by "goray diff".
 
 Exit codes: 0 when the rules are valid (even with violations), 2 for an invalid
 or unreadable config or invalid layer/glob reference, 1 for indexing failures.
 Use "goray diff --fail-on layering" to fail CI only on new violations.
 
 Flags:
-  --config <file>   Rules config file relative to the indexed root
-                    (default: .goray.yml)
+  --config <file>   Config file relative to the indexed root
+                    (default: .goray.yml, then .goray.json)
   --format <md|json>  Output format (default: md)
   --tags <list>     Go build tags (comma- or space-separated)
   --goos <os>       Target GOOS for indexing (default: host; env GORAY_GOOS)

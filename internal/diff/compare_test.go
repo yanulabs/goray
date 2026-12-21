@@ -65,7 +65,7 @@ func TestCompareHotspotsFiltersCoverageAndComputesDeltas(t *testing.T) {
 		TestCovered: map[string]bool{"covered": true},
 	}
 
-	got := compareHotspots(base, head)
+	got := compareHotspots(base, head, DefaultHotspotComplexity)
 	if len(got.New) != 2 || got.New[0].ID != "new-high" || got.New[1].ID != "new-low" {
 		t.Fatalf("new hotspots = %+v", got.New)
 	}
@@ -86,7 +86,7 @@ func TestCompareHotspotsCapsDeltasAfterSorting(t *testing.T) {
 		base.Symbols[id] = &index.Symbol{ID: id, Name: id, Kind: "func", Cyclomatic: 10, LOC: 10}
 		head.Symbols[id] = &index.Symbol{ID: id, Name: id, Kind: "func", Cyclomatic: 10, LOC: 11 + i}
 	}
-	got := compareHotspots(base, head)
+	got := compareHotspots(base, head, DefaultHotspotComplexity)
 	if len(got.TopDelta) != maxDiffHotspotDeltas {
 		t.Fatalf("delta count = %d, want %d", len(got.TopDelta), maxDiffHotspotDeltas)
 	}

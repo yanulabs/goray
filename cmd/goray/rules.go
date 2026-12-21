@@ -31,7 +31,7 @@ func parseRulesArgs(args []string) (rulesOptions, error) {
 	fs := flag.NewFlagSet("rules", flag.ContinueOnError)
 	quietFlagSet(fs)
 	opts := rulesOptions{path: ".", format: "md"}
-	fs.StringVar(&opts.configPath, "config", "", "architecture rules config file (default: .goray.yml)")
+	fs.StringVar(&opts.configPath, "config", "", "config file (default: .goray.yml or .goray.json)")
 	fs.StringVar(&opts.format, "format", "md", "output format: md or json")
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
 	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS for indexing (default: host; env GORAY_GOOS)")

@@ -1,7 +1,6 @@
 package diff
 
 import (
-	"fmt"
 	"sort"
 	"strings"
 
@@ -13,10 +12,8 @@ const maxDiffHotspotDeltas = 10
 
 // Gate names accepted by --fail-on and get_architecture_diff.
 const (
-	GateCycles   = "cycles"
-	GateDeadCode = "dead_code"
-	// GateDeadCodeUnreachable gates on the Dead section computed in
-	// reachability mode (see Options/CompareWithLayeringMode).
+	GateCycles              = "cycles"
+	GateDeadCode            = "dead_code"
 	GateDeadCodeUnreachable = "dead_code_unreachable"
 	GateBreakingAPI         = "breaking_api"
 	GateUndocumentedAPI     = "undocumented_api"
@@ -24,47 +21,38 @@ const (
 	GateLayering            = "layering"
 )
 
+// DefaultHotspotComplexity is the cyclomatic complexity threshold used when
+// neither diff.hotspot_complexity nor an explicit option selects one.
+const DefaultHotspotComplexity = 10
+
 // GateNames lists every supported gate in canonical order.
-var GateNames = []string{GateCycles, GateDeadCode, GateDeadCodeUnreachable, GateBreakingAPI, GateUndocumentedAPI, GateUntestedHotspots, GateLayering}
+var GateNames = append([]string(nil), layering.DiffGateNames...)
 
 // ValidGate reports whether gate is a supported fail-on gate.
-func ValidGate(gate string) bool {
-	for _, name := range GateNames {
-		if gate == name {
-			return true
-		}
-	}
-	return false
-}
+func ValidGate(gate string) bool { return layering.ValidDiffGate(gate) }
 
 // NormalizeGates accepts strings and arrays, splitting comma- or
 // whitespace-separated values, and validates every gate. Duplicates are
 // collapsed so repeated inputs do not duplicate failed_gates.
 func NormalizeGates(values []string) ([]string, error) {
-	seen := map[string]bool{}
-	var out []string
-	for _, value := range values {
-		for _, gate := range strings.FieldsFunc(value, func(r rune) bool {
-			return r == ',' || r == ' ' || r == '\t' || r == '\n'
-		}) {
-			if gate == "" || seen[gate] {
-				continue
-			}
-			if !ValidGate(gate) {
-				return nil, fmt.Errorf("unknown fail_on gate %q (use %s)", gate, strings.Join(GateNames, ", "))
-			}
-			seen[gate] = true
-			out = append(out, gate)
-		}
-	}
-	return out, nil
+	return layering.NormalizeDiffGates(values)
+}
+
+// CompareOptions controls comparison behavior beyond the layering rules.
+type CompareOptions struct {
+	// DeadCodeMode selects reachability dead-code semantics (empty =
+	// unreferenced). See deadCodeModeFor.
+	DeadCodeMode string
+	// HotspotComplexity is the minimum cyclomatic complexity for untested
+	// hotspots; values <= 0 use DefaultHotspotComplexity.
+	HotspotComplexity int
 }
 
 // compare computes every architectural delta between base and head. The
 // returned Report has no ref metadata; BuildContext fills it in. The Dead
 // section uses the dead-code mode selected by deadMode (empty =
 // unreferenced).
-func compare(base, head *index.Index, deadMode string) Report {
+func compare(base, head *index.Index, deadMode string, hotspotComplexity int) Report {
 	return Report{
 		Summary: Counters{
 			Packages: len(head.Packages), PackagesBase: len(base.Packages),
@@ -72,12 +60,12 @@ func compare(base, head *index.Index, deadMode string) Report {
 			LOC: indexLOC(head), LOCBase: indexLOC(base),
 			Symbols: len(head.Symbols), SymbolsBase: len(base.Symbols),
 			ModuleEdges: moduleEdgeCount(head), ModuleEdgesBase: moduleEdgeCount(base),
-			UntestedHotspots: untestedHotspotCount(head),
+			UntestedHotspots: untestedHotspotCount(head, hotspotComplexity),
 		},
 		Cycles:          compareCycles(base, head),
 		API:             compareAPI(base, head),
 		UndocumentedAPI: compareUndocumentedAPI(base, head),
-		Hotspots:        compareHotspots(base, head),
+		Hotspots:        compareHotspots(base, head, hotspotComplexity),
 		Dead:            compareDeadCode(base, head, deadMode),
 	}
 }
@@ -88,7 +76,17 @@ func compare(base, head *index.Index, deadMode string) Report {
 // section. Rules are validated against the head index; the base side may
 // legitimately lack packages that a new layer targets.
 func CompareWithLayeringMode(base, head *index.Index, cfg layering.Config, configPath string, configured bool, deadMode string) (Report, error) {
-	report := compare(base, head, deadMode)
+	return CompareWithOptions(base, head, cfg, configPath, configured, CompareOptions{DeadCodeMode: deadMode})
+}
+
+// CompareWithOptions compares indexes, evaluates architecture rules, and
+// applies the configured hotspot complexity threshold.
+func CompareWithOptions(base, head *index.Index, cfg layering.Config, configPath string, configured bool, opts CompareOptions) (Report, error) {
+	threshold := opts.HotspotComplexity
+	if threshold <= 0 {
+		threshold = DefaultHotspotComplexity
+	}
+	report := compare(base, head, opts.DeadCodeMode, threshold)
 	analyzer, err := layering.New(cfg, configPath, configured)
 	if err != nil {
 		return Report{}, err
@@ -200,10 +198,10 @@ func compareUndocumentedAPI(base, head *index.Index) []APIChange {
 	return out
 }
 
-func compareHotspots(base, head *index.Index) Hotspots {
+func compareHotspots(base, head *index.Index, threshold int) Hotspots {
 	var out Hotspots
-	headHotspots := complexFunctions(head)
-	baseHotspots := complexFunctions(base)
+	headHotspots := complexFunctions(head, threshold)
+	baseHotspots := complexFunctions(base, threshold)
 	for id, after := range headHotspots {
 		if head.TestCovered[id] {
 			continue
@@ -367,10 +365,13 @@ func exportedAPI(idx *index.Index) map[string]APIChange {
 	return out
 }
 
-func complexFunctions(idx *index.Index) map[string]Hotspot {
+func complexFunctions(idx *index.Index, threshold int) map[string]Hotspot {
+	if threshold <= 0 {
+		threshold = DefaultHotspotComplexity
+	}
 	out := map[string]Hotspot{}
 	for id, sym := range idx.Symbols {
-		if sym.IsTest || (sym.Kind != "func" && sym.Kind != "method") || sym.Cyclomatic < 10 {
+		if sym.IsTest || (sym.Kind != "func" && sym.Kind != "method") || sym.Cyclomatic < threshold {
 			continue
 		}
 		out[id] = Hotspot{
@@ -381,10 +382,13 @@ func complexFunctions(idx *index.Index) map[string]Hotspot {
 	return out
 }
 
-func untestedHotspotCount(idx *index.Index) int {
+func untestedHotspotCount(idx *index.Index, threshold int) int {
+	if threshold <= 0 {
+		threshold = DefaultHotspotComplexity
+	}
 	count := 0
 	for id, sym := range idx.Symbols {
-		if sym.IsTest || (sym.Kind != "func" && sym.Kind != "method") || sym.Cyclomatic < 10 {
+		if sym.IsTest || (sym.Kind != "func" && sym.Kind != "method") || sym.Cyclomatic < threshold {
 			continue
 		}
 		if !idx.TestCovered[id] {

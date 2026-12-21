@@ -14,17 +14,17 @@ func (t *toolset) architectureDiff() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_architecture_diff",
 		Annotations: readOnlyAnnotations(),
-		Description: "Deterministic architecture diff between a git base ref and either the live working-tree snapshot or an optional head_ref commit: new module cycles, breaking exported API, new undocumented exports, newly dead code, untested complexity regressions, and new .goray.yml layering violations. Without head_ref only the base ref is indexed and the working tree reuses the in-memory index; with head_ref both revisions are indexed in temporary worktrees. JSON matches 'goray diff --format json'; format=sarif returns SARIF 2.1.0 instead. Triggered fail_on gates are returned in failed_gates on a successful query, not as a tool error.",
+		Description: "Deterministic architecture diff between a git base ref and either the live working-tree snapshot or an optional head_ref commit: new module cycles, breaking exported API, new undocumented exports, newly dead code, untested complexity regressions, and new .goray.yml layering violations. Honors .goray.yml diff.fail_on, diff.hotspot_complexity, ignore, and baseline (plus .goray.json when .goray.yml is absent); explicit fail_on overrides diff.fail_on, and ignored/baselined findings are omitted and do not trigger gates. Without head_ref only the base ref is indexed and the working tree reuses the in-memory index; with head_ref both revisions are indexed in temporary worktrees. JSON matches 'goray diff --format json'; format=sarif returns SARIF 2.1.0 instead. Triggered fail_on gates are returned in failed_gates on a successful query, not as a tool error.",
 		InputSchema: object(map[string]any{
 			"base_ref": propString("Git revision to compare against (default: HEAD)"),
 			"head_ref": propString("Optional git revision for the head side (two-commit diff); omit to compare against the live working tree"),
-			"fail_on":  propStringOrArray("Optional gate(s): cycles, dead_code, breaking_api, undocumented_api, untested_hotspots, layering"),
-			"config":   propString("Optional architecture rules config path relative to the project root (default: .goray.yml)"),
+			"fail_on":  propStringOrArray("Optional gate(s): cycles, dead_code, dead_code_unreachable, breaking_api, undocumented_api, untested_hotspots, layering (overrides diff.fail_on)"),
+			"config":   propString("Optional .goray.yml/.goray.json config path relative to the project root (default: search from the root upward)"),
 			"format":   propEnum("Output format (default: json)", "json", "sarif"),
 		}),
 		Run: func(ctx context.Context, args map[string]any) (string, bool) {
 			t := t.forCall(ctx)
-			gates, err := failOnArg(args)
+			gates, gatesSet, err := failOnArg(args)
 			if err != nil {
 				return err.Error(), true
 			}
@@ -44,6 +44,7 @@ func (t *toolset) architectureDiff() mcp.Tool {
 				GOARCH:     head.GOARCH,
 				Workspace:  head.Workspace,
 				FailOn:     gates,
+				FailOnSet:  gatesSet,
 				ConfigPath: strArg(args, "config", ""),
 			}, head)
 			if err != nil {
@@ -69,26 +70,34 @@ func (t *toolset) architectureDiff() mcp.Tool {
 }
 
 // failOnArg accepts the CLI's comma-separated string form and the MCP-friendly
-// array form, validates every gate, and collapses duplicates.
-func failOnArg(args map[string]any) ([]string, error) {
+// array form, validates every gate, and collapses duplicates. The boolean
+// reports whether fail_on was supplied at all so an explicit empty value can
+// override config diff.fail_on.
+func failOnArg(args map[string]any) ([]string, bool, error) {
+	if _, ok := args["fail_on"]; !ok {
+		return nil, false, nil
+	}
 	switch value := args["fail_on"].(type) {
 	case nil:
-		return nil, nil
+		return nil, false, nil
 	case string:
-		return diff.NormalizeGates([]string{value})
+		gates, err := diff.NormalizeGates([]string{value})
+		return gates, true, err
 	case []string:
-		return diff.NormalizeGates(value)
+		gates, err := diff.NormalizeGates(value)
+		return gates, true, err
 	case []any:
 		values := make([]string, 0, len(value))
 		for i, item := range value {
 			text, ok := item.(string)
 			if !ok || text == "" {
-				return nil, fmt.Errorf("fail_on[%d] must be a non-empty string", i)
+				return nil, true, fmt.Errorf("fail_on[%d] must be a non-empty string", i)
 			}
 			values = append(values, text)
 		}
-		return diff.NormalizeGates(values)
+		gates, err := diff.NormalizeGates(values)
+		return gates, true, err
 	default:
-		return nil, errors.New("fail_on must be a string or an array of strings")
+		return nil, true, errors.New("fail_on must be a string or an array of strings")
 	}
 }
