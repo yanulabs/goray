@@ -205,7 +205,7 @@ goray serve [path] [--db <path>] [--log-level off|error|info] \
 * `--workspace` — index every module in the active `go.work` as one semantic graph.
 * `--summary-ttl <value>` — summary retention TTL as a Go duration or `never` (default: `720h`; env `GORAY_SUMMARY_TTL`). `0` also disables age-based eviction.
 * `--summary-capacity <n>` — maximum unreferenced summaries retained; `0` disables capacity eviction (default: `50000`; env `GORAY_SUMMARY_CAPACITY`).
-* `--retain-packages` — keep type-checked ASTs for faster incremental rebuilds at the cost of substantially higher long-running memory use. By default, Goray releases these artifacts after each build and watched changes use a full rebuild.
+* `--retain-packages` — keep type-checked ASTs for faster incremental rebuilds at the cost of substantially higher long-running memory use. By default, Goray releases these artifacts after each build and watched changes use a full rebuild. When retained, package-level incremental rebuilds also scope working-cache syncs to the affected packages and cross-package derived rows instead of rewriting the whole snapshot.
 * `--partial` — publish an index built from the production packages that type-check when other packages fail (default: `true`; use `--partial=false` for strict all-or-nothing startup). Failed packages and their reverse importers are excluded, `index_state` becomes `partial`, and `project_info`/`get_diagnostics` list the exclusions. A later healthy rebuild replaces the partial snapshot and clears the warnings.
 * `--open` — open the local report URL in the default browser.
 * `--report-switch` — enable project switching from the report UI (default: enabled on loopback binds, disabled on non-loopback binds; env `GORAY_REPORT_SWITCH`). The endpoint requires a same-origin JSON `POST`.
@@ -673,10 +673,21 @@ roots while summary tables stay shared; schema v3 migrates existing working
 rows from `cache_meta.canonical_root`. `:memory:` remains per cache handle, so
 each project switch starts with an empty working database.
 
+* **Incremental working-state sync:** package-level incremental rebuilds carry
+  their affected package set and summary deltas to `Cache.Sync`. The sync only
+  writes changed rows for those packages, their module rollups, cross-package
+  derived metrics (fan-in, dead flags, eligibility), and changed edges; removed
+  affected symbols disappear while unchanged rows keep their `updated_gen`
+  watermark. Full rebuilds still replace the root snapshot, and pinned
+  databases leave other roots' working rows untouched.
 * **Concurrency:** the summary database is attached per SQLite connection with
-  WAL and a 5000 ms busy timeout. Working-state syncs never write summary
-  tables, and summary upserts/GC/LRU flushes never write working tables; no
-  transaction spans both databases.
+  WAL and a 5000 ms busy timeout. File-backed caches use a small WAL read pool
+  (four connections; `:memory:` stays single-connection) so reads such as
+  `get_summary_context` continue while a `Cache.Sync` write transaction is
+  active. Write transactions are serialized with a process lock and immediate
+  SQLite transaction mode. Working-state syncs never write summary tables, and
+  summary upserts/GC/LRU flushes never write working tables; no transaction
+  spans both databases.
 * **Canonical IDs:** line-independent identifiers (`mod:`, `pkg:`, `file:`,
   `sym:`) so cached entries survive line shifts, file moves, and branch switches.
 * **Semantic hashing:** normalized AST combined with resolved `go/types`

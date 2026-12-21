@@ -158,33 +158,38 @@ func (c *Cache) ImportSummaries(ctx context.Context, r io.Reader, opts ImportOpt
 		return summary, nil
 	}
 
-	tx, err := c.db.BeginTx(ctx, nil)
-	if err != nil {
-		return summary, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
 	insertedContentHashes := make([]string, 0, len(candidates))
-	for _, item := range candidates {
-		record := item.record
-		status, err := c.importCandidate(ctx, tx, record)
+	err := func() error {
+		c.writeMu.Lock()
+		defer c.writeMu.Unlock()
+		tx, err := c.db.BeginTx(ctx, nil)
 		if err != nil {
-			return summary, err
+			return err
 		}
-		result := &summary.Results[item.resultIndex]
-		result.Status = status.status
-		result.Error = status.message
-		switch status.status {
-		case "inserted":
-			summary.Inserted++
-			insertedContentHashes = append(insertedContentHashes, record.ContentHash)
-		case "unchanged":
-			summary.Unchanged++
-		default:
-			summary.Skipped++
+		defer func() { _ = tx.Rollback() }()
+
+		for _, item := range candidates {
+			record := item.record
+			status, err := c.importCandidate(ctx, tx, record)
+			if err != nil {
+				return err
+			}
+			result := &summary.Results[item.resultIndex]
+			result.Status = status.status
+			result.Error = status.message
+			switch status.status {
+			case "inserted":
+				summary.Inserted++
+				insertedContentHashes = append(insertedContentHashes, record.ContentHash)
+			case "unchanged":
+				summary.Unchanged++
+			default:
+				summary.Skipped++
+			}
 		}
-	}
-	if err := tx.Commit(); err != nil {
+		return tx.Commit()
+	}()
+	if err != nil {
 		return summary, err
 	}
 	c.generation.Add(1)

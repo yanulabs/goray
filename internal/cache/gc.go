@@ -282,6 +282,8 @@ func gcAge(now, accessed time.Time) int64 {
 }
 
 func (c *Cache) deleteGCRows(ctx context.Context, toDelete []gcRow, result *GCResult) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -321,6 +323,8 @@ WHERE NOT EXISTS (
 }
 
 func (c *Cache) vacuumGC(ctx context.Context) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
 	_, _ = c.db.ExecContext(ctx, "PRAGMA main.incremental_vacuum(1000)")
 	_, _ = c.db.ExecContext(ctx, "PRAGMA main.optimize")
 	if c.split {
@@ -367,6 +371,8 @@ func (c *Cache) persistGCResult(ctx context.Context, result GCResult) error {
 	if err != nil {
 		return fmt.Errorf("encode last gc result: %w", err)
 	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
 	if _, err := c.db.ExecContext(ctx, `
 INSERT INTO `+c.summaryTable("summary_meta")+` (key, value)
 VALUES (?, ?)
