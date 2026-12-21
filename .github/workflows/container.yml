@@ -1,0 +1,340 @@
+name: Container
+
+on:
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    paths:
+      - ".dockerignore"
+      - ".github/workflows/container.yml"
+      - "Dockerfile"
+      - "go.mod"
+      - "go.sum"
+      - "cmd/**"
+      - "internal/**"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing v* release tag to build and publish (leave empty for a test-only build)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: container-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/yanulabs/goray
+  SMOKE_IMAGE: ghcr.io/yanulabs/goray:smoke
+
+jobs:
+  container:
+    name: Build, smoke-test, and publish image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' && format('refs/tags/{0}', github.event.inputs.tag) || github.ref }}
+
+      - name: Set up Go for smoke-test toolchain mount
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.5"
+          cache: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Compute image metadata
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag=""
+          if [ "$EVENT_NAME" = "push" ] && [ "$REF_TYPE" = "tag" ]; then
+            tag="$REF_NAME"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "${INPUT_TAG:-}" ]; then
+            tag="$(printf '%s' "$INPUT_TAG" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          fi
+
+          version="dev"
+          publish="false"
+          tags=""
+          if [ -n "$tag" ]; then
+            if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::release tag '$tag' must match vMAJOR.MINOR.PATCH with an optional -prerelease suffix" >&2
+              exit 1
+            fi
+            version="$tag"
+            publish="true"
+            if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              core="${tag#v}"
+              IFS=. read -r major minor _ <<<"$core"
+              tags="${IMAGE}:${tag}"$'\n'"${IMAGE}:${major}.${minor}"$'\n'"${IMAGE}:${major}"$'\n'"${IMAGE}:latest"
+            else
+              tags="${IMAGE}:${tag}"
+            fi
+          fi
+
+          revision="$(git rev-parse HEAD)"
+          build_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          {
+            echo "version=$version"
+            echo "publish=$publish"
+            echo "revision=$revision"
+            echo "build_date=$build_date"
+            echo "tags<<TAGS_EOF"
+            if [ -n "$tags" ]; then
+              printf '%s\n' "$tags"
+            fi
+            echo "TAGS_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build smoke-test image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ${{ env.SMOKE_IMAGE }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            REVISION=${{ steps.meta.outputs.revision }}
+            BUILD_DATE=${{ steps.meta.outputs.build_date }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+          sbom: false
+
+      - name: Smoke test version and metadata
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          REVISION: ${{ steps.meta.outputs.revision }}
+          BUILD_DATE: ${{ steps.meta.outputs.build_date }}
+        run: |
+          set -euo pipefail
+          output="$(docker run --rm "$SMOKE_IMAGE" version)"
+          printf '%s\n' "$output"
+          printf '%s\n' "$output" | grep -Fx "goray ${VERSION}" >/dev/null
+          json="$(docker run --rm "$SMOKE_IMAGE" version --json)"
+          printf '%s\n' "$json" | grep -Fq "\"version\":\"${VERSION}\""
+          printf '%s\n' "$json" | grep -Fq "\"commit\":\"${REVISION}\""
+          printf '%s\n' "$json" | grep -Fq "\"built\":\"${BUILD_DATE}\""
+
+      - name: Verify image hardening and OCI labels
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          REVISION: ${{ steps.meta.outputs.revision }}
+          BUILD_DATE: ${{ steps.meta.outputs.build_date }}
+        run: |
+          set -euo pipefail
+          user="$(docker image inspect --format '{{.Config.User}}' "$SMOKE_IMAGE")"
+          echo "image user: $user"
+          case "$user" in
+            nonroot|nonroot:nonroot|65532|65532:65532) ;;
+            *) echo "::error::unexpected image user: $user" >&2; exit 1 ;;
+          esac
+          if docker run --rm --entrypoint /bin/sh "$SMOKE_IMAGE" -c true >/dev/null 2>&1; then
+            echo "::error::image unexpectedly contains /bin/sh" >&2
+            exit 1
+          fi
+          if docker run --rm --entrypoint go "$SMOKE_IMAGE" version >/dev/null 2>&1; then
+            echo "::error::image unexpectedly contains the Go toolchain" >&2
+            exit 1
+          fi
+          docker image inspect --format '{{json .Config.Labels}}' "$SMOKE_IMAGE" > "$RUNNER_TEMP/labels.json"
+          python3 - <<'PY'
+          import json, os
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "labels.json")) as f:
+              labels = json.load(f)
+          expected = {
+              "org.opencontainers.image.title": "goray",
+              "org.opencontainers.image.source": "https://github.com/yanulabs/goray",
+              "org.opencontainers.image.version": os.environ["VERSION"],
+              "org.opencontainers.image.revision": os.environ["REVISION"],
+              "org.opencontainers.image.created": os.environ["BUILD_DATE"],
+              "org.opencontainers.image.licenses": "MIT",
+          }
+          for key, want in expected.items():
+              got = labels.get(key)
+              if got != want:
+                  raise SystemExit(f"label {key} = {got!r}, want {want!r}")
+          for key in (
+              "org.opencontainers.image.description",
+              "org.opencontainers.image.url",
+              "org.opencontainers.image.documentation",
+          ):
+              if not labels.get(key):
+                  raise SystemExit(f"missing label {key}")
+          print("OCI labels verified")
+          PY
+
+      - name: Smoke test serve over stdio
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          requests="$RUNNER_TEMP/mcp-requests.jsonl"
+          responses="$RUNNER_TEMP/mcp-responses.jsonl"
+          cat > "$requests" <<'EOF'
+          {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"container-smoke","version":"1"}}}
+          {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+          EOF
+          timeout 60s docker run -i --rm \
+            -v "$PWD:/workspace:ro" -w /workspace \
+            "$SMOKE_IMAGE" serve . --port 0 --no-watch --log-level off \
+            < "$requests" > "$responses" 2> "$RUNNER_TEMP/serve-stderr.log"
+          cat "$RUNNER_TEMP/serve-stderr.log" >&2
+          python3 - "$responses" "$VERSION" <<'PY'
+          import json, sys
+          path, want_version = sys.argv[1], sys.argv[2]
+          messages = {}
+          with open(path) as f:
+              for line in f:
+                  line = line.strip()
+                  if line:
+                      msg = json.loads(line)
+                      messages[msg["id"]] = msg
+          init = messages[1]["result"]
+          assert init["serverInfo"]["name"] == "goray", init
+          assert init["serverInfo"]["version"] == want_version, init
+          tools = [tool["name"] for tool in messages[2]["result"]["tools"]]
+          assert "project_info" in tools and "search_symbols" in tools, tools
+          print(f"MCP stdio ok: {len(tools)} tools, version {want_version}")
+          PY
+
+      - name: Smoke test analysis with mounted Go toolchain
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          module="$RUNNER_TEMP/container-smoke-module"
+          mkdir -p "$module"
+          chmod 0777 "$module"
+          cat > "$module/go.mod" <<'EOF'
+          module example.com/container-smoke
+
+          go 1.26
+          EOF
+          cat > "$module/main.go" <<'EOF'
+          package main
+
+          import "fmt"
+
+          func main() {
+              fmt.Println("container smoke")
+          }
+          EOF
+          goroot="$(go env GOROOT)"
+          docker run --rm \
+            -v "$module:/workspace" \
+            -v "$goroot:/usr/local/go:ro" \
+            -w /workspace \
+            -e CGO_ENABLED=0 \
+            -e GOTOOLCHAIN=local \
+            "$SMOKE_IMAGE" export html -o /workspace/report.html
+          test -s "$module/report.html"
+
+          requests="$RUNNER_TEMP/analysis-requests.jsonl"
+          responses="$RUNNER_TEMP/analysis-responses.jsonl"
+          cat > "$requests" <<'EOF'
+          {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"container-smoke","version":"1"}}}
+          {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_symbols","arguments":{"query":"main"}}}
+          EOF
+          timeout 90s docker run -i --rm \
+            -v "$module:/workspace:ro" \
+            -v "$goroot:/usr/local/go:ro" \
+            -w /workspace \
+            -e CGO_ENABLED=0 \
+            -e GOTOOLCHAIN=local \
+            "$SMOKE_IMAGE" serve . --port 0 --no-watch --log-level off \
+            < "$requests" > "$responses" 2> "$RUNNER_TEMP/analysis-serve-stderr.log"
+          cat "$RUNNER_TEMP/analysis-serve-stderr.log" >&2
+          python3 - "$responses" <<'PY'
+          import json, sys
+          messages = {}
+          with open(sys.argv[1]) as f:
+              for line in f:
+                  line = line.strip()
+                  if line:
+                      msg = json.loads(line)
+                      messages[msg["id"]] = msg
+          result = messages[2]["result"]
+          assert not result.get("isError"), result
+          payload = json.loads(result["content"][0]["text"])
+          assert payload["index_state"] == "ready", payload
+          ids = [item["id"] for item in payload["results"]]
+          assert "example.com/container-smoke.main" in ids, payload
+          print("serve analysis ok:", ids[:3])
+          PY
+
+      - name: Log in to GitHub Container Registry
+        if: steps.meta.outputs.publish == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Refuse to overwrite immutable release tag
+        if: steps.meta.outputs.publish == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          if docker buildx imagetools inspect "${IMAGE}:${VERSION}" >/dev/null 2>&1; then
+            echo "::error::${IMAGE}:${VERSION} already exists; immutable release tags are never overwritten" >&2
+            exit 1
+          fi
+          echo "Immutable tag ${IMAGE}:${VERSION} is available"
+
+      - name: Build and push multi-arch image
+        if: steps.meta.outputs.publish == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            REVISION=${{ steps.meta.outputs.revision }}
+            BUILD_DATE=${{ steps.meta.outputs.build_date }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+          sbom: false
+
+      - name: Verify published multi-arch tags
+        if: steps.meta.outputs.publish == 'true'
+        shell: bash
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r ref; do
+            [ -n "$ref" ] || continue
+            docker buildx imagetools inspect "$ref" > "$RUNNER_TEMP/published-manifest.txt"
+            grep -Fq "linux/amd64" "$RUNNER_TEMP/published-manifest.txt"
+            grep -Fq "linux/arm64" "$RUNNER_TEMP/published-manifest.txt"
+            echo "verified ${ref} (linux/amd64, linux/arm64)"
+          done <<< "$TAGS"
