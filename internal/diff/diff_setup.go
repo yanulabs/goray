@@ -13,15 +13,16 @@ import (
 // worktrees shared by the diff and change-impact entry points. Callers must
 // call cleanup when finished.
 type diffWorkspace struct {
-	opts       Options
-	buildOpts  index.BuildOptions
-	repo       string
-	baseCommit string
-	headCommit string
-	rel        string
-	headRoot   string
-	baseRoot   string
-	cleanup    func()
+	opts          Options
+	buildOpts     index.BuildOptions
+	headBuildOpts index.BuildOptions
+	repo          string
+	baseCommit    string
+	headCommit    string
+	rel           string
+	headRoot      string
+	baseRoot      string
+	cleanup       func()
 }
 
 // prepareDiffWorkspace normalizes options, resolves the git repository and
@@ -32,9 +33,10 @@ type diffWorkspace struct {
 func prepareDiffWorkspace(ctx context.Context, opts Options, head *index.Index, honorHeadRef bool) (*diffWorkspace, error) {
 	opts = normalizeOptions(opts)
 	ws := &diffWorkspace{
-		opts:      opts,
-		buildOpts: buildOptions(opts),
-		cleanup:   func() {},
+		opts:          opts,
+		buildOpts:     buildOptions(opts),
+		headBuildOpts: headBuildOptions(opts),
+		cleanup:       func() {},
 	}
 	var err error
 	if honorHeadRef && strings.TrimSpace(opts.HeadRef) != "" {
@@ -101,7 +103,7 @@ func (w *diffWorkspace) buildBase(ctx context.Context) (*index.Index, error) {
 }
 
 func (w *diffWorkspace) buildWorkingTree(ctx context.Context) (*index.Index, error) {
-	head, err := index.BuildWithOptionsContext(ctx, w.headRoot, w.buildOpts)
+	head, err := index.BuildWithOptionsContext(ctx, w.headRoot, w.headBuildOpts)
 	if err != nil {
 		return nil, fmt.Errorf("index working tree: %w", err)
 	}
@@ -109,7 +111,7 @@ func (w *diffWorkspace) buildWorkingTree(ctx context.Context) (*index.Index, err
 }
 
 func (w *diffWorkspace) buildHeadRef(ctx context.Context) (*index.Index, error) {
-	head, err := index.BuildWithOptionsContext(ctx, w.headRoot, w.buildOpts)
+	head, err := index.BuildWithOptionsContext(ctx, w.headRoot, w.headBuildOpts)
 	if err != nil {
 		return nil, fmt.Errorf("index head ref: %w", err)
 	}

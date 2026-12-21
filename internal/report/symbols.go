@@ -83,6 +83,8 @@ func buildSymbolRow(idx *index.Index, summary *index.SummarySymbol, cached map[s
 		IsTest: summary.IsTest, IsGenerated: summary.IsGenerated,
 		Untracked:   untrackedFor(idx, summary, sym),
 		TestCovered: testCoveredFor(idx, sym),
+		CoveragePct: coveragePctFor(idx, sym),
+		Executed:    executedFor(idx, sym),
 		SyncState:   stateFor(cached, summary),
 		Signature:   signatureFor(summary, sym),
 		Doc:         docFor(summary),
@@ -108,6 +110,24 @@ func testCoveredFor(idx *index.Index, sym *index.Symbol) *bool {
 	}
 	covered := idx.TestCovered[sym.ID]
 	return &covered
+}
+
+func coveragePctFor(idx *index.Index, sym *index.Symbol) *float64 {
+	if sym == nil || (sym.Kind != "func" && sym.Kind != "method") || !idx.HasCoverage() {
+		return nil
+	}
+	cov, _ := idx.CoverageForSymbol(sym.ID)
+	value := cov.CoveragePct
+	return &value
+}
+
+func executedFor(idx *index.Index, sym *index.Symbol) *bool {
+	if sym == nil || (sym.Kind != "func" && sym.Kind != "method") || !idx.HasCoverage() {
+		return nil
+	}
+	cov, _ := idx.CoverageForSymbol(sym.ID)
+	value := cov.Executed
+	return &value
 }
 
 func signatureFor(summary *index.SummarySymbol, sym *index.Symbol) string {

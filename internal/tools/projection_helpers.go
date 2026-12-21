@@ -74,3 +74,45 @@ func limitFiles(items []index.FileMetric, limit int) []index.FileMetric {
 	}
 	return items
 }
+
+func hotspotHasCoverage(hotspots []index.Hotspot) bool {
+	for _, hotspot := range hotspots {
+		if hotspot.Executed != nil || hotspot.CoveragePct != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func hotspotTestCoveredLabel(hotspot index.Hotspot) string {
+	if hotspot.TestCovered == nil {
+		return "-"
+	}
+	if *hotspot.TestCovered {
+		return "yes"
+	}
+	return "no"
+}
+
+func hotspotExecutedLabel(hotspot index.Hotspot) string {
+	if hotspot.Executed == nil {
+		return "-"
+	}
+	if *hotspot.Executed {
+		return "yes"
+	}
+	return "no"
+}
+
+func hotspotCoverageLabel(hotspot index.Hotspot) string {
+	if hotspot.CoveragePct == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%.1f%%", *hotspot.CoveragePct)
+}
+
+func writeCompactCoverageWarnings(b *strings.Builder, warnings []string) {
+	for _, warning := range warnings {
+		fmt.Fprintf(b, "\n> **Coverage warning:** %s\n", warning)
+	}
+}

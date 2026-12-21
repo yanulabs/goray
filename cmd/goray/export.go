@@ -21,18 +21,19 @@ import (
 )
 
 type exportOptions struct {
-	format    string
-	path      string
-	out       string
-	dbPath    string
-	tags      string
-	goos      string
-	goarch    string
-	module    string
-	pkg       string
-	timeout   time.Duration
-	workspace bool
-	open      bool
+	format       string
+	path         string
+	out          string
+	dbPath       string
+	tags         string
+	goos         string
+	goarch       string
+	coverProfile string
+	module       string
+	pkg          string
+	timeout      time.Duration
+	workspace    bool
+	open         bool
 }
 
 func newExportFlagSet(format string, opts *exportOptions) *flag.FlagSet {
@@ -47,6 +48,7 @@ func newExportFlagSet(format string, opts *exportOptions) *flag.FlagSet {
 		workspace: &opts.workspace,
 		timeout:   &opts.timeout,
 	}, indexFlagConfig{})
+	fs.StringVar(&opts.coverProfile, "coverprofile", os.Getenv("GORAY_COVERPROFILE"), "Go cover profile for executed statement coverage (env GORAY_COVERPROFILE)")
 	fs.StringVar(&opts.module, "module", "", "scope export to one module area (md/json: module page; dot/mermaid: package subgraph)")
 	fs.StringVar(&opts.pkg, "package", "", "scope export to one package (md/json: owning module page; dot/mermaid: package plus transitive intra-module dependencies)")
 	fs.BoolVar(&opts.open, "open", false, "open HTML report")
@@ -141,12 +143,20 @@ func export(ctx context.Context, opts exportOptions, stdout, stderr io.Writer, o
 
 func renderExport(ctx context.Context, root string, opts exportOptions, stderr io.Writer) (string, error) {
 	tags := buildTags(opts.tags)
-	idx, err := index.BuildWithOptionsContext(ctx, root, index.BuildOptions{Tags: tags, Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch})
+	idx, err := index.BuildWithOptionsContext(ctx, root, index.BuildOptions{
+		Tags: tags, Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch,
+		CoverProfile: opts.coverProfile,
+	})
 	if err != nil {
 		return "", err
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
+	}
+	if stderr != nil {
+		for _, warning := range idx.CoverageWarnings {
+			_, _ = fmt.Fprintf(stderr, "warning: %s\n", warning)
+		}
 	}
 	formats := render.NewRegistry()
 	pathOpts := cache.PathOptions{Tags: tags, Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch}

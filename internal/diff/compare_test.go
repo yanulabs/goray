@@ -78,6 +78,72 @@ func TestCompareHotspotsFiltersCoverageAndComputesDeltas(t *testing.T) {
 	}
 }
 
+func TestCompareHotspotsUsesExecutedCoverageForGate(t *testing.T) {
+	symbol := func(id string, complexity, loc int) *index.Symbol {
+		return &index.Symbol{ID: id, Name: id, Kind: "func", Cyclomatic: complexity, LOC: loc}
+	}
+	base := &index.Index{
+		Symbols: map[string]*index.Symbol{
+			"static-but-zero": symbol("static-but-zero", 10, 10),
+		},
+		TestCovered: map[string]bool{"static-but-zero": true},
+	}
+	head := &index.Index{
+		Symbols: map[string]*index.Symbol{
+			"static-but-zero": symbol("static-but-zero", 10, 10),
+			"executed":        symbol("executed", 15, 10),
+			"new-zero":        symbol("new-zero", 12, 10),
+		},
+		TestCovered: map[string]bool{
+			"static-but-zero": true,
+			"executed":        true,
+		},
+		Coverage: &index.CoverageData{Functions: map[string]index.SymbolCoverage{
+			"static-but-zero": {CoveragePct: 0, Executed: false},
+			"executed":        {CoveragePct: 100, Executed: true},
+			"new-zero":        {CoveragePct: 0, Executed: false},
+		}},
+	}
+	got := compareHotspots(base, head)
+	if len(got.New) != 1 || got.New[0].ID != "new-zero" {
+		t.Fatalf("new hotspots = %+v, want new-zero", got.New)
+	}
+	if got.New[0].Executed == nil || *got.New[0].Executed || got.New[0].CoveragePct == nil || *got.New[0].CoveragePct != 0 {
+		t.Fatalf("new hotspot coverage fields = %+v", got.New[0])
+	}
+	if len(got.TopDelta) != 1 || got.TopDelta[0].ID != "static-but-zero" || !got.TopDelta[0].CoverageLost {
+		t.Fatalf("top deltas = %+v, want coverage loss for static-but-zero", got.TopDelta)
+	}
+	if got.TopDelta[0].Executed == nil || *got.TopDelta[0].Executed {
+		t.Fatalf("top delta executed = %+v", got.TopDelta[0])
+	}
+	report := Report{Hotspots: got}
+	if !GateTriggered(report, GateUntestedHotspots) {
+		t.Fatal("executed coverage regression did not trigger untested_hotspots")
+	}
+	if got := untestedHotspotCount(head); got != 2 {
+		t.Fatalf("untestedHotspotCount = %d, want 2", got)
+	}
+
+	// When every head complex function executed, the gate stays clean even if
+	// the static TestCovered map would have said otherwise.
+	coveredHead := &index.Index{
+		Symbols: map[string]*index.Symbol{
+			"only": symbol("only", 20, 20),
+		},
+		Coverage: &index.CoverageData{Functions: map[string]index.SymbolCoverage{
+			"only": {CoveragePct: 50, Executed: true},
+		}},
+	}
+	clean := compareHotspots(base, coveredHead)
+	if len(clean.New) != 0 || len(clean.TopDelta) != 0 {
+		t.Fatalf("executed function should satisfy the gate: %+v", clean)
+	}
+	if got := untestedHotspotCount(coveredHead); got != 0 {
+		t.Fatalf("untestedHotspotCount(coveredHead) = %d, want 0", got)
+	}
+}
+
 func TestCompareHotspotsCapsDeltasAfterSorting(t *testing.T) {
 	base := &index.Index{Symbols: map[string]*index.Symbol{}}
 	head := &index.Index{Symbols: map[string]*index.Symbol{}, TestCovered: map[string]bool{}}
