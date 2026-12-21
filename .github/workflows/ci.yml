@@ -172,3 +172,127 @@ jobs:
           distribution: goreleaser
           version: "~> v2"
           args: check
+
+  packages:
+    name: Linux packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.5"
+          cache: true
+      - name: Build snapshot packages
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --snapshot --clean --skip=publish
+      - name: Validate package artifacts and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for ext in deb rpm apk; do
+            for arch in amd64 arm64; do
+              packages=(dist/goray_*_linux_"${arch}"."${ext}")
+              if [ "${#packages[@]}" -ne 1 ] || [ ! -f "${packages[0]}" ]; then
+                echo "expected exactly one $ext package for linux/$arch" >&2
+                exit 1
+              fi
+              grep -Fq "  $(basename "${packages[0]}")" dist/checksums.txt
+            done
+          done
+          (cd dist && sha256sum -c checksums.txt)
+          verified="$(mktemp -d)"
+          tar -xzf dist/goray_*_linux_amd64.tar.gz -C "$verified" goray
+          expected="$("$verified/goray" version --short)"
+          test -n "$expected"
+          echo "Snapshot goray version: $expected"
+          echo "EXPECTED_VERSION=$expected" >> "$GITHUB_ENV"
+      - name: Smoke-test .deb on Debian
+        run: |
+          docker run --rm \
+            -e EXPECTED_VERSION="$EXPECTED_VERSION" \
+            -v "$PWD/dist:/dist:ro" \
+            debian:stable sh -eu -c '
+              pkg=$(ls /dist/goray_*_linux_amd64.deb)
+              dpkg-deb --info "$pkg"
+              dpkg-deb --contents "$pkg"
+              test "$(dpkg-deb --field "$pkg" Package)" = "goray"
+              test "$(dpkg-deb --field "$pkg" Section)" = "devel"
+              test "$(dpkg-deb --field "$pkg" Priority)" = "optional"
+              test "$(dpkg-deb --field "$pkg" Homepage)" = "https://github.com/yanulabs/goray"
+              dpkg-deb --field "$pkg" Maintainer | grep -Fq "Yanu Labs"
+              dpkg-deb --field "$pkg" Description | grep -Fq "Deterministic Go code intelligence"
+              dpkg -i "$pkg"
+              test -x /usr/bin/goray
+              test "$(goray version --short)" = "$EXPECTED_VERSION"
+              test "$(goray version | head -n 1)" = "goray $EXPECTED_VERSION"
+              files=$(dpkg -L goray | while IFS= read -r f; do if [ -f "$f" ]; then printf "%s\n" "$f"; fi; done | sort)
+              printf "%s\n" "$files"
+              expected=$(printf "%s\n" /usr/bin/goray /usr/share/doc/goray/CHANGELOG.md /usr/share/doc/goray/LICENSE /usr/share/doc/goray/README.md | sort)
+              test "$files" = "$expected"
+              for f in LICENSE README.md CHANGELOG.md; do test -f "/usr/share/doc/goray/$f"; done
+              dpkg -r goray
+              test ! -e /usr/bin/goray
+            '
+      - name: Smoke-test .rpm on Fedora
+        run: |
+          docker run --rm \
+            -e EXPECTED_VERSION="$EXPECTED_VERSION" \
+            -v "$PWD/dist:/dist:ro" \
+            fedora:latest sh -eu -c '
+              pkg=$(ls /dist/goray_*_linux_amd64.rpm)
+              rpm -qpi "$pkg"
+              rpm -qpl "$pkg"
+              test "$(rpm -qp --qf "%{NAME}" "$pkg")" = "goray"
+              test "$(rpm -qp --qf "%{VENDOR}" "$pkg")" = "Yanu Labs"
+              test "$(rpm -qp --qf "%{LICENSE}" "$pkg")" = "MIT"
+              test "$(rpm -qp --qf "%{URL}" "$pkg")" = "https://github.com/yanulabs/goray"
+              test "$(rpm -qp --qf "%{GROUP}" "$pkg")" = "Development/Tools"
+              test "$(rpm -qp --qf "%{SUMMARY}" "$pkg")" = "Deterministic Go code intelligence for Go modules"
+              rpm -qp --qf "%{DESCRIPTION}" "$pkg" | grep -Fq "Static semantic indexer"
+              rpm -i "$pkg"
+              test -x /usr/bin/goray
+              test "$(goray version --short)" = "$EXPECTED_VERSION"
+              test "$(goray version | head -n 1)" = "goray $EXPECTED_VERSION"
+              files=$(rpm -ql goray | while IFS= read -r f; do if [ -f "$f" ]; then printf "%s\n" "$f"; fi; done | sort)
+              printf "%s\n" "$files"
+              expected=$(printf "%s\n" /usr/bin/goray /usr/share/doc/goray/CHANGELOG.md /usr/share/doc/goray/LICENSE /usr/share/doc/goray/README.md | sort)
+              test "$files" = "$expected"
+              for f in LICENSE README.md CHANGELOG.md; do test -f "/usr/share/doc/goray/$f"; done
+              rpm -e goray
+              test ! -e /usr/bin/goray
+            '
+      - name: Smoke-test .apk on Alpine
+        run: |
+          docker run --rm \
+            -e EXPECTED_VERSION="$EXPECTED_VERSION" \
+            -v "$PWD/dist:/dist:ro" \
+            alpine:latest sh -eu -c '
+              pkg=$(ls /dist/goray_*_linux_amd64.apk)
+              apk add --allow-untrusted "$pkg"
+              apk info
+              apk info goray
+              apk info -a goray
+              apk info -L goray
+              apk info | grep -q "^goray"
+              meta=$(apk info -a goray)
+              printf "%s\n" "$meta" | grep -Fq "https://github.com/yanulabs/goray"
+              printf "%s\n" "$meta" | grep -Fq "MIT"
+              printf "%s\n" "$meta" | grep -Fq "Deterministic Go code intelligence"
+              test -x /usr/bin/goray
+              test "$(goray version --short)" = "$EXPECTED_VERSION"
+              test "$(goray version | head -n 1)" = "goray $EXPECTED_VERSION"
+              files=$(apk info -L goray | sed -e "s#^/##" -e "s#^\./##" | grep -v "^$" | while IFS= read -r f; do if [ -f "/$f" ]; then printf "/%s\n" "$f"; fi; done | sort)
+              printf "%s\n" "$files"
+              expected=$(printf "%s\n" /usr/bin/goray /usr/share/doc/goray/CHANGELOG.md /usr/share/doc/goray/LICENSE /usr/share/doc/goray/README.md | sort)
+              test "$files" = "$expected"
+              for f in LICENSE README.md CHANGELOG.md; do test -f "/usr/share/doc/goray/$f"; done
+              apk del goray
+              test ! -e /usr/bin/goray
+            '
