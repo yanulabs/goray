@@ -3,6 +3,9 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -135,5 +138,121 @@ func TestSummaryContextSingleBackwardCompatible(t *testing.T) {
 	symbol, ok := single["symbol"].(map[string]any)
 	if !ok || symbol["id"] != "sym:a" {
 		t.Fatalf("single context = %v", single)
+	}
+}
+
+func TestSummaryContextExposesStaleReasons(t *testing.T) {
+	root := t.TempDir()
+	filler := "if true { if true { if true { if true { if true { if true { if true { if true { if true { if true { return nil } } } } } } } } } }"
+	files := map[string]string{
+		"go.mod": "module example.com/stalereasons\n\ngo 1.23\n",
+		"a/a.go": `package a
+
+func Leaf() error {
+	` + filler + `
+	return nil
+}
+
+func Caller() error {
+	` + strings.Replace(filler, "return nil", "_ = Leaf(); return nil", 1) + `
+	return nil
+}
+`,
+	}
+	writeFiles := func() {
+		t.Helper()
+		for name, body := range files {
+			path := filepath.Join(root, filepath.FromSlash(name))
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	writeFiles()
+	idx, err := index.BuildWithOptionsContext(context.Background(), root, index.BuildOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := cache.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+	if err := store.Sync(ctx, idx); err != nil {
+		t.Fatal(err)
+	}
+	callerID := "sym:example.com/stalereasons/a.Caller"
+	leafID := "sym:example.com/stalereasons/a.Leaf"
+	sc, err := store.SummaryContext(ctx, callerID, idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results, err := store.UpsertSummaries(ctx, []cache.SummaryInput{{
+		SymbolID: callerID, Summary: json.RawMessage(`{"intent":"caller","side_effects":["none"],"invariants":[]}`),
+		ExpectedSelfHash: sc.SelfHash, ExpectedDepHash: sc.DepHash, ModelID: "test",
+	}})
+	if err != nil || len(results) != 1 || results[0].Status != "updated" {
+		t.Fatalf("upsert = %+v (%v)", results, err)
+	}
+
+	files["a/a.go"] = `package a
+
+import "os"
+
+func Leaf() error {
+	` + strings.Replace(filler, "return nil", `_ = os.WriteFile("x", nil, 0o644); return nil`, 1) + `
+	return nil
+}
+
+func Caller() error {
+	` + strings.Replace(filler, "return nil", "_ = Leaf(); return nil", 1) + `
+	return nil
+}
+`
+	writeFiles()
+	idx, err = index.BuildWithOptionsContext(context.Background(), root, index.BuildOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Sync(ctx, idx); err != nil {
+		t.Fatal(err)
+	}
+	tool := summaryTools(t, idx, store)["get_summary_context"]
+	text, failed := tool.Run(ctx, map[string]any{"symbol_id": callerID})
+	if failed {
+		t.Fatalf("get_summary_context failed: %s", text)
+	}
+	var out struct {
+		Symbol struct {
+			ID string `json:"id"`
+		} `json:"symbol"`
+		SyncState           cache.SyncState     `json:"sync_state"`
+		Reason              string              `json:"reason"`
+		DepsChanged         bool                `json:"deps_changed"`
+		StaleReasons        []cache.StaleReason `json:"stale_reasons"`
+		ChangedDependencies []string            `json:"changed_dependencies"`
+	}
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Symbol.ID != callerID || out.SyncState != cache.StateSoftStale || out.Reason != cache.StaleReasonDepsChanged || !out.DepsChanged {
+		t.Fatalf("context = %+v", out)
+	}
+	if !slices.Contains(out.ChangedDependencies, leafID) {
+		t.Fatalf("changed_dependencies = %v", out.ChangedDependencies)
+	}
+	found := false
+	for _, reason := range out.StaleReasons {
+		if reason.Reason == cache.StaleReasonBehavior && reason.DependencyID == leafID &&
+			reason.DependencyKind == "func" && reason.Severity == cache.StaleSeverityHigh {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("stale_reasons = %+v", out.StaleReasons)
 	}
 }

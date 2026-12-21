@@ -39,8 +39,8 @@ INSERT INTO working_symbols (
     canonical_root, id, parent_id, kind, module_name, pkg_path, file_path,
     start_line, end_line, loc, complexity, fan_in,
     is_exported, is_dead, is_eligible,
-    sig_hash, self_hash, dep_hash, content_hash, updated_gen
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    sig_hash, self_hash, dep_hash, content_hash, dep_manifest, updated_gen
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(canonical_root, id) DO UPDATE SET
     parent_id = excluded.parent_id,
     kind = excluded.kind,
@@ -59,6 +59,7 @@ ON CONFLICT(canonical_root, id) DO UPDATE SET
     self_hash = excluded.self_hash,
     dep_hash = excluded.dep_hash,
     content_hash = excluded.content_hash,
+    dep_manifest = excluded.dep_manifest,
     updated_gen = excluded.updated_gen`)
 	if err != nil {
 		return err
@@ -70,7 +71,7 @@ ON CONFLICT(canonical_root, id) DO UPDATE SET
 			root, sym.ID, sym.ParentID, sym.Kind, sym.ModuleName, sym.PkgPath, sym.FilePath,
 			sym.StartLine, sym.EndLine, sym.LOC, sym.Complexity, sym.FanIn,
 			boolInt(sym.Exported), boolInt(sym.Dead), boolInt(sym.Eligible),
-			sym.SigHash, sym.SelfHash, sym.DepHash, sym.ContentHash, generation,
+			sym.SigHash, sym.SelfHash, sym.DepHash, sym.ContentHash, sym.DepManifest, generation,
 		); err != nil {
 			return err
 		}

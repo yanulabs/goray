@@ -121,7 +121,7 @@ func (t *toolset) getSummaryContext() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_summary_context",
 		Annotations: readOnlyAnnotations(),
-		Description: "Prepares raw source context for WRITING or updating summaries (schema, hashes, staleness, dependencies; max 25, budgeted). Not a reader for cached summaries: use lookup_symbol or the parent package/module summary for reading.",
+		Description: "Prepares raw source context for WRITING or updating summaries (schema, hashes, staleness, machine-readable stale_reasons with signature/behavior/implementation_set causes, dependencies; max 25, budgeted). Not a reader for cached summaries: use lookup_symbol or the parent package/module summary for reading.",
 		InputSchema: object(map[string]any{
 			"symbol_id":  propString("Canonical symbol ID (including mod:/pkg:/file: summary targets), full Go identifier, or repository-relative shorthand (single-symbol mode)"),
 			"symbol_ids": map[string]any{"type": "array", "maxItems": 25, "items": map[string]any{"type": "string"}, "description": "Batch symbol or canonical mod:/pkg:/file: IDs in any accepted identifier form (max 25)"},

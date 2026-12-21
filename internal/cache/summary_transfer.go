@@ -2,6 +2,7 @@ package cache
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -9,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/yanulabs/goray/internal/index"
 )
 
 // SummaryRecord is the portable JSONL representation of one cached summary.
@@ -19,6 +22,7 @@ type SummaryRecord struct {
 	ContentHash   string          `json:"content_hash"`
 	SelfHash      string          `json:"self_hash"`
 	DepHash       string          `json:"dep_hash"`
+	DepManifest   json.RawMessage `json:"dep_manifest,omitempty"`
 	Kind          string          `json:"kind"`
 	PromptVersion string          `json:"prompt_version"`
 	ModelID       string          `json:"model_id"`
@@ -67,7 +71,8 @@ func (c *Cache) ExportSummaries(ctx context.Context, w io.Writer) (ExportResult,
 	query := `
 SELECT COALESCE(h.symbol_id,
         (SELECT w.id FROM working_symbols w WHERE w.content_hash = c.content_hash ORDER BY w.id LIMIT 1), '') AS symbol_id,
-       c.content_hash, c.self_hash, c.dep_hash, c.kind, c.prompt_version, c.model_id, c.summary_json
+       c.content_hash, c.self_hash, c.dep_hash, COALESCE(h.last_dep_manifest, ''),
+       c.kind, c.prompt_version, c.model_id, c.summary_json
 FROM ` + c.summaryTable("summary_cache") + ` c
 LEFT JOIN ` + c.summaryTable("symbol_history") + ` h
        ON h.last_content_hash = c.content_hash AND h.prompt_version = c.prompt_version
@@ -83,10 +88,13 @@ ORDER BY symbol_id, c.content_hash`
 	result := ExportResult{}
 	for rows.Next() {
 		var record SummaryRecord
-		var summary string
+		var summary, manifest string
 		if err := rows.Scan(&record.SymbolID, &record.ContentHash, &record.SelfHash,
-			&record.DepHash, &record.Kind, &record.PromptVersion, &record.ModelID, &summary); err != nil {
+			&record.DepHash, &manifest, &record.Kind, &record.PromptVersion, &record.ModelID, &summary); err != nil {
 			return result, err
+		}
+		if strings.TrimSpace(manifest) != "" {
+			record.DepManifest = json.RawMessage(manifest)
 		}
 		record.Summary = json.RawMessage(summary)
 		if err := encoder.Encode(record); err != nil {
@@ -291,6 +299,19 @@ func validateImportShape(record *SummaryRecord) error {
 }
 
 func validateImportSummary(record *SummaryRecord) *importFailure {
+	if len(bytes.TrimSpace(record.DepManifest)) > 0 {
+		raw, err := compactJSON(record.DepManifest)
+		if err != nil {
+			return &importFailure{status: "validation_error", message: "invalid dep_manifest JSON: " + err.Error()}
+		}
+		var deps []index.SummaryDependency
+		if err := json.Unmarshal(raw, &deps); err != nil {
+			return &importFailure{status: "validation_error", message: "invalid dep_manifest shape: " + err.Error()}
+		}
+		record.DepManifest = raw
+	} else {
+		record.DepManifest = nil
+	}
 	raw, err := compactJSON(record.Summary)
 	if err != nil {
 		return &importFailure{status: "validation_error", message: "invalid summary JSON: " + err.Error()}
@@ -349,16 +370,18 @@ func (c *Cache) importHistory(ctx context.Context, tx *sql.Tx, record SummaryRec
 	if record.SymbolID == "" {
 		return nil
 	}
+	manifest := strings.TrimSpace(string(record.DepManifest))
 	_, err := tx.ExecContext(ctx, `
 INSERT INTO `+c.summaryTable("symbol_history")+`
-    (symbol_id, prompt_version, last_content_hash, last_self_hash, last_dep_hash, updated_at)
-VALUES (?, ?, ?, ?, ?, ?)
+    (symbol_id, prompt_version, last_content_hash, last_self_hash, last_dep_hash, last_dep_manifest, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(symbol_id, prompt_version) DO UPDATE SET
     last_content_hash = excluded.last_content_hash,
     last_self_hash = excluded.last_self_hash,
     last_dep_hash = excluded.last_dep_hash,
+    last_dep_manifest = CASE WHEN excluded.last_dep_manifest <> '' THEN excluded.last_dep_manifest ELSE last_dep_manifest END,
     updated_at = excluded.updated_at`,
 		record.SymbolID, record.PromptVersion, record.ContentHash,
-		record.SelfHash, record.DepHash, nowString())
+		record.SelfHash, record.DepHash, manifest, nowString())
 	return err
 }

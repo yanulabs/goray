@@ -192,7 +192,7 @@ func TestLegacyWorkingTablesMigrateToRootScope(t *testing.T) {
 	if stats.Tables["working_symbols"] != 1 || stats.Tables["working_edges"] != 1 {
 		t.Fatalf("migrated stats = %+v", stats.Tables)
 	}
-	if stats.SchemaVersion != 3 {
+	if stats.SchemaVersion != 4 {
 		t.Fatalf("schema version = %d", stats.SchemaVersion)
 	}
 }

@@ -381,11 +381,13 @@ at info level with the row count and oldest age.
 record per line, sorted by canonical `symbol_id` then `content_hash`:
 
 ```json
-{"symbol_id":"sym:example.com/app/pkg.Work","content_hash":"…","self_hash":"…","dep_hash":"…","kind":"func","prompt_version":"v2","model_id":"model-id","summary":{"intent":"…","side_effects":["none"],"invariants":[]}}
+{"symbol_id":"sym:example.com/app/pkg.Work","content_hash":"…","self_hash":"…","dep_hash":"…","dep_manifest":[…],"kind":"func","prompt_version":"v3","model_id":"model-id","summary":{"intent":"…","side_effects":["none"],"invariants":[]}}
 ```
 
 Records contain no timestamps, so exports are safe to commit, review, diff, and
-share. `-o`/`--out` writes atomically through a temporary file; without it the
+share. `dep_manifest` is optional and additive: new records include the compact
+dependency-component manifest used for staleness reasons, while legacy records
+without it remain importable and fall back to generic `deps_changed` reasons. `-o`/`--out` writes atomically through a temporary file; without it the
 JSONL stream goes to stdout. Export works in split mode, single-database mode,
 and with an explicit `--db path`.
 
@@ -424,7 +426,15 @@ Additive summary schema changes do not require a prompt version bump: optional
 JSON fields are tolerated and preserved, and new `side_effects` values are
 accepted by extending the shared enum in `internal/cache/summary_validate.go`.
 Only changes to hashing or previously valid semantics bump `PromptVersion` and
-invalidate old cache keys.
+invalidate old cache keys. Prompt version `v3` gates behavior-aware dependency
+hashing: function/method `dep_hash` entries include the callee's deterministic
+effect-set fingerprint (propagated over direct and function-value edges) in
+addition to its signature, and interface dispatch edges are hashed by the
+interface method signature rather than the expanded implementation list.
+Adding or removing an interface implementation changes only an advisory
+low-severity `implementation_set` marker, not `dep_hash`. Legacy `v2` cache and
+export records remain stored/exportable but are skipped by `v3` lookups and
+imports with `prompt_version_mismatch`.
 
 ### `index`
 
@@ -681,12 +691,21 @@ each project switch starts with an empty working database.
   `sym:`) so cached entries survive line shifts, file moves, and branch switches.
 * **Semantic hashing:** normalized AST combined with resolved `go/types`
   signatures and compiler directives, using a cycle-safe `sig_hash` /
-  `self_hash` / `dep_hash` / `content_hash` chain.
+  `self_hash` / `dep_hash` / `content_hash` chain. Since prompt version `v3`,
+  function/method dependency hashes also include bounded transitive effect-set
+  fingerprints for direct/function-value callees (so a callee that starts doing
+  file I/O soft-stales its callers), and interface dispatch edges hash the
+  interface method signature rather than every concrete implementation.
 * **Staleness states:** `synced`, `soft_stale` (dependencies changed),
   `hard_stale` (symbol changed), `missing`, and `not_eligible`. Direct lookup
   always checks `(content_hash, prompt_version)` before consulting
   `symbol_history`, so both branches of a worktree pair stay synced
-  independently.
+  independently. `get_summary_context` adds a machine-readable `stale_reasons`
+  list with `reason` (`signature`, `behavior`, `implementation_set`, `content`,
+  `self_changed`, or `deps_changed`), `severity` (`high` or `low`),
+  `dependency_id`/`dependency_kind`, `edge_kind`, optional `member`, and
+  `detail`; low-severity `implementation_set` markers are advisory and do not
+  change `sync_state`.
 * **Eligibility:** generated files and `*_test.go` symbols remain indexed for
   navigation and impact analysis, but are excluded from summary eligibility and
   production risk hotspots.
@@ -767,7 +786,7 @@ Test reachability is retained at build time as a per-test symbol set behind `tes
 | Tool | Purpose |
 | --- | --- |
 | `list_stale_summaries` | Eligible symbols missing or stale, ordered bottom-up |
-| `get_summary_context` | Schema, hashes, staleness, source, dependency context (batched up to 25), plus `suggested_side_effects`/`inferred_effects` and `suggested_concurrency` for functions and methods |
+| `get_summary_context` | Schema, hashes, staleness, machine-readable `stale_reasons` (signature/behavior/implementation_set with dependency ID/kind and high/low severity), source, dependency context (batched up to 25), plus `suggested_side_effects`/`inferred_effects` and `suggested_concurrency` for functions and methods |
 | `upsert_summaries` | Validate and store structured JSON summaries with hash conflict checks; inferred-effect omissions warn by default, and `strict: true` turns contradictions into validation errors |
 | `get_summary_coverage` | Coverage breakdown by kind and module |
 
