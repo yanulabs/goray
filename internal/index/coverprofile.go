@@ -287,22 +287,28 @@ func saturatingAdd(a, b uint64) uint64 {
 
 func readCoverProfile(root, rawPath string) ([]byte, error) {
 	if filepath.IsAbs(rawPath) {
-		return os.ReadFile(rawPath)
+		return readAbsoluteCoverProfile(rawPath)
 	}
-	candidates := make([]string, 0, 2)
+	local := filepath.FromSlash(rawPath)
+	if !filepath.IsLocal(local) {
+		return nil, fmt.Errorf("invalid cover profile path %q: relative paths must stay within the project root", rawPath)
+	}
+	bases := make([]string, 0, 2)
 	if root != "" {
-		candidates = append(candidates, filepath.Join(root, filepath.FromSlash(rawPath)))
+		bases = append(bases, root)
 	}
-	candidates = append(candidates, rawPath)
+	if cwd, err := os.Getwd(); err == nil {
+		bases = append(bases, cwd)
+	}
 	seen := map[string]bool{}
 	var firstErr error
-	for _, candidate := range candidates {
-		candidate = filepath.Clean(candidate)
-		if seen[candidate] {
+	for _, base := range bases {
+		base = filepath.Clean(base)
+		if base == "" || seen[base] {
 			continue
 		}
-		seen[candidate] = true
-		data, err := os.ReadFile(candidate)
+		seen[base] = true
+		data, err := readLocalCoverProfile(base, local)
 		if err == nil {
 			return data, nil
 		}
@@ -314,6 +320,40 @@ func readCoverProfile(root, rawPath string) ([]byte, error) {
 		firstErr = os.ErrNotExist
 	}
 	return nil, firstErr
+}
+
+func readAbsoluteCoverProfile(rawPath string) ([]byte, error) {
+	clean := filepath.Clean(rawPath)
+	if !filepath.IsAbs(clean) {
+		return nil, fmt.Errorf("invalid absolute cover profile path %q", rawPath)
+	}
+	// Validate that the cleaned path is rooted at its volume (or filesystem
+	// root) before reading. This is a lexical guard; explicit absolute profile
+	// paths are intentionally accepted anywhere on the filesystem by contract.
+	prefix := filepath.VolumeName(clean) + string(filepath.Separator)
+	if strings.HasPrefix(clean, prefix) {
+		return os.ReadFile(clean)
+	}
+	return nil, fmt.Errorf("invalid absolute cover profile path %q", rawPath)
+}
+
+func readLocalCoverProfile(base, local string) ([]byte, error) {
+	if !filepath.IsLocal(local) {
+		return nil, fmt.Errorf("invalid cover profile path %q: relative paths must stay within the project root", local)
+	}
+	candidate := filepath.Join(base, local)
+	prefix := pathPrefix(base)
+	if strings.HasPrefix(candidate, prefix) {
+		return os.ReadFile(candidate)
+	}
+	return nil, fmt.Errorf("cover profile path %q escapes base directory %q", local, base)
+}
+
+func pathPrefix(base string) string {
+	if strings.HasSuffix(base, string(filepath.Separator)) {
+		return base
+	}
+	return base + string(filepath.Separator)
 }
 
 func parseCoverProfileFile(display string, data []byte) (string, []coverBlock, []string) {
