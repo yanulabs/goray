@@ -44,16 +44,7 @@ func execute(args []string, stdout, stderr io.Writer, opener func(string) error)
 		printVersion(stdout, versionOptions{})
 		return nil
 	case "version":
-		if wantsHelp(args[1:], nil) {
-			printVersionHelp(stdout)
-			return nil
-		}
-		opts, err := parseVersionArgs(args[1:])
-		if err != nil {
-			return err
-		}
-		printVersion(stdout, opts)
-		return nil
+		return runVersionCommand(args[1:], stdout)
 	case "help":
 		return runHelp(args[1:], stdout)
 	case "serve":
@@ -96,12 +87,34 @@ func execute(args []string, stdout, stderr io.Writer, opener func(string) error)
 			return nil
 		}
 		return runImpact(args[1:], stdout, stderr)
+	case "install", "uninstall":
+		return runInstallOrUninstall(args[0], args[1:], stdout, stderr)
 	default:
 		if strings.HasPrefix(args[0], "-") {
 			return usagef("unknown flag %q", args[0])
 		}
 		return usagef("unknown command %q", args[0])
 	}
+}
+
+func runVersionCommand(args []string, stdout io.Writer) error {
+	if wantsHelp(args, nil) {
+		printVersionHelp(stdout)
+		return nil
+	}
+	opts, err := parseVersionArgs(args)
+	if err != nil {
+		return err
+	}
+	printVersion(stdout, opts)
+	return nil
+}
+
+func runInstallOrUninstall(action string, args []string, stdout, stderr io.Writer) error {
+	if action == "install" {
+		return runInstall(args, stdout, stderr)
+	}
+	return runUninstall(args, stdout, stderr)
 }
 
 func envOr(key, fallback string) string {

@@ -15,7 +15,7 @@ func TestCompletionScripts(t *testing.T) {
 		"zsh":  zshCompletionScript(),
 		"fish": fishCompletionScript(),
 	}
-	for _, name := range []string{"serve", "export", "db", "index", "diff", "rules", "impact", "version", "completion", "help"} {
+	for _, name := range []string{"serve", "export", "db", "index", "diff", "rules", "impact", "install", "uninstall", "version", "completion", "help"} {
 		for shell, script := range scripts {
 			if !strings.Contains(script, name) {
 				t.Fatalf("%s completion missing command %q", shell, name)
@@ -23,7 +23,7 @@ func TestCompletionScripts(t *testing.T) {
 		}
 	}
 	for shell, script := range scripts {
-		for _, flag := range []string{"goos", "goarch", "run-tests-max-timeout", "module", "package"} {
+		for _, flag := range []string{"goos", "goarch", "run-tests-max-timeout", "module", "package", "client", "scope", "dry-run", "target", "mode"} {
 			token := "--" + flag
 			if shell == "fish" {
 				token = "-l " + flag
