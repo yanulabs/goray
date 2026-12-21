@@ -34,12 +34,19 @@ Anti-patterns:
 2. If tools are missing, ask the user to run:
 
    ```sh
-   make install
-   opencode mcp add goray --global -- goray serve
+   goray install mcp --client opencode
+   goray install skill --target opencode
    opencode mcp list
    ```
 
-   To share one index across clients, start `goray serve --mcp-http 127.0.0.1:4331` and point HTTP-capable MCP clients at `http://127.0.0.1:4331/mcp`. Stdio clients can still use `goray serve`.
+   `goray install mcp` works from any installed binary (Homebrew, release
+   archive, `go install`) without a checkout, `make`, or Python. Use
+   `--client all` or `--client detected`, and `--dry-run` to preview exact
+   config edits. From a repository checkout, `make install-mcp` and
+   `make install-skill` wrap the same subcommands. To share one index across
+   clients, start `goray serve --mcp-http 127.0.0.1:4331` and point HTTP-capable
+   MCP clients at `http://127.0.0.1:4331/mcp`. Stdio clients can still use
+   `goray serve`.
 
 3. Check `index_state`:
    - `ready`: use the snapshot.

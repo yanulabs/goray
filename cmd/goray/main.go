@@ -78,12 +78,21 @@ func execute(args []string, stdout, stderr io.Writer, opener func(string) error)
 		return runRules(args[1:], stdout, stderr)
 	case "impact":
 		return runImpact(args[1:], stdout, stderr)
+	case "install", "uninstall":
+		return runInstallOrUninstall(args[0], args[1:], stdout, stderr)
 	default:
 		if strings.HasPrefix(args[0], "-") {
 			return usagef("unknown flag %q", args[0])
 		}
 		return usagef("unknown command %q", args[0])
 	}
+}
+
+func runInstallOrUninstall(action string, args []string, stdout, stderr io.Writer) error {
+	if action == "install" {
+		return runInstall(args, stdout, stderr)
+	}
+	return runUninstall(args, stdout, stderr)
 }
 
 func envOr(key, fallback string) string {

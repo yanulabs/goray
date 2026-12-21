@@ -19,11 +19,22 @@ type completionCommand struct {
 var completionCommands = buildCompletionCommands()
 
 func completionFlagNames(fs *flag.FlagSet) []string {
-	names := make([]string, 0)
-	fs.VisitAll(func(f *flag.Flag) {
-		names = append(names, f.Name)
-	})
-	return append(names, "help")
+	return mergedCompletionFlagNames(fs)
+}
+
+func mergedCompletionFlagNames(sets ...*flag.FlagSet) []string {
+	seen := map[string]bool{"help": true}
+	names := []string{"help"}
+	for _, fs := range sets {
+		fs.VisitAll(func(f *flag.Flag) {
+			if !seen[f.Name] {
+				seen[f.Name] = true
+				names = append(names, f.Name)
+			}
+		})
+	}
+	sort.Strings(names)
+	return names
 }
 
 func newCompletionFlagSet() *flag.FlagSet {
@@ -57,6 +68,13 @@ func buildCompletionCommands() []completionCommand {
 	sort.Strings(dbFlags)
 	dbFlags = append(dbFlags, "help")
 
+	var mcpOpts mcpCLIOptions
+	var skillOpts skillCLIOptions
+	installFlags := mergedCompletionFlagNames(
+		newMCPFlagSet("install", &mcpOpts),
+		newSkillFlagSet("install", &skillOpts),
+	)
+
 	return []completionCommand{
 		{name: "serve", flags: completionFlagNames(newServeFlagSet(&serveOpts))},
 		{name: "export", flags: completionFlagNames(newExportFlagSet("html", &exportOpts))},
@@ -65,6 +83,8 @@ func buildCompletionCommands() []completionCommand {
 		{name: "diff", flags: completionFlagNames(newDiffFlagSet(&diffOpts))},
 		{name: "rules", flags: completionFlagNames(newRulesFlagSet(&rulesOpts))},
 		{name: "impact", flags: completionFlagNames(newImpactFlagSet(&impactOpts))},
+		{name: "install", flags: installFlags},
+		{name: "uninstall", flags: installFlags},
 		{name: "version", flags: completionFlagNames(newVersionFlagSet(&versionOpts))},
 		{name: "completion", flags: completionFlagNames(newCompletionFlagSet())},
 		{name: "help", flags: []string{}},
