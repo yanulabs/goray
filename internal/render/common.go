@@ -47,6 +47,10 @@ type codebaseHotspot struct {
 	Complexity int    `json:"complexity"`
 	FanIn      int    `json:"fan_in"`
 	RiskScore  int    `json:"risk_score"`
+	Churn      int    `json:"churn,omitempty"`
+	Commits    int    `json:"commits,omitempty"`
+	Authors    int    `json:"authors,omitempty"`
+	ChurnRisk  int    `json:"churn_risk,omitempty"`
 	Untracked  bool   `json:"untracked,omitempty"`
 }
 
@@ -59,6 +63,7 @@ func (h codebaseHotspot) displayFile() string {
 
 func codebaseHotspots(idx *index.Index, n int) []codebaseHotspot {
 	items := make([]codebaseHotspot, 0)
+	churnFiles, _ := idx.FileChurnMap(0)
 	for _, sym := range idx.Symbols {
 		if sym.Kind != "func" && sym.Kind != "method" {
 			continue
@@ -67,11 +72,20 @@ func codebaseHotspots(idx *index.Index, n int) []codebaseHotspot {
 			continue
 		}
 		fanIn := len(idx.Callers[sym.ID])
-		items = append(items, codebaseHotspot{
+		item := codebaseHotspot{
 			ID: sym.ID, Name: sym.Name, File: sym.File, Line: sym.Line,
 			Module: sym.ModuleArea, LOC: sym.LOC, Complexity: sym.Cyclomatic,
 			FanIn: fanIn, RiskScore: sym.Cyclomatic*2 + fanIn, Untracked: sym.Untracked,
-		})
+		}
+		if churnFiles != nil {
+			if churn, ok := churnFiles[sym.File]; ok && churn.Commits > 0 {
+				item.Churn = churn.Churn
+				item.Commits = churn.Commits
+				item.Authors = churn.Authors
+				item.ChurnRisk = index.ChurnRiskScore(sym.Cyclomatic, churn.Churn)
+			}
+		}
+		items = append(items, item)
 	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].RiskScore != items[j].RiskScore {

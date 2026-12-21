@@ -101,6 +101,10 @@ type HTMLSymbol struct {
 	Complexity  int          `json:"complexity"`
 	FanIn       int          `json:"fan_in"`
 	FanOut      int          `json:"fan_out"`
+	Churn       int          `json:"churn,omitempty"`
+	Commits     int          `json:"commits,omitempty"`
+	Authors     int          `json:"authors,omitempty"`
+	ChurnRisk   int          `json:"churn_risk,omitempty"`
 	Exported    bool         `json:"exported"`
 	Dead        bool         `json:"dead"`
 	Eligible    bool         `json:"eligible"`
