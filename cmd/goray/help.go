@@ -92,6 +92,8 @@ Flags:
   --tags <list>        Go build tags (env GORAY_BUILD_TAGS)
   --goos <os>          Target GOOS for indexing (default: host; env GORAY_GOOS)
   --goarch <arch>      Target GOARCH for indexing (default: host; env GORAY_GOARCH)
+  --since <window>     Default git churn window relative to the HEAD commit timestamp
+                       (e.g. 30d, 12w, 720h; default: 90d)
   --summary-ttl <d>    Summary retention TTL or "never" (default: 720h; env GORAY_SUMMARY_TTL)
   --summary-capacity <n>  Unreferenced summary limit; 0 disables (default: 50000; env GORAY_SUMMARY_CAPACITY)
   --workspace          Index all modules in the active go.work
@@ -123,6 +125,7 @@ Examples:
   goray serve --host 0.0.0.0 --port-file /tmp/goray-port
   goray serve --host 0.0.0.0 --report-switch
   goray serve --tags integration --workspace
+  goray serve --since 30d
   goray serve --db :memory: --log-level error
   goray serve --partial=false --no-watch
   goray serve --read-only
@@ -155,6 +158,8 @@ Flags:
                     package subgraph of the module)
   --package <path>  Scope to one package (md/json: owning module page;
                     dot/mermaid: package plus transitive intra-module deps)
+  --since <window>  Git churn window relative to the HEAD commit timestamp
+                    (e.g. 30d, 12w, 720h; default: 90d)
   --open            Open the HTML report in the default browser (HTML only)
   -h, --help        Show this help
 
@@ -168,6 +173,7 @@ Examples:
   goray export mermaid --package internal/index .
   goray export md --module internal/index .
   goray export html --timeout 10m -o report.html
+  goray export html --since 30d -o report.html
 `)
 }
 

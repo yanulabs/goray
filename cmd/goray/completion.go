@@ -18,15 +18,15 @@ type completionCommand struct {
 var completionCommands = []completionCommand{
 	{name: "serve", flags: []string{
 		"db", "log-level", "port", "port-range", "host", "port-file", "tags",
-		"goos", "goarch", "summary-ttl", "summary-capacity", "mcp-http",
+		"goos", "goarch", "since", "summary-ttl", "summary-capacity", "mcp-http",
 		"mcp-token", "mcp-http-non-loopback", "strict-port", "workspace",
 		"no-watch", "retain-packages", "partial", "open", "report-switch",
 		"read-only", "enable-tools", "disable-tools", "allowed-roots",
 		"run-tests-max-timeout", "help",
 	}},
 	{name: "export", flags: []string{
-		"o", "out", "db", "tags", "goos", "goarch", "timeout", "workspace",
-		"module", "package", "open", "help",
+		"o", "out", "db", "tags", "goos", "goarch", "since", "timeout",
+		"workspace", "module", "package", "open", "help",
 	}},
 	{name: "db", flags: []string{
 		"db", "tags", "goos", "goarch", "workspace", "summaries", "all",

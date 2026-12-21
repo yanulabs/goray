@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/yanulabs/goray/internal/cache"
+	"github.com/yanulabs/goray/internal/index"
 	"github.com/yanulabs/goray/internal/mcp"
 	"github.com/yanulabs/goray/internal/render"
 	"github.com/yanulabs/goray/internal/tools"
@@ -27,7 +28,7 @@ var serveValueFlags = map[string]bool{
 	"summary-ttl": true, "summary-capacity": true,
 	"enable-tools": true, "disable-tools": true, "allowed-roots": true,
 	"mcp-http": true, "mcp-token": true, "run-tests-max-timeout": true,
-	"goos": true, "goarch": true,
+	"goos": true, "goarch": true, "since": true,
 }
 
 type serveOptions struct {
@@ -46,6 +47,8 @@ type serveOptions struct {
 	allowedRoots       []string
 	mcpHTTPAddr        string
 	mcpToken           string
+	since              string
+	churnWindow        time.Duration
 	workspace          bool
 	readOnly           bool
 	port               int
@@ -83,6 +86,7 @@ func parseServeArgs(args []string) (serveOptions, error) {
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
 	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS for indexing (default: host; env GORAY_GOOS)")
 	fs.StringVar(&opts.goarch, "goarch", os.Getenv("GORAY_GOARCH"), "target GOARCH for indexing (default: host; env GORAY_GOARCH)")
+	fs.StringVar(&opts.since, "since", "", "default git churn window relative to the HEAD commit timestamp (e.g. 30d, 12w, 720h; default: 90d)")
 	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
 	fs.BoolVar(&opts.noWatch, "no-watch", false, "disable watching")
 	fs.BoolVar(&opts.retainPackages, "retain-packages", false, "retain type-checked packages for faster incremental rebuilds (uses more memory)")
@@ -118,6 +122,13 @@ func parseServeArgs(args []string) (serveOptions, error) {
 	}
 	if opts.runTestsMaxTimeout < 0 {
 		return serveOptions{}, usagef("--run-tests-max-timeout must not be negative")
+	}
+	if opts.since != "" {
+		window, err := index.ParseChurnWindow(opts.since)
+		if err != nil {
+			return serveOptions{}, usagef("%s", err)
+		}
+		opts.churnWindow = window
 	}
 	if opts.host == "" {
 		return serveOptions{}, usagef("--host must not be empty")
