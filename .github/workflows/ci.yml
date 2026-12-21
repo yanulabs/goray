@@ -256,7 +256,7 @@ jobs:
               test "$(rpm -qp --qf "%{GROUP}" "$pkg")" = "Development/Tools"
               test "$(rpm -qp --qf "%{SUMMARY}" "$pkg")" = "Deterministic Go code intelligence for Go modules"
               rpm -qp --qf "%{DESCRIPTION}" "$pkg" | grep -Fq "Static semantic indexer"
-              rpm -i "$pkg"
+              rpm -i --nosignature "$pkg"
               test -x /usr/bin/goray
               test "$(goray version --short)" = "$EXPECTED_VERSION"
               test "$(goray version | head -n 1)" = "goray $EXPECTED_VERSION"
