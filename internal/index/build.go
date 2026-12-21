@@ -102,6 +102,9 @@ func buildFromPackages(ctx context.Context, absRoot string, opts BuildOptions, p
 	if hasTestFiles(b.idx.Packages) {
 		b.idx.TestLoadErrors = collectTestLoadErrors(testPkgs)
 	}
+	if profiles := coverProfilePaths(opts.CoverProfile, opts.CoverProfiles); len(profiles) > 0 {
+		applyCoverProfiles(b.idx, profiles)
+	}
 
 	if opts.ReleaseArtifacts {
 		idx.pkgs = nil

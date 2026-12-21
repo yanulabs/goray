@@ -218,6 +218,13 @@ type Index struct {
 	// TestCovered holds production functions reachable from any *_test.go
 	// function through the indexed call graph. It is computed at build time.
 	TestCovered map[string]bool
+	// Coverage holds executed statement coverage parsed from optional Go cover
+	// profile(s). It is nil when no profile was supplied or no profile parsed.
+	Coverage *CoverageData
+	// CoverageWarnings lists non-fatal cover profile problems (missing,
+	// unreadable, malformed, or stale blocks). Empty when no profile was given
+	// or everything resolved cleanly.
+	CoverageWarnings []string
 	// TestReachByTest retains the bounded test-to-symbol mapping behind
 	// TestCovered: each test function or method maps to the production symbols
 	// it reaches. Entries are computed at build time, ordered by symbol ID, and

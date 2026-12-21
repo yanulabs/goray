@@ -28,6 +28,15 @@ type BuildOptions struct {
 	// x_windows.go) are only indexed for their matching target (#113).
 	GOOS   string
 	GOARCH string
+	// CoverProfile optionally selects a Go cover profile (go test
+	// -coverprofile output) used to compute executed statement coverage for
+	// indexed functions. Missing, unreadable, malformed, or stale profiles
+	// produce warnings on the snapshot instead of failing the build.
+	CoverProfile string
+	// CoverProfiles optionally lists additional profiles to merge with
+	// CoverProfile. Blocks from multiple packages and -coverpkg runs merge by
+	// file position.
+	CoverProfiles []string
 }
 
 // normalizeTarget fills unset GOOS/GOARCH from the host platform so the
