@@ -171,7 +171,7 @@ baseline: baselines/known.json
 	if !strings.Contains(string(data), `"version": 1`) || strings.Contains(string(data), `"dead_code.new"`) {
 		t.Fatalf("baseline content unexpected:\n%s", data)
 	}
-	if !strings.Contains(stderr, "wrote baseline baselines/known.json") {
+	if !strings.Contains(filepath.ToSlash(stderr), "wrote baseline baselines/known.json") {
 		t.Fatalf("stderr missing baseline write note: %q", stderr)
 	}
 
@@ -209,7 +209,8 @@ baseline: baselines/known.json
 	if code := runCLI([]string{"diff", "HEAD", root}, &mdOut, &mdErr, nil); code != 0 {
 		t.Fatalf("markdown baseline exit = %d\nstderr=%s", code, mdErr.String())
 	}
-	if !strings.Contains(mdOut.String(), "## Configuration") || !strings.Contains(mdOut.String(), "Baselined findings:") || !strings.Contains(mdOut.String(), "baselines/known.json") {
+	mdSlash := filepath.ToSlash(mdOut.String())
+	if !strings.Contains(mdSlash, "## Configuration") || !strings.Contains(mdSlash, "Baselined findings:") || !strings.Contains(mdSlash, "baselines/known.json") {
 		t.Fatalf("markdown missing baseline metadata:\n%s", mdOut.String())
 	}
 
@@ -247,14 +248,16 @@ baseline: baselines/known.json
 		t.Fatal(err)
 	}
 	_, code, _, stderr = runDiffJSONCLI(t, "HEAD", root)
-	if code != 2 || !strings.Contains(stderr, "invalid baseline") || !strings.Contains(stderr, "baselines/known.json") {
+	stderrSlash := filepath.ToSlash(stderr)
+	if code != 2 || !strings.Contains(stderrSlash, "invalid baseline") || !strings.Contains(stderrSlash, "baselines/known.json") {
 		t.Fatalf("malformed baseline = exit %d stderr %q", code, stderr)
 	}
 	if err := os.Remove(baselinePath); err != nil {
 		t.Fatal(err)
 	}
 	_, code, _, stderr = runDiffJSONCLI(t, "HEAD", root)
-	if code != 2 || !strings.Contains(stderr, "cannot read baseline") || !strings.Contains(stderr, "baselines/known.json") {
+	stderrSlash = filepath.ToSlash(stderr)
+	if code != 2 || !strings.Contains(stderrSlash, "cannot read baseline") || !strings.Contains(stderrSlash, "baselines/known.json") {
 		t.Fatalf("missing baseline = exit %d stderr %q", code, stderr)
 	}
 }
