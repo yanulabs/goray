@@ -64,14 +64,15 @@ func loadCachedSummaries(ctx context.Context, idx *index.Index, store *cache.Cac
 
 func buildSymbolRows(idx *index.Index, cached map[string]cache.Cached, canonical map[string]*index.Symbol, canonicalByExisting map[string]string) []render.HTMLSymbol {
 	rows := make([]render.HTMLSymbol, 0, len(idx.Summary.Symbols))
+	churnFiles, _ := idx.FileChurnMap(0)
 	for _, summary := range idx.Summary.Symbols {
-		rows = append(rows, buildSymbolRow(idx, summary, cached, canonical, canonicalByExisting))
+		rows = append(rows, buildSymbolRow(idx, summary, cached, canonical, canonicalByExisting, churnFiles))
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 	return rows
 }
 
-func buildSymbolRow(idx *index.Index, summary *index.SummarySymbol, cached map[string]cache.Cached, canonical map[string]*index.Symbol, canonicalByExisting map[string]string) render.HTMLSymbol {
+func buildSymbolRow(idx *index.Index, summary *index.SummarySymbol, cached map[string]cache.Cached, canonical map[string]*index.Symbol, canonicalByExisting map[string]string, churnFiles map[string]index.FileChurn) render.HTMLSymbol {
 	sym := canonical[summary.ID]
 	row := render.HTMLSymbol{
 		ID: summary.ID, Name: symbolLabel(summary, sym), Kind: summary.Kind,
@@ -91,6 +92,14 @@ func buildSymbolRow(idx *index.Index, summary *index.SummarySymbol, cached map[s
 	if sym != nil && (sym.Kind == "func" || sym.Kind == "method") {
 		row.Callers = canonicalRefs(idx.Callers[sym.ID], canonicalByExisting)
 		row.Callees = canonicalRefs(idx.Callees[sym.ID], canonicalByExisting)
+	}
+	if summary.FilePath != "" && churnFiles != nil {
+		if churn, ok := churnFiles[summary.FilePath]; ok && churn.Commits > 0 {
+			row.Churn = churn.Churn
+			row.Commits = churn.Commits
+			row.Authors = churn.Authors
+			row.ChurnRisk = index.ChurnRiskScore(summary.Complexity, churn.Churn)
+		}
 	}
 	return row
 }

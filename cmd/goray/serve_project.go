@@ -44,6 +44,7 @@ type serveProjects struct {
 	noWatch        bool
 	retainPackages bool
 	partial        bool
+	churnWindow    time.Duration
 	retention      cache.Retention
 	allowedRoots   []string
 
@@ -104,6 +105,7 @@ func newServeProjects(ctx context.Context, opts serveOptions, tags []string, log
 		ctx: ctx, logger: logger, tags: tags, goos: opts.goos, goarch: opts.goarch, dbPath: opts.dbPath,
 		noWatch: opts.noWatch, retainPackages: opts.retainPackages,
 		partial:       opts.partial,
+		churnWindow:   opts.churnWindow,
 		retention:     opts.retention,
 		allowedRoots:  allowedRoots,
 		sessions:      make(map[sessionKey]*projectSession),
@@ -173,6 +175,7 @@ func (p *serveProjects) openSession(ctx context.Context, root string, workspace 
 		Partial:          p.partial,
 		GOOS:             p.goos,
 		GOARCH:           p.goarch,
+		ChurnWindow:      p.churnWindow,
 	})
 	if summaries != nil {
 		store.SetBuildHook(func(idx *index.Index) error {

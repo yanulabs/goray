@@ -65,6 +65,10 @@ export interface ReportSymbol {
   complexity: number;
   fan_in: number;
   fan_out: number;
+  churn?: number;
+  commits?: number;
+  authors?: number;
+  churn_risk?: number;
   exported: boolean;
   dead: boolean;
   eligible: boolean;

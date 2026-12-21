@@ -13,7 +13,16 @@ import {
 import type { Report, ReportSymbol } from "../types/report";
 import { Badge, EmptyState, SyncDot } from "./ui";
 
-type SortKey = "risk" | "complexity" | "loc" | "fanIn" | "name" | "module" | "file";
+type SortKey =
+  | "risk"
+  | "complexity"
+  | "loc"
+  | "fanIn"
+  | "churn"
+  | "churnRisk"
+  | "name"
+  | "module"
+  | "file";
 type SortDirection = "asc" | "desc";
 
 interface Row {
@@ -106,6 +115,10 @@ export function HotspotsView({
   onSelect: (id: string) => void;
 }) {
   const hasUntracked = useMemo(() => report.symbols.some((symbol) => symbol.untracked), [report.symbols]);
+  const hasChurn = useMemo(
+    () => report.symbols.some((symbol) => symbol.churn !== undefined || symbol.churn_risk !== undefined),
+    [report.symbols],
+  );
   const [search, setSearch] = useState("");
   const [moduleFilter, setModuleFilter] = useState("");
   const [untestedOnly, setUntestedOnly] = useState(false);
@@ -168,6 +181,12 @@ export function HotspotsView({
           break;
         case "fanIn":
           comparison = left.symbol.fan_in - right.symbol.fan_in;
+          break;
+        case "churn":
+          comparison = (left.symbol.churn ?? 0) - (right.symbol.churn ?? 0);
+          break;
+        case "churnRisk":
+          comparison = (left.symbol.churn_risk ?? 0) - (right.symbol.churn_risk ?? 0);
           break;
         case "module":
           comparison = (left.symbol.module ?? "").localeCompare(right.symbol.module ?? "");
@@ -279,13 +298,19 @@ export function HotspotsView({
             detail="Relax the filters or clear the search to see production risk symbols."
           />
         ) : (
-          <table className="w-full min-w-[780px] border-collapse text-left">
+          <table className={`w-full border-collapse text-left ${hasChurn ? "min-w-[900px]" : "min-w-[780px]"}`}>
             <thead>
               <tr>
                 <SortHeader label="Risk" column="risk" active={sortKey === "risk"} direction={sortDirection} onSort={handleSort} />
                 <SortHeader label="CC" column="complexity" active={sortKey === "complexity"} direction={sortDirection} onSort={handleSort} />
                 <SortHeader label="LOC" column="loc" active={sortKey === "loc"} direction={sortDirection} onSort={handleSort} />
                 <SortHeader label="Fan-in" column="fanIn" active={sortKey === "fanIn"} direction={sortDirection} onSort={handleSort} />
+                {hasChurn ? (
+                  <>
+                    <SortHeader label="Churn" column="churn" active={sortKey === "churn"} direction={sortDirection} onSort={handleSort} />
+                    <SortHeader label="Churn risk" column="churnRisk" active={sortKey === "churnRisk"} direction={sortDirection} onSort={handleSort} />
+                  </>
+                ) : null}
                 <SortHeader label="Name" column="name" active={sortKey === "name"} direction={sortDirection} onSort={handleSort} align="left" />
                 <SortHeader label="Module" column="module" active={sortKey === "module"} direction={sortDirection} onSort={handleSort} align="left" />
                 <SortHeader label="File:Line" column="file" active={sortKey === "file"} direction={sortDirection} onSort={handleSort} align="left" />
@@ -336,6 +361,23 @@ export function HotspotsView({
                     <td className="w-[70px] px-2 py-1 text-right font-mono text-[10px] tabular-nums text-zinc-700 dark:text-zinc-300">
                       {symbol.fan_in}
                     </td>
+                    {hasChurn ? (
+                      <>
+                        <td
+                          className="w-[60px] px-2 py-1 text-right font-mono text-[10px] tabular-nums text-zinc-700 dark:text-zinc-300"
+                          title={
+                            symbol.churn !== undefined
+                              ? `${symbol.commits ?? 0} commits by ${symbol.authors ?? 0} authors in the churn window`
+                              : "Git churn unavailable"
+                          }
+                        >
+                          {symbol.churn ?? "—"}
+                        </td>
+                        <td className="w-[80px] px-2 py-1 text-right font-mono text-[10px] tabular-nums text-zinc-700 dark:text-zinc-300">
+                          {symbol.churn_risk ?? "—"}
+                        </td>
+                      </>
+                    ) : null}
                     <td className="min-w-0 px-2 py-1">
                       <div className="flex min-w-0 items-center gap-1.5">
                         <SyncDot state={symbol.sync_state} label={syncLabel(symbol.sync_state)} />
