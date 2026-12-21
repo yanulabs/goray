@@ -18,10 +18,11 @@ const (
 	// PromptVersion identifies the summary contract used for cache keys. Bump it
 	// only when hashing or previously valid semantics change; additive schema
 	// evolution (new enum values or optional fields) keeps existing summaries
-	// valid and does not require a bump. It was last bumped to v2 when canonical
-	// signature hashes switched from full nested named-type expansion to
-	// per-type structural digests.
-	PromptVersion = "v2"
+	// valid and does not require a bump. v2 switched canonical signature hashes
+	// to per-type structural digests. v3 adds behavior effect fingerprints to
+	// callee dependency hashes and hashes interface dispatch edges by interface
+	// method signature instead of expanded implementations.
+	PromptVersion = "v3"
 	touchInterval = 30 * time.Second
 	gcInterval    = time.Hour
 )

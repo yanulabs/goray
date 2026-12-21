@@ -34,6 +34,9 @@ type WorkingSymbol struct {
 	SelfHash    string `json:"self_hash"`
 	DepHash     string `json:"dep_hash"`
 	ContentHash string `json:"content_hash"`
+	// DepManifest is the canonical dependency-component JSON persisted for
+	// staleness reason reporting. It is not part of the public symbol payload.
+	DepManifest string `json:"-"`
 }
 
 // StaleFilter selects stale summary candidates.

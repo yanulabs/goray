@@ -17,6 +17,45 @@ type Dependency struct {
 	Source    string          `json:"source,omitempty"`
 }
 
+// Stale reason names exposed in get_summary_context.stale_reasons.
+const (
+	// StaleReasonSignature reports a dependency signature or type shape change.
+	StaleReasonSignature = "signature"
+	// StaleReasonBehavior reports a dependency effect/behavior change.
+	StaleReasonBehavior = "behavior"
+	// StaleReasonImplementationSet reports an interface implementation-set
+	// change. It is advisory (low severity) and does not stale the summary.
+	StaleReasonImplementationSet = "implementation_set"
+	// StaleReasonContent reports a child content-hash change in rollup symbols.
+	StaleReasonContent = "content"
+	// StaleReasonSelfChanged reports that the symbol's own self hash changed.
+	StaleReasonSelfChanged = "self_changed"
+	// StaleReasonDepsChanged is the generic fallback when no component manifest
+	// is available to explain a dependency hash change.
+	StaleReasonDepsChanged = "deps_changed"
+)
+
+// Stale reason severities. High reasons explain a stale sync state; low
+// reasons are advisory and never change sync_state by themselves.
+const (
+	// StaleSeverityHigh marks a reason that contributes to staleness.
+	StaleSeverityHigh = "high"
+	// StaleSeverityLow marks an advisory reason such as implementation-set churn.
+	StaleSeverityLow = "low"
+)
+
+// StaleReason is one machine-readable explanation for a summary's staleness or
+// an advisory dependency change.
+type StaleReason struct {
+	Reason         string `json:"reason"`
+	Severity       string `json:"severity"`
+	DependencyID   string `json:"dependency_id,omitempty"`
+	DependencyKind string `json:"dependency_kind,omitempty"`
+	EdgeKind       string `json:"edge_kind,omitempty"`
+	Member         string `json:"member,omitempty"`
+	Detail         string `json:"detail,omitempty"`
+}
+
 // SummaryContext is the source, schema, and dependency payload for a summary target.
 type SummaryContext struct {
 	Symbol              WorkingSymbol   `json:"symbol"`
@@ -28,6 +67,7 @@ type SummaryContext struct {
 	ContentHash         string          `json:"content_hash"`
 	DepsChanged         bool            `json:"deps_changed,omitempty"`
 	Reason              string          `json:"reason,omitempty"`
+	StaleReasons        []StaleReason   `json:"stale_reasons,omitempty"`
 	ChangedDependencies []string        `json:"changed_dependencies,omitempty"`
 	PreviousSummary     json.RawMessage `json:"previous_summary,omitempty"`
 	Source              string          `json:"source,omitempty"`

@@ -33,29 +33,82 @@ func (c *Cache) Enrich(ctx context.Context, id string) (json.RawMessage, SyncSta
 	return cached, state, state == StateSoftStale, nil
 }
 
-func (c *Cache) staleReason(ctx context.Context, sym *WorkingSymbol, state SyncState) (string, bool) {
-	var lastSelf, lastDep string
+type symbolHistory struct {
+	lastSelf    string
+	lastDep     string
+	depManifest string
+}
+
+func (c *Cache) loadSymbolHistory(ctx context.Context, id string) (symbolHistory, bool) {
+	var h symbolHistory
 	err := c.queryRowContext(ctx,
-		"SELECT last_self_hash, last_dep_hash FROM "+c.summaryTable("symbol_history")+" WHERE symbol_id = ? AND prompt_version = ?",
-		sym.ID, PromptVersion).Scan(&lastSelf, &lastDep)
+		"SELECT last_self_hash, last_dep_hash, last_dep_manifest FROM "+c.summaryTable("symbol_history")+" WHERE symbol_id = ? AND prompt_version = ?",
+		id, PromptVersion).Scan(&h.lastSelf, &h.lastDep, &h.depManifest)
 	if err != nil {
-		if state == StateSoftStale {
-			return "deps_changed", true
-		}
-		return "self_changed", false
+		return symbolHistory{}, false
 	}
-	selfChanged := lastSelf != sym.SelfHash
-	depsChanged := lastDep != sym.DepHash
+	return h, true
+}
+
+func (c *Cache) staleDetails(ctx context.Context, sym *WorkingSymbol, state SyncState) (string, bool, []StaleReason) {
+	history, ok := c.loadSymbolHistory(ctx, sym.ID)
+	if !ok {
+		if state == StateSoftStale {
+			return StaleReasonDepsChanged, true, []StaleReason{{
+				Reason: StaleReasonDepsChanged, Severity: StaleSeverityHigh,
+			}}
+		}
+		var reasons []StaleReason
+		if state == StateHardStale {
+			reasons = append(reasons, selfStaleReason(sym))
+		}
+		return StaleReasonSelfChanged, false, reasons
+	}
+	selfChanged := history.lastSelf != sym.SelfHash
+	depsChanged := history.lastDep != sym.DepHash
+	var reason string
+	var depsFlag bool
 	switch {
 	case selfChanged && depsChanged:
-		return "self_changed", true
+		reason, depsFlag = StaleReasonSelfChanged, true
 	case selfChanged:
-		return "self_changed", false
+		reason = StaleReasonSelfChanged
 	case depsChanged:
-		return "deps_changed", true
+		reason, depsFlag = StaleReasonDepsChanged, true
 	default:
-		return "unknown", false
+		reason = "unknown"
 	}
+	reasons := manifestStaleReasons(history.depManifest, sym.DepManifest)
+	if selfChanged {
+		reasons = append(reasons, selfStaleReason(sym))
+	}
+	if depsChanged && !hasHighStaleReason(reasons) {
+		reasons = append(reasons, StaleReason{
+			Reason: StaleReasonDepsChanged, Severity: StaleSeverityHigh,
+		})
+	}
+	if state == StateSoftStale && len(reasons) == 0 {
+		reasons = append(reasons, StaleReason{
+			Reason: StaleReasonDepsChanged, Severity: StaleSeverityHigh,
+		})
+	}
+	sortStaleReasons(reasons)
+	return reason, depsFlag, reasons
+}
+
+func (c *Cache) advisoryStaleReasons(ctx context.Context, sym *WorkingSymbol) []StaleReason {
+	history, ok := c.loadSymbolHistory(ctx, sym.ID)
+	if !ok {
+		return nil
+	}
+	all := manifestStaleReasons(history.depManifest, sym.DepManifest)
+	out := make([]StaleReason, 0, len(all))
+	for _, reason := range all {
+		if reason.Severity == StaleSeverityLow {
+			out = append(out, reason)
+		}
+	}
+	return out
 }
 
 func (c *Cache) dependencies(ctx context.Context, sym *WorkingSymbol, idx *index.Index, needSummaries bool) ([]Dependency, error) {
@@ -184,7 +237,7 @@ func (c *Cache) workingSymbol(ctx context.Context, id string) (*WorkingSymbol, e
 	query := `
 SELECT id, parent_id, kind, module_name, pkg_path, file_path, start_line, end_line,
        loc, complexity, fan_in, is_exported, is_dead, is_eligible,
-       sig_hash, self_hash, dep_hash, content_hash
+       sig_hash, self_hash, dep_hash, content_hash, dep_manifest
 FROM working_symbols WHERE id = ?`
 	args := []any{id}
 	if where, rootArgs := c.rootCondition(""); where != "" {
@@ -194,7 +247,7 @@ FROM working_symbols WHERE id = ?`
 	err := c.queryRowContext(ctx, query, args...).Scan(
 		&sym.ID, &sym.ParentID, &sym.Kind, &sym.ModuleName, &sym.PkgPath, &sym.FilePath,
 		&sym.StartLine, &sym.EndLine, &sym.LOC, &sym.Complexity, &sym.FanIn,
-		&exported, &dead, &eligible, &sym.SigHash, &sym.SelfHash, &sym.DepHash, &sym.ContentHash)
+		&exported, &dead, &eligible, &sym.SigHash, &sym.SelfHash, &sym.DepHash, &sym.ContentHash, &sym.DepManifest)
 	if err != nil {
 		return nil, err
 	}

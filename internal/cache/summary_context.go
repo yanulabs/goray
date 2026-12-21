@@ -39,8 +39,10 @@ func (c *Cache) SummaryContext(ctx context.Context, id string, idx *index.Index)
 		c.populateSummaryParents(ctx, sym, &out)
 		return out, nil
 	}
-	if state != StateSynced && state != StateNotEligible {
-		out.Reason, out.DepsChanged = c.staleReason(ctx, sym, state)
+	if state == StateSynced {
+		out.StaleReasons = c.advisoryStaleReasons(ctx, sym)
+	} else if state != StateNotEligible {
+		out.Reason, out.DepsChanged, out.StaleReasons = c.staleDetails(ctx, sym, state)
 	}
 	if err := c.fillSummaryDependencies(ctx, sym, idx, &out); err != nil {
 		return SummaryContext{}, err
