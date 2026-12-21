@@ -62,6 +62,71 @@ func TestCodebaseMapPartialMarker(t *testing.T) {
 	}
 }
 
+func TestCodebaseMapExecutedCoverage(t *testing.T) {
+	idx := &index.Index{
+		ModulePath: "example.com/cycles",
+		Packages: map[string]*index.PkgInfo{
+			"example.com/cycles/a": {RelPath: "a", ModuleArea: "a", Files: 1},
+		},
+		Symbols: map[string]*index.Symbol{
+			"example.com/cycles.a.Live": {ID: "example.com/cycles.a.Live", Name: "Live", Kind: "func", Cyclomatic: 7, ModuleArea: "a", File: "a/a.go", Line: 1},
+		},
+		Callers:     map[string][]string{"example.com/cycles.a.Live": {"x"}},
+		TestCovered: map[string]bool{"example.com/cycles.a.Live": true},
+		Coverage: &index.CoverageData{
+			Mode:     "set",
+			Profiles: []string{"cover.out"},
+			Functions: map[string]index.SymbolCoverage{
+				"example.com/cycles.a.Live": {Statements: 2, CoveredStatements: 1, CoveragePct: 50, Executed: true},
+			},
+		},
+		CoverageWarnings: []string{"coverprofile: stale block ignored"},
+	}
+	registry := NewRegistry()
+	jsonMap, ok := registry.RenderCodebaseMap("json", idx)
+	if !ok {
+		t.Fatal("json render failed")
+	}
+	var view map[string]any
+	if err := json.Unmarshal([]byte(jsonMap), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view["coverage_mode"] != "set" {
+		t.Fatalf("coverage_mode = %v", view["coverage_mode"])
+	}
+	if _, ok := view["coverage_warnings"]; !ok {
+		t.Fatalf("coverage_warnings missing: %v", view)
+	}
+	hotspots, _ := view["top_hotspots"].([]any)
+	if len(hotspots) != 1 {
+		t.Fatalf("top_hotspots = %v", hotspots)
+	}
+	item := hotspots[0].(map[string]any)
+	if item["coverage_pct"] != float64(50) || item["executed"] != true || item["test_covered"] != true {
+		t.Fatalf("coverage hotspot fields = %v", item)
+	}
+	markdown, ok := registry.RenderCodebaseMap("markdown", idx)
+	if !ok {
+		t.Fatal("markdown render failed")
+	}
+	for _, want := range []string{"Test covered", "Executed", "Coverage", "50.0%", "Coverage warning"} {
+		if !strings.Contains(markdown, want) {
+			t.Fatalf("markdown missing %q:\n%s", want, markdown)
+		}
+	}
+
+	plain := cycleIndex()
+	plainJSON, ok := registry.RenderCodebaseMap("json", plain)
+	if !ok {
+		t.Fatal("plain json render failed")
+	}
+	for _, unwanted := range []string{"coverage_pct", "coverage_mode", "coverage_profiles", `"executed"`} {
+		if strings.Contains(plainJSON, unwanted) {
+			t.Fatalf("no-profile JSON contains %q:\n%s", unwanted, plainJSON)
+		}
+	}
+}
+
 func TestCodebaseMapCyclesUntrackedAndGenerated(t *testing.T) {
 	idx := cycleIndex()
 	registry := NewRegistry()

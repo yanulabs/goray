@@ -108,6 +108,8 @@ type HTMLSymbol struct {
 	IsGenerated bool         `json:"is_generated"`
 	Untracked   bool         `json:"untracked"`
 	TestCovered *bool        `json:"test_covered,omitempty"`
+	CoveragePct *float64     `json:"coverage_pct,omitempty"`
+	Executed    *bool        `json:"executed,omitempty"`
 	SyncState   string       `json:"sync_state"`
 	Signature   string       `json:"signature,omitempty"`
 	Doc         string       `json:"doc,omitempty"`

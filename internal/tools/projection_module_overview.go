@@ -86,13 +86,15 @@ func compactModuleResponse(idx *index.Index, mod *index.ModSummary, includeGener
 		IncludeGenerated: includeGenerated,
 	})
 	large, totalLarge := pageLargeFiles(mod.LargeFiles, includeGenerated)
-	return compactModuleOverview{
+	out := compactModuleOverview{
 		Module: compactModuleSummary(mod, idx, includeGenerated), PackageRollups: packages, Subpackages: packages, TotalPackages: len(packages),
 		DependencyEdges: compactModuleEdges(mod), TopHotspots: hotspots, TotalHotspots: totalHotspots,
 		LargeFiles: large, TotalLargeFiles: totalLarge, IncludeGenerated: includeGenerated,
 		DocCoverage: idx.ModuleDocCoverage(mod.Name, includeGenerated),
 		TotalCount:  len(packages), ReturnedCount: len(packages), IndexState: state,
 	}
+	fillCompactCoverage(idx, &out.CoverageMode, &out.CoverageProfiles, &out.CoverageWarnings)
+	return out
 }
 
 func finalizeCompactModuleOverview(out *compactModuleOverview, mod *index.ModSummary) {
@@ -191,15 +193,25 @@ func compactModuleMarkdown(out compactModuleOverview) string {
 		}
 	}
 	if len(out.TopHotspots) > 0 {
-		b.WriteString("\n## Top Hotspots\n\n| Risk | Name | File | LOC | Complexity | Fan-in |\n|---:|---|---|---:|---:|---:|\n")
-		for _, hotspot := range out.TopHotspots {
-			fmt.Fprintf(&b, "| %d | `%s` | `%s` | %d | %d | %d |\n",
-				hotspot.RiskScore, hotspotDisplayName(hotspot), hotspot.File, hotspot.LOC, hotspot.Complexity, hotspot.FanIn)
+		if hotspotHasCoverage(out.TopHotspots) {
+			b.WriteString("\n## Top Hotspots\n\n| Risk | Name | File | LOC | Complexity | Fan-in | Test covered | Executed | Coverage |\n|---:|---|---|---:|---:|---:|:---:|:---:|---:|\n")
+			for _, hotspot := range out.TopHotspots {
+				fmt.Fprintf(&b, "| %d | `%s` | `%s` | %d | %d | %d | %s | %s | %s |\n",
+					hotspot.RiskScore, hotspotDisplayName(hotspot), hotspot.File, hotspot.LOC, hotspot.Complexity,
+					hotspot.FanIn, hotspotTestCoveredLabel(hotspot), hotspotExecutedLabel(hotspot), hotspotCoverageLabel(hotspot))
+			}
+		} else {
+			b.WriteString("\n## Top Hotspots\n\n| Risk | Name | File | LOC | Complexity | Fan-in |\n|---:|---|---|---:|---:|---:|\n")
+			for _, hotspot := range out.TopHotspots {
+				fmt.Fprintf(&b, "| %d | `%s` | `%s` | %d | %d | %d |\n",
+					hotspot.RiskScore, hotspotDisplayName(hotspot), hotspot.File, hotspot.LOC, hotspot.Complexity, hotspot.FanIn)
+			}
 		}
 	}
 	if len(out.Summary) > 0 {
 		fmt.Fprintf(&b, "\n## Cached Summary\n\n- Sync state: `%s`\n\n```json\n%s\n```\n", out.SyncState, out.Summary)
 	}
+	writeCompactCoverageWarnings(&b, out.CoverageWarnings)
 	writePayloadFooter(&b, out.Truncated, out.TotalCount, out.Hint)
 	return b.String()
 }

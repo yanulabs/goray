@@ -421,6 +421,67 @@ func TestGetArchitectureDiffRejectsUnknownHeadRef(t *testing.T) {
 	assertNoLeakedWorktrees(t, root)
 }
 
+func TestGetArchitectureDiffHonorsCoverProfile(t *testing.T) {
+	root := setupArchRepo(t)
+	modifyArchRepo(t, root)
+	live := buildArchIndex(t, root)
+	tool := toolMap(t, live)["get_architecture_diff"]
+
+	props, ok := tool.InputSchema["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("schema properties = %+v", tool.InputSchema["properties"])
+	}
+	if _, ok := props["coverprofile"]; !ok {
+		t.Fatalf("coverprofile missing from schema: %+v", props)
+	}
+
+	profile := filepath.Join(t.TempDir(), "cover.out")
+	if err := os.WriteFile(profile, []byte("mode: set\nexample.com/arch/modules/alpha/one/hotspot.go:4.1,4.10 1 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	text := mustRunTool(t, tool, map[string]any{
+		"base_ref":     "HEAD",
+		"fail_on":      "untested_hotspots",
+		"coverprofile": profile,
+	})
+	report := decodeArchReport(t, text)
+	if len(report.Failed) != 0 {
+		t.Fatalf("executed hotspot should pass untested_hotspots: %+v", report.Failed)
+	}
+	if len(report.Hotspots.New) != 0 {
+		t.Fatalf("executed hotspot should not be new untested: %+v", report.Hotspots.New)
+	}
+	if len(report.CoverageWarnings) != 0 {
+		t.Fatalf("unexpected coverage warnings: %v", report.CoverageWarnings)
+	}
+	if live.HasCoverage() {
+		t.Fatal("coverprofile tool arg must not mutate the live head snapshot")
+	}
+
+	// Without the profile the same snapshot keeps static test reachability and
+	// still reports the new hotspot.
+	text = mustRunTool(t, tool, map[string]any{
+		"base_ref": "HEAD",
+		"fail_on":  "untested_hotspots",
+	})
+	report = decodeArchReport(t, text)
+	if len(report.Hotspots.New) == 0 || len(report.Failed) == 0 {
+		t.Fatalf("static mode regressed: %+v", report)
+	}
+
+	missing := filepath.Join(t.TempDir(), "missing.out")
+	text = mustRunTool(t, tool, map[string]any{
+		"base_ref":     "HEAD",
+		"fail_on":      "untested_hotspots",
+		"coverprofile": missing,
+	})
+	report = decodeArchReport(t, text)
+	if len(report.CoverageWarnings) == 0 || !strings.Contains(strings.Join(report.CoverageWarnings, " "), "missing.out") {
+		t.Fatalf("missing profile warnings = %v", report.CoverageWarnings)
+	}
+}
+
 func TestGetArchitectureDiffRejectsUnknownGate(t *testing.T) {
 	root := setupArchRepo(t)
 	tool := toolMap(t, buildArchIndex(t, root))["get_architecture_diff"]

@@ -151,6 +151,15 @@ func buildTags(flagValue string) []string {
 	return index.NormalizeTags([]string{flagValue})
 }
 
+// coverProfileList normalizes one optional cover profile path.
+func coverProfileList(value string) []string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
+	return []string{value}
+}
+
 func envInt(key string, fallback int) int {
 	value := os.Getenv(key)
 	if value == "" {

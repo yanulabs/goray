@@ -18,14 +18,14 @@ type completionCommand struct {
 var completionCommands = []completionCommand{
 	{name: "serve", flags: []string{
 		"db", "log-level", "port", "port-range", "host", "port-file", "tags",
-		"goos", "goarch", "summary-ttl", "summary-capacity", "mcp-http",
+		"goos", "goarch", "coverprofile", "summary-ttl", "summary-capacity", "mcp-http",
 		"mcp-token", "mcp-http-non-loopback", "strict-port", "workspace",
 		"no-watch", "retain-packages", "partial", "open", "report-switch",
 		"read-only", "enable-tools", "disable-tools", "allowed-roots",
 		"run-tests-max-timeout", "help",
 	}},
 	{name: "export", flags: []string{
-		"o", "out", "db", "tags", "goos", "goarch", "timeout", "workspace",
+		"o", "out", "db", "tags", "goos", "goarch", "coverprofile", "timeout", "workspace",
 		"module", "package", "open", "help",
 	}},
 	{name: "db", flags: []string{
@@ -33,11 +33,11 @@ var completionCommands = []completionCommand{
 		"dry-run", "force", "ttl", "capacity", "o", "out", "help",
 	}},
 	{name: "index", flags: []string{
-		"db", "tags", "goos", "goarch", "timeout", "workspace", "partial",
+		"db", "tags", "goos", "goarch", "coverprofile", "timeout", "workspace", "partial",
 		"json", "help",
 	}},
 	{name: "diff", flags: []string{
-		"format", "fail-on", "config", "tags", "goos", "goarch", "head",
+		"format", "fail-on", "config", "tags", "goos", "goarch", "coverprofile", "head",
 		"o", "out", "timeout", "workspace", "partial", "help",
 	}},
 	{name: "rules", flags: []string{

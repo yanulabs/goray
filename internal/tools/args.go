@@ -2,6 +2,7 @@ package tools
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/yanulabs/goray/internal/index"
@@ -113,4 +114,57 @@ func stringSliceAliasArg(args map[string]any, keys ...string) ([]string, error) 
 		}
 	}
 	return nil, nil
+}
+
+func normalizeCoverProfileList(single string, many []string) []string {
+	raw := make([]string, 0, len(many)+1)
+	if strings.TrimSpace(single) != "" {
+		raw = append(raw, single)
+	}
+	raw = append(raw, many...)
+	seen := map[string]bool{}
+	out := make([]string, 0, len(raw))
+	for _, value := range raw {
+		value = strings.TrimSpace(value)
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	return out
+}
+
+// coverProfileArg reads the optional coverprofile tool argument, accepting a
+// single path or an array of paths. provided is true when a non-empty value
+// was supplied.
+func coverProfileArg(args map[string]any) (profiles []string, provided bool, err error) {
+	raw, ok := args["coverprofile"]
+	if !ok || raw == nil {
+		return nil, false, nil
+	}
+	switch value := raw.(type) {
+	case string:
+		profile := strings.TrimSpace(value)
+		if profile == "" {
+			return nil, false, nil
+		}
+		return []string{profile}, true, nil
+	case []string:
+		normalized := normalizeCoverProfileList("", value)
+		return normalized, len(normalized) > 0, nil
+	case []any:
+		items := make([]string, 0, len(value))
+		for i, item := range value {
+			text, ok := item.(string)
+			if !ok {
+				return nil, true, errors.New("coverprofile[" + strconv.Itoa(i) + "] must be a string")
+			}
+			items = append(items, text)
+		}
+		normalized := normalizeCoverProfileList("", items)
+		return normalized, len(normalized) > 0, nil
+	default:
+		return nil, false, errors.New("coverprofile must be a string or an array of strings")
+	}
 }

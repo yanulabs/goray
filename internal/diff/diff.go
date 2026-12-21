@@ -46,6 +46,11 @@ type Options struct {
 	// opt-in because diff gates operate on whatever snapshot they receive and
 	// strict failure is the safer CI default.
 	Partial bool
+	// CoverProfile optionally selects a Go cover profile used to evaluate
+	// executed coverage on the head side for the untested_hotspots gate.
+	CoverProfile string
+	// CoverProfiles optionally lists additional profiles to merge.
+	CoverProfiles []string
 }
 
 // UsageError marks invalid user input (not a git repository, unknown base ref,
@@ -65,7 +70,70 @@ func normalizeOptions(opts Options) Options {
 		opts.Path = "."
 	}
 	opts.Tags = index.NormalizeTags(opts.Tags)
+	opts.CoverProfiles = resolveDiffCoverProfiles(opts.Path, appendDiffProfiles(opts.CoverProfile, opts.CoverProfiles))
+	opts.CoverProfile = ""
 	return opts
+}
+
+func appendDiffProfiles(single string, many []string) []string {
+	raw := make([]string, 0, len(many)+1)
+	if strings.TrimSpace(single) != "" {
+		raw = append(raw, single)
+	}
+	raw = append(raw, many...)
+	seen := map[string]bool{}
+	out := make([]string, 0, len(raw))
+	for _, value := range raw {
+		value = strings.TrimSpace(value)
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	return out
+}
+
+func diffCoverProfiles(opts Options) []string {
+	return appendDiffProfiles(opts.CoverProfile, opts.CoverProfiles)
+}
+
+// resolveDiffCoverProfiles resolves relative profile paths against the diff
+// target path, then the process working directory, so temporary ref worktrees
+// receive an absolute profile path. Nonexistent paths stay relative so the
+// loader reports a warning naming the user's input.
+func resolveDiffCoverProfiles(basePath string, profiles []string) []string {
+	out := make([]string, 0, len(profiles))
+	for _, profile := range profiles {
+		if profile == "" {
+			continue
+		}
+		if filepath.IsAbs(profile) {
+			out = append(out, filepath.Clean(profile))
+			continue
+		}
+		candidates := make([]string, 0, 2)
+		if strings.TrimSpace(basePath) != "" {
+			candidates = append(candidates, filepath.Join(basePath, profile))
+		}
+		candidates = append(candidates, profile)
+		resolved := ""
+		for _, candidate := range candidates {
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				abs, absErr := filepath.Abs(candidate)
+				if absErr != nil {
+					abs = candidate
+				}
+				resolved = abs
+				break
+			}
+		}
+		if resolved == "" {
+			resolved = profile
+		}
+		out = append(out, resolved)
+	}
+	return out
 }
 
 // deadCodeModeFor selects reachability dead-code semantics when the
@@ -93,6 +161,12 @@ func buildOptions(opts Options) index.BuildOptions {
 	}
 }
 
+func headBuildOptions(opts Options) index.BuildOptions {
+	buildOpts := buildOptions(opts)
+	buildOpts.CoverProfiles = diffCoverProfiles(opts)
+	return buildOpts
+}
+
 // BuildContext indexes the working tree and a detached temporary worktree of
 // the base ref, then compares them. When HeadRef is set it indexes detached
 // temporary worktrees for both refs and leaves the working tree untouched.
@@ -111,7 +185,8 @@ func BuildContext(ctx context.Context, opts Options) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	buildOpts := buildOptions(opts)
+	buildOpts := headBuildOptions(opts)
+	baseOpts := buildOptions(opts)
 	baseRoot, cleanupBase, err := addRefWorktree(ctx, opts, repo, baseCommit, rel, "base")
 	if err != nil {
 		return Report{}, err
@@ -127,7 +202,7 @@ func BuildContext(ctx context.Context, opts Options) (Report, error) {
 		if err != nil {
 			return Report{}, fmt.Errorf("index working tree: %w", err)
 		}
-		base, err := index.BuildWithOptionsContext(ctx, baseRoot, buildOpts)
+		base, err := index.BuildWithOptionsContext(ctx, baseRoot, baseOpts)
 		if err != nil {
 			return Report{}, fmt.Errorf("index base ref: %w", err)
 		}
@@ -144,7 +219,7 @@ func BuildContext(ctx context.Context, opts Options) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	base, err := index.BuildWithOptionsContext(ctx, baseRoot, buildOpts)
+	base, err := index.BuildWithOptionsContext(ctx, baseRoot, baseOpts)
 	if err != nil {
 		return Report{}, fmt.Errorf("index base ref: %w", err)
 	}
@@ -170,7 +245,13 @@ func BuildWithHeadContext(ctx context.Context, opts Options, head *index.Index) 
 		}
 		return BuildContext(ctx, opts)
 	}
+	if strings.TrimSpace(opts.Path) == "" && head.RootDir != "" {
+		opts.Path = head.RootDir
+	}
 	opts = normalizeOptions(opts)
+	if profiles := diffCoverProfiles(opts); len(profiles) > 0 {
+		head = head.WithCoverProfiles(profiles)
+	}
 	repo, baseCommit, err := resolveRepoRef(ctx, opts)
 	if err != nil {
 		return Report{}, err
@@ -295,6 +376,9 @@ func finishWorkingTreeReport(ctx context.Context, opts Options, repo, baseCommit
 	}
 	report.Failed = FailedGates(report, opts.FailOn)
 	report.Partial, report.ExcludedPackages = partialIndexState(base, head)
+	if len(head.CoverageWarnings) > 0 {
+		report.CoverageWarnings = append([]string(nil), head.CoverageWarnings...)
+	}
 	return report, nil
 }
 
@@ -309,6 +393,9 @@ func finishRefReport(opts Options, baseCommit, headCommit string, rules layering
 	report.Head = headCommit
 	report.Failed = FailedGates(report, opts.FailOn)
 	report.Partial, report.ExcludedPackages = partialIndexState(base, head)
+	if len(head.CoverageWarnings) > 0 {
+		report.CoverageWarnings = append([]string(nil), head.CoverageWarnings...)
+	}
 	return report, nil
 }
 

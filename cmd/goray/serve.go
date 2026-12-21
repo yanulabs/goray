@@ -27,7 +27,7 @@ var serveValueFlags = map[string]bool{
 	"summary-ttl": true, "summary-capacity": true,
 	"enable-tools": true, "disable-tools": true, "allowed-roots": true,
 	"mcp-http": true, "mcp-token": true, "run-tests-max-timeout": true,
-	"goos": true, "goarch": true,
+	"goos": true, "goarch": true, "coverprofile": true,
 }
 
 type serveOptions struct {
@@ -37,6 +37,7 @@ type serveOptions struct {
 	tags               string
 	goos               string
 	goarch             string
+	coverProfile       string
 	host               string
 	portFile           string
 	summaryTTL         string
@@ -83,6 +84,7 @@ func parseServeArgs(args []string) (serveOptions, error) {
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
 	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS for indexing (default: host; env GORAY_GOOS)")
 	fs.StringVar(&opts.goarch, "goarch", os.Getenv("GORAY_GOARCH"), "target GOARCH for indexing (default: host; env GORAY_GOARCH)")
+	fs.StringVar(&opts.coverProfile, "coverprofile", os.Getenv("GORAY_COVERPROFILE"), "Go cover profile for executed statement coverage (env GORAY_COVERPROFILE)")
 	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
 	fs.BoolVar(&opts.noWatch, "no-watch", false, "disable watching")
 	fs.BoolVar(&opts.retainPackages, "retain-packages", false, "retain type-checked packages for faster incremental rebuilds (uses more memory)")
@@ -209,6 +211,8 @@ func serveContext(ctx context.Context, opts serveOptions, stdin io.Reader, stdou
 		ServerBuiltAt: buildInfo.Built,
 
 		RunTestsMaxTimeoutSeconds: opts.runTestsMaxTimeout,
+
+		CoverProfile: opts.coverProfile,
 	}
 	registry := tools.NewWithPolicy(active.store, formats, summaries, projects, policy)
 	server := mcp.NewServer(stdin, stdout, registry)

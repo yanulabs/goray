@@ -23,9 +23,14 @@ func (t *toolset) codebaseMap() mcp.Tool {
 			"top_modules":  propIntMin("Max modules in compact output, sorted by sort_by (default: 15; 0 = all)", 0),
 			"sort_by":      propEnum("Compact module ordering", "prod_loc", "fan_in", "fan_out"),
 			"tracked_only": propBool("Exclude git-untracked files and modules (default: false)"),
+			"coverprofile": propStringOrArray("Optional Go cover profile path(s) overriding serve --coverprofile for this call"),
 		}),
 		Run: t.indexedCtx(func(t *toolset, ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
 			format := strArg(args, "format", "markdown")
+			idx, err := t.withRequestCoverage(idx, args)
+			if err != nil {
+				return err.Error(), true
+			}
 			if boolArg(args, "tracked_only", false) {
 				idx = idx.TrackedView()
 			}
@@ -101,8 +106,13 @@ func (t *toolset) moduleOverview() mcp.Tool {
 			"detail":            propEnum("Output detail (default: compact)", "compact", "full"),
 			"include_generated": propBool("Include generated symbols in hotspots and doc coverage, and omit generated_omitted (default: false)"),
 			"tracked_only":      propBool("Exclude git-untracked files (default: false)"),
+			"coverprofile":      propStringOrArray("Optional Go cover profile path(s) overriding serve --coverprofile for this call"),
 		}, "module"),
 		Run: t.indexedCtx(func(t *toolset, ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {
+			idx, err := t.withRequestCoverage(idx, args)
+			if err != nil {
+				return err.Error(), true
+			}
 			if boolArg(args, "tracked_only", false) {
 				idx = idx.TrackedView()
 			}

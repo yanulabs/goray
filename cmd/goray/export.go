@@ -20,21 +20,22 @@ import (
 	"github.com/yanulabs/goray/internal/report"
 )
 
-var exportValueFlags = map[string]bool{"o": true, "out": true, "db": true, "tags": true, "timeout": true, "goos": true, "goarch": true, "module": true, "package": true}
+var exportValueFlags = map[string]bool{"o": true, "out": true, "db": true, "tags": true, "timeout": true, "goos": true, "goarch": true, "module": true, "package": true, "coverprofile": true}
 
 type exportOptions struct {
-	format    string
-	path      string
-	out       string
-	dbPath    string
-	tags      string
-	goos      string
-	goarch    string
-	module    string
-	pkg       string
-	timeout   time.Duration
-	workspace bool
-	open      bool
+	format       string
+	path         string
+	out          string
+	dbPath       string
+	tags         string
+	goos         string
+	goarch       string
+	coverProfile string
+	module       string
+	pkg          string
+	timeout      time.Duration
+	workspace    bool
+	open         bool
 }
 
 func parseExportArgs(args []string) (exportOptions, error) {
@@ -59,6 +60,7 @@ func parseExportArgs(args []string) (exportOptions, error) {
 	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
 	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS for indexing (default: host; env GORAY_GOOS)")
 	fs.StringVar(&opts.goarch, "goarch", os.Getenv("GORAY_GOARCH"), "target GOARCH for indexing (default: host; env GORAY_GOARCH)")
+	fs.StringVar(&opts.coverProfile, "coverprofile", os.Getenv("GORAY_COVERPROFILE"), "Go cover profile for executed statement coverage (env GORAY_COVERPROFILE)")
 	fs.DurationVar(&opts.timeout, "timeout", 0, "indexing timeout (0 disables)")
 	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
 	fs.StringVar(&opts.module, "module", "", "scope export to one module area (md/json: module page; dot/mermaid: package subgraph)")
@@ -130,12 +132,20 @@ func export(ctx context.Context, opts exportOptions, stdout, stderr io.Writer, o
 
 func renderExport(ctx context.Context, root string, opts exportOptions, stderr io.Writer) (string, error) {
 	tags := buildTags(opts.tags)
-	idx, err := index.BuildWithOptionsContext(ctx, root, index.BuildOptions{Tags: tags, Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch})
+	idx, err := index.BuildWithOptionsContext(ctx, root, index.BuildOptions{
+		Tags: tags, Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch,
+		CoverProfile: opts.coverProfile,
+	})
 	if err != nil {
 		return "", err
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
+	}
+	if stderr != nil {
+		for _, warning := range idx.CoverageWarnings {
+			_, _ = fmt.Fprintf(stderr, "warning: %s\n", warning)
+		}
 	}
 	formats := render.NewRegistry()
 	pathOpts := cache.PathOptions{Tags: tags, Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch}
