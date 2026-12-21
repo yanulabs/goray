@@ -98,6 +98,8 @@ Releases use Semantic Versioning and are published from annotated tags.
 
 Pushing a `v*` tag runs `.github/workflows/release.yml`, which verifies the tree and publishes GoReleaser archives and `checksums.txt` for Linux, macOS, and Windows on amd64/arm64. It then generates `Formula/goray.rb` with `scripts/homebrew-formula`, publishes it to [`yanulabs/homebrew-tap`](https://github.com/yanulabs/homebrew-tap), and audits the published formula on macOS.
 
+The same `v*` tag also runs `.github/workflows/container.yml`, which builds and smoke-tests a linux/amd64 image before publishing `linux/amd64` and `linux/arm64` images to `ghcr.io/yanulabs/goray`. Stable tags publish `vX.Y.Z` (immutable), `X.Y`, `X`, and `latest`; prerelease tags publish only the full tag, and `latest` moves only for stable releases. Existing `vX.Y.Z` tags are never overwritten. The workflow authenticates with `GITHUB_TOKEN` (`contents: read`, `packages: write`). It can also be dispatched manually: leave the `tag` input empty for a test-only build and smoke run, or pass an existing `v*` tag to publish it if that immutable tag does not already exist. Make the GHCR package public in repository package settings if anonymous pulls are required.
+
 The Homebrew step requires the `HOMEBREW_TAP_GITHUB_TOKEN` repository secret: a fine-grained personal access token with `Contents: Read and write` access to the tap repository only. The default `GITHUB_TOKEN` is scoped to this repository and cannot push to another one. If the secret is missing, the release still succeeds with a warning but skips the tap publish and the macOS formula audit; publish `Formula/goray.rb` manually or add the secret and rerun the failed job.
 
 ## Reporting security issues
