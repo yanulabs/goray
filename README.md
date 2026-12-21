@@ -185,7 +185,8 @@ goray <command> [flags] [path]
 ```sh
 goray serve [path] [--db <path>] [--log-level off|error|info] \
   [--port <n>] [--port-range <n>] [--strict-port] [--host <addr>] \
-  [--port-file <path>] [--tags <list>] [--workspace] [--retain-packages] \
+  [--port-file <path>] [--tags <list>] [--goos <os>] [--goarch <arch>] [--since <window>] \
+  [--workspace] [--retain-packages] \
   [--partial] [--summary-ttl <duration|never>] [--summary-capacity <n>] \
   [--open] [--report-switch] [--no-watch] \
   [--read-only] [--enable-tools <list>] [--disable-tools <list>] [--allowed-roots <paths>] \
@@ -202,6 +203,7 @@ goray serve [path] [--db <path>] [--log-level off|error|info] \
 * `--port-file <path>` — write the chosen URL and PID to a file and remove it on clean shutdown (env `GORAY_PORT_FILE`). Useful for following a moved port from the Vite dev proxy.
 * `--tags <list>` — Go build tags, comma- or space-separated (env `GORAY_BUILD_TAGS`).
 * `--goos <os>` / `--goarch <arch>` — target platform for indexing (default: host; env `GORAY_GOOS`/`GORAY_GOARCH`). Platform-suffixed files (`x_windows.go`) are indexed for the requested target on any host; working databases are keyed by the normalized (GOOS, GOARCH, tags) set, with the host target keeping the historical path. Also accepted by `index`, `export`, `diff`, and `db`; MCP diff tools reuse the server target, and `project_info` reports `goos`/`goarch`.
+* `--since <window>` — default git churn window for hotspots and the report UI, relative to the HEAD commit timestamp (for example `30d`, `12w`, `1mo`, `720h`, or an integer number of days; default: `90d`). The window cutoff is derived from the HEAD commit timestamp, never the wall clock, and churn is cached per HEAD, so results are deterministic for a given HEAD. `get_hotspots` can override it per call with its `since` argument.
 * `--workspace` — index every module in the active `go.work` as one semantic graph.
 * `--summary-ttl <value>` — summary retention TTL as a Go duration or `never` (default: `720h`; env `GORAY_SUMMARY_TTL`). `0` also disables age-based eviction.
 * `--summary-capacity <n>` — maximum unreferenced summaries retained; `0` disables capacity eviction (default: `50000`; env `GORAY_SUMMARY_CAPACITY`).
@@ -252,7 +254,7 @@ The MCP `switch_project` tool repoints a running server at another module direct
 
 Every project-scoped MCP tool (all tools except `switch_project`) also accepts optional `root_dir` and `workspace` arguments for a one-call override. The override resolves or reuses a cached session for that root without changing the default root reported by `project_info` or shown by the report UI. Omitting `root_dir` targets the active root; `workspace` alone reinterprets the active root as a `go.work` workspace. The server keeps up to 8 sessions and closes non-active sessions after 5 minutes idle, or sooner when the cache is full.
 
-The report UI shows the active root, workspace flag, and index state. Its project selector lists recent roots and accepts a new path; it uses `GET /api/project` for state and same-origin JSON `POST /api/project/switch` to switch. Browser switching is enabled by default only on loopback binds; non-loopback binds require `--report-switch` (`GORAY_REPORT_SWITCH`). While the new root indexes, the previous graph stays on screen and the header shows `initializing` or `rebuilding`.
+The report UI shows the active root, workspace flag, and index state. Its Hotspots view adds `Churn` and `Churn risk` columns (sortable, with commits and author count in the Churn tooltip) whenever git history is available; outside git or in a shallow clone those columns are hidden and the view is unchanged. The project selector lists recent roots and accepts a new path; it uses `GET /api/project` for state and same-origin JSON `POST /api/project/switch` to switch. Browser switching is enabled by default only on loopback binds; non-loopback binds require `--report-switch` (`GORAY_REPORT_SWITCH`). While the new root indexes, the previous graph stays on screen and the header shows `initializing` or `rebuilding`.
 
 Watcher state is part of `project_info` and `GET /api/project`: `watching` is false when watching is disabled or startup failed, `watch_error` carries the reason, `watch_directories` is the number of watched directories, and `watch_skipped` lists directories that could not be watched. `last_rebuild_at` is the last successful index build time as an RFC3339 UTC timestamp. Unreadable subdirectories are logged to stderr and skipped without disabling the rest of the tree; when the OS watch limit is exhausted the warning includes a platform-specific remedy (for example `fs.inotify.max_user_watches` on Linux). The live report header shows a `not watching` badge while the watcher is inactive. `project_info` also reports `server_version`, `server_commit`, and `server_built_at` identifying the running binary, so a stale `serve` process left over from before an upgrade (which answers newer tools with `Unknown tool`) is detectable from tool output alone; panics recovered by guarded `go/types` helpers during indexing are recorded on the snapshot and surfaced as `recovered_panics` in `project_info` and `get_diagnostics` (clean builds report none).
 
@@ -261,13 +263,14 @@ Server-side restrictions are opt-in and leave the default behavior unchanged. `-
 ### `export`
 
 ```sh
-goray export <html|md|dot|json|mermaid> [path] [-o <file>] [--db <path>] [--tags <list>] [--goos <os>] [--goarch <arch>] [--timeout <duration>] [--workspace] [--module <name>|--package <path>] [--open]
+goray export <html|md|dot|json|mermaid> [path] [-o <file>] [--db <path>] [--tags <list>] [--goos <os>] [--goarch <arch>] [--since <window>] [--timeout <duration>] [--workspace] [--module <name>|--package <path>] [--open]
 
 ```
 
 * `-o, --out <file>` — write to a file instead of `stdout`.
 * `--db <path>` — SQLite cache path used to enrich `html`/`md` exports with cached summaries.
 * `--tags <list>` / `--workspace` — same build-tag and `go.work` semantics as `serve`/`index`.
+* `--since <window>` — git churn window relative to the HEAD commit timestamp (for example `30d`, `12w`, `720h`; default: `90d`) used for HTML report hotspots and `md`/`json` top hotspots. Outside git or in a shallow clone churn fields are omitted and output is unchanged.
 * `--timeout <duration>` — indexing deadline (for example `10m`). The default is no timeout; `0` also disables it.
 * `--module <name>` / `--package <path>` — scope non-HTML exports (mutually exclusive): `md`/`json` render the module page (for `--package`, its owning module); `dot`/`mermaid` render a package subgraph (all module packages, or the package plus its transitive intra-module dependencies for `--package`).
 * `--open` — open the generated report in the default browser (`html` only). Without `-o`, writes to `$TMPDIR/goray-<repo-slug>-report.html` and prints the path to `stderr`.
@@ -757,8 +760,10 @@ exported symbols.
 | `get_change_impact` | Changed symbols for `base_ref` or the working tree, with bounded callers, implementations, exported/breaking API flags, concrete reaching tests, covering test packages, and untested changes; reuses the live snapshot and matches `goray impact --format json` |
 | `get_dead_code` | Dead functions/methods (unreferenced by default; `mode=unreachable` for reachability, `kinds` for type/var/const/field candidates) with closed-world, interface, generated, module, and grouped filters |
 | `get_symbol_cycles` | Intra-package symbol cycles (strongly connected components of mutually dependent types/functions) plus per-package cohesion rollups; `package_prefix`/`module`, `min_size`, test/generated inclusion, and component `limit` filters |
-| `get_hotspots` | Rank funcs/files/types by risk, complexity, LOC, or fan-in; static test reachability and module/generated/untracked filters |
+| `get_hotspots` | Rank funcs/files/types by risk, complexity, LOC, fan-in, or `churn_risk` (complexity x git churn); `since` configures the history window (default `90d`); static test reachability and module/generated/untracked filters. Adds `churn`, `commits`, `authors`, and `churn_risk` when git history is available; outside git or in shallow clones fields are omitted, default ranking is unchanged, and a single `warning` is returned |
 | `get_function_body` | Source body, LOC, and cyclomatic complexity for funcs, methods, and type declarations; batched `symbol_ids` (max 10) and optional doc comments |
+
+Git churn for hotspots is computed from `git log` over the window ending at the HEAD commit timestamp: per file, `commits` counts commits touching the file, `authors` counts distinct author identities, and `churn` is `commits + authors`. Function and type hotspots inherit their file's churn values, and `churn_risk` is complexity x churn (`churn_risk` uses function complexity for functions and the file's aggregated complexity for files). Churn data is cached per HEAD. The default `sort_by=risk` ranking and `risk_score` are unchanged; `sort_by=churn_risk` falls back to risk order when churn is unavailable. Outside a git repository or in a shallow clone, the churn fields are omitted from JSON and the response carries one deterministic `warning` string instead of repeating warnings per item.
 
 Test reachability is retained at build time as a per-test symbol set behind `test_covered`. Each walk is capped at 5,000 nodes and each test records at most 2,000 production symbols; impact results cap concrete tests at 200. On this repository that mapping currently holds about 725 tests and 175k links (roughly 2.8 MiB of string headers plus map buckets). Test-to-symbol queries are map lookups; symbol-to-test queries are one bounded reverse walk. `get_tests_for` and `get_impact_analysis` paginate or truncate with explicit `truncated`/`tests_to_run_truncated` flags.
 
