@@ -240,6 +240,21 @@ type Index struct {
 	// can reload only affected packages.
 	pkgs     []*packages.Package
 	testPkgs []*packages.Package
+	// incrementalPackages records the sorted package paths reloaded for an
+	// incremental build; nil for full snapshots.
+	incrementalPackages []string
+	// incrementalChangedSymbols records summary symbol IDs whose working-table
+	// fields changed relative to the previous index, including unaffected
+	// packages whose derived metrics (fan-in, dead, eligibility) changed.
+	incrementalChangedSymbols []string
+	// incrementalScopeSymbols records all summary symbol IDs belonging to the
+	// affected packages and their module rollups in an incremental snapshot.
+	incrementalScopeSymbols []string
+	// incrementalAddedEdges and incrementalRemovedEdges record the exact
+	// summary edge delta relative to the previous incremental snapshot.
+	incrementalAddedEdges   []SummaryEdge
+	incrementalRemovedEdges []SummaryEdge
+	incrementalEdgeDelta    bool
 
 	// cycleCache memoizes ModuleCycleReport. It is a pointer so copying an
 	// Index value copies only the reference, never a lock; derived snapshots
@@ -262,6 +277,55 @@ func (idx *Index) TotalXRefs() int {
 		n += len(refs)
 	}
 	return n
+}
+
+// IncrementalPackages returns the sorted package paths reloaded by the
+// incremental build that produced this snapshot. Full builds and full
+// fallbacks return nil. Cache sync uses this to limit working-state writes to
+// affected packages.
+func (idx *Index) IncrementalPackages() []string {
+	if idx == nil || len(idx.incrementalPackages) == 0 {
+		return nil
+	}
+	return append([]string{}, idx.incrementalPackages...)
+}
+
+// IncrementalChangedSymbols returns the sorted summary symbol IDs whose
+// persisted working rows differ from the previous snapshot for an incremental
+// build. It includes symbols outside the reloaded packages whose derived
+// metrics changed (for example fan-in or dead flags), and IDs of removed
+// symbols. Full builds return nil.
+func (idx *Index) IncrementalChangedSymbols() []string {
+	if idx == nil || len(idx.incrementalChangedSymbols) == 0 {
+		return nil
+	}
+	return append([]string{}, idx.incrementalChangedSymbols...)
+}
+
+// IncrementalScopeSymbols returns the sorted summary symbol IDs belonging to
+// the packages reloaded by an incremental build and their module rollups.
+// Full builds return nil.
+func (idx *Index) IncrementalScopeSymbols() []string {
+	if idx == nil || len(idx.incrementalScopeSymbols) == 0 {
+		return nil
+	}
+	return append([]string{}, idx.incrementalScopeSymbols...)
+}
+
+// IncrementalEdgeChanges returns the summary edges added and removed between
+// the previous snapshot and this incremental build. ok is false for full
+// builds, where callers should replace the complete edge set.
+func (idx *Index) IncrementalEdgeChanges() (added, removed []SummaryEdge, ok bool) {
+	if idx == nil || !idx.incrementalEdgeDelta {
+		return nil, nil, false
+	}
+	if len(idx.incrementalAddedEdges) > 0 {
+		added = append([]SummaryEdge{}, idx.incrementalAddedEdges...)
+	}
+	if len(idx.incrementalRemovedEdges) > 0 {
+		removed = append([]SummaryEdge{}, idx.incrementalRemovedEdges...)
+	}
+	return added, removed, true
 }
 
 // SortedModuleNames returns module names in lexical order.

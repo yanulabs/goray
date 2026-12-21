@@ -60,7 +60,152 @@ func BuildIncrementalContext(ctx context.Context, rootDir string, opts BuildOpti
 	if err != nil {
 		return nil, true, len(pkgs), err
 	}
+	idx.incrementalPackages = sortedKeys(affected)
+	idx.incrementalScopeSymbols = affectedSummarySymbols(idx, affected)
+	idx.incrementalChangedSymbols = changedSummarySymbols(prev.Summary, idx.Summary)
+	idx.incrementalAddedEdges, idx.incrementalRemovedEdges = changedSummaryEdges(prev.Summary, idx.Summary)
+	idx.incrementalEdgeDelta = true
 	return idx, true, len(pkgs), nil
+}
+
+// affectedSummarySymbols returns sorted summary symbol IDs owned by the
+// affected packages plus the module rollups that aggregate those packages.
+func affectedSummarySymbols(idx *Index, affected map[string]bool) []string {
+	modules := map[string]bool{}
+	for pkg := range affected {
+		if info := idx.Packages[pkg]; info != nil && info.ModuleArea != "" {
+			modules[info.ModuleArea] = true
+		}
+	}
+	for _, sym := range idx.Summary.Symbols {
+		if sym == nil {
+			continue
+		}
+		if affected[sym.PkgPath] && sym.ModuleName != "" {
+			modules[sym.ModuleName] = true
+		}
+	}
+	ids := make([]string, 0)
+	for _, sym := range idx.Summary.Symbols {
+		if sym == nil {
+			continue
+		}
+		if affected[sym.PkgPath] || (sym.Kind == "module" && modules[sym.ModuleName]) {
+			ids = append(ids, sym.ID)
+		}
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+func changedSummaryEdges(prev, next *SummaryData) (added, removed []SummaryEdge) {
+	prevEdges := map[SummaryEdge]struct{}{}
+	if prev != nil {
+		for _, edge := range prev.Edges {
+			prevEdges[edge] = struct{}{}
+		}
+	}
+	nextEdges := map[SummaryEdge]struct{}{}
+	if next != nil {
+		for _, edge := range next.Edges {
+			nextEdges[edge] = struct{}{}
+			if _, ok := prevEdges[edge]; !ok {
+				added = append(added, edge)
+			}
+		}
+	}
+	for edge := range prevEdges {
+		if _, ok := nextEdges[edge]; !ok {
+			removed = append(removed, edge)
+		}
+	}
+	sortSummaryEdges(added)
+	sortSummaryEdges(removed)
+	return added, removed
+}
+
+func sortSummaryEdges(edges []SummaryEdge) {
+	sort.Slice(edges, func(i, j int) bool {
+		if edges[i].SrcID != edges[j].SrcID {
+			return edges[i].SrcID < edges[j].SrcID
+		}
+		if edges[i].Kind != edges[j].Kind {
+			return edges[i].Kind < edges[j].Kind
+		}
+		return edges[i].DstID < edges[j].DstID
+	})
+}
+
+// changedSummarySymbols returns sorted summary IDs whose persisted
+// working-row fields differ between two snapshots. Comparing the summaries
+// catches cross-package derived metrics (fan-in, dead, eligibility) that
+// change for reloaded packages' dependencies without reloading those packages.
+func changedSummarySymbols(prev, next *SummaryData) []string {
+	prevByID := map[string]*SummarySymbol{}
+	if prev != nil {
+		if prev.ByID != nil {
+			prevByID = prev.ByID
+		} else {
+			for _, sym := range prev.Symbols {
+				if sym != nil {
+					prevByID[sym.ID] = sym
+				}
+			}
+		}
+	}
+	nextByID := map[string]*SummarySymbol{}
+	if next != nil {
+		if next.ByID != nil {
+			nextByID = next.ByID
+		} else {
+			for _, sym := range next.Symbols {
+				if sym != nil {
+					nextByID[sym.ID] = sym
+				}
+			}
+		}
+	}
+	changed := make([]string, 0)
+	for id, sym := range nextByID {
+		before := prevByID[id]
+		if before == nil || !samePersistedSummarySymbol(before, sym) {
+			changed = append(changed, id)
+		}
+	}
+	for id := range prevByID {
+		if nextByID[id] == nil {
+			changed = append(changed, id)
+		}
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	sort.Strings(changed)
+	return changed
+}
+
+func samePersistedSummarySymbol(a, b *SummarySymbol) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.ID == b.ID &&
+		a.ParentID == b.ParentID &&
+		a.Kind == b.Kind &&
+		a.ModuleName == b.ModuleName &&
+		a.PkgPath == b.PkgPath &&
+		a.FilePath == b.FilePath &&
+		a.StartLine == b.StartLine &&
+		a.EndLine == b.EndLine &&
+		a.LOC == b.LOC &&
+		a.Complexity == b.Complexity &&
+		a.FanIn == b.FanIn &&
+		a.Exported == b.Exported &&
+		a.Dead == b.Dead &&
+		a.Eligible == b.Eligible &&
+		a.SigHash == b.SigHash &&
+		a.SelfHash == b.SelfHash &&
+		a.DepHash == b.DepHash &&
+		a.ContentHash == b.ContentHash
 }
 
 // incrementalDirtyPackages reports the packages directly dirtied by changed,
