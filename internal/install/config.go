@@ -30,13 +30,14 @@ type FileResult struct {
 
 // MCPOptions configures an MCP configuration install.
 type MCPOptions struct {
-	Path    string
-	Format  string
-	Name    string
-	Command string
-	Args    []string
-	Cwd     string
-	DryRun  bool
+	Path           string
+	Format         string
+	Name           string
+	Command        string
+	Args           []string
+	Cwd            string
+	DryRun         bool
+	ExplicitConfig bool
 }
 
 type fileState struct {
@@ -309,7 +310,7 @@ func InstallMCP(opts MCPOptions) (FileResult, error) {
 	if err := checkEditable(opts.Path); err != nil {
 		return FileResult{}, err
 	}
-	if opts.Format == FormatOpenCode {
+	if opts.Format == FormatOpenCode && !opts.ExplicitConfig {
 		if err := checkOpenCodeSibling(opts.Path); err != nil {
 			return FileResult{}, err
 		}
@@ -609,12 +610,16 @@ func codexRender(name, command string, args []string) string {
 
 func codexHasDottedKey(text, name string) bool {
 	quoted := regexp.QuoteMeta(name)
-	pattern := regexp.MustCompile(`^\s*(?:"` + quoted + `"|'` + quoted + `'|` + quoted + `)\s*=`)
+	pattern := regexp.MustCompile(`^\s*(?:"` + quoted + `"|'` + quoted + `'|` + quoted + `)\s*(?:=|\.)`)
+	topLevel := regexp.MustCompile(`^\s*mcp_servers\s*\.\s*(?:"` + quoted + `"|'` + quoted + `'|` + quoted + `)\s*(?:=|\.)`)
 	var current []string
 	for _, line := range splitLines(text) {
 		if header := tomlHeaderPath(line); header != nil {
 			current = header
 			continue
+		}
+		if len(current) == 0 && topLevel.MatchString(line) {
+			return true
 		}
 		if len(current) == 1 && current[0] == "mcp_servers" && pattern.MatchString(line) {
 			return true

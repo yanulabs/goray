@@ -362,6 +362,14 @@ func TestJSONErrorsAndJSONCRefusal(t *testing.T) {
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
 		t.Fatalf("opencode.json was created beside opencode.jsonc: %v", err)
 	}
+	if _, err := InstallMCP(MCPOptions{
+		Path: target, Format: FormatOpenCode, Name: "goray", Command: "goray", ExplicitConfig: true,
+	}); err != nil {
+		t.Fatalf("explicit config beside JSONC failed: %v", err)
+	}
+	if data := readTestJSON(t, target); data["mcp"] == nil {
+		t.Fatalf("explicit config missing mcp entry: %v", data)
+	}
 }
 
 func TestSymlinkFollowing(t *testing.T) {
@@ -521,8 +529,15 @@ func TestCodexRefusesInlineAndDottedTables(t *testing.T) {
 	writeTestFile(t, dotted, "[mcp_servers]\ngoray.command = \"x\"\n")
 	if _, err := InstallMCP(MCPOptions{
 		Path: dotted, Format: FormatCodex, Name: "goray", Command: "goray",
-	}); err == nil || !strings.Contains(err.Error(), "dotted key") {
+	}); err == nil || !strings.Contains(err.Error(), "dotted key") || !strings.Contains(err.Error(), "edit it manually") {
 		t.Fatalf("dotted key error = %v", err)
+	}
+	topLevelDotted := filepath.Join(dir, "top-level-dotted.toml")
+	writeTestFile(t, topLevelDotted, "mcp_servers.goray.command = \"x\"\n")
+	if _, err := InstallMCP(MCPOptions{
+		Path: topLevelDotted, Format: FormatCodex, Name: "goray", Command: "goray",
+	}); err == nil || !strings.Contains(err.Error(), "dotted key") || !strings.Contains(err.Error(), "edit it manually") {
+		t.Fatalf("top-level dotted key error = %v", err)
 	}
 	invalid := filepath.Join(dir, "invalid.toml")
 	writeTestFile(t, invalid, "[mcp_servers\n")

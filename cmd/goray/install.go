@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode"
 
@@ -40,9 +41,10 @@ type skillCLIOptions struct {
 }
 
 type mcpPlan struct {
-	target string
-	path   string
-	format string
+	target         string
+	path           string
+	format         string
+	explicitConfig bool
 }
 
 func stdinIsTerminal() bool {
@@ -257,7 +259,7 @@ func runMCPExplicitConfig(opts mcpCLIOptions, env install.Env, args []string, co
 	if !install.IsFormat(format) {
 		return usagef("invalid MCP format %q (use %s)", format, strings.Join(install.MCPFormats, ", "))
 	}
-	_, err = applyMCPPlan(mcpPlan{path: configPath, format: format}, opts, args, command, stdout)
+	_, err = applyMCPPlan(mcpPlan{path: configPath, format: format, explicitConfig: true}, opts, args, command, stdout)
 	return err
 }
 
@@ -393,6 +395,7 @@ func applyMCPPlan(plan mcpPlan, opts mcpCLIOptions, args []string, command strin
 		result, err := install.InstallMCP(install.MCPOptions{
 			Path: plan.path, Format: plan.format, Name: opts.name,
 			Command: command, Args: args, Cwd: opts.cwd, DryRun: opts.dryRun,
+			ExplicitConfig: plan.explicitConfig,
 		})
 		if err != nil {
 			return false, err
@@ -856,6 +859,11 @@ func joinSkillDest(env install.Env, dir, name string) string {
 }
 
 func shellSplit(input string) ([]string, error) {
+	return shellSplitForGOOS(input, runtime.GOOS)
+}
+
+func shellSplitForGOOS(input, goos string) ([]string, error) {
+	windows := goos == "windows"
 	var args []string
 	var current strings.Builder
 	inToken := false
@@ -884,6 +892,11 @@ func shellSplit(input string) ([]string, error) {
 				state = stateDouble
 				inToken = true
 			case char == '\\':
+				if windows {
+					current.WriteRune(char)
+					inToken = true
+					break
+				}
 				if index+1 >= len(runes) {
 					return nil, errors.New("no escaped character")
 				}
@@ -906,6 +919,15 @@ func shellSplit(input string) ([]string, error) {
 				state = stateNormal
 			case char == '\\' && index+1 < len(runes):
 				next := runes[index+1]
+				if windows {
+					if next == '"' {
+						index++
+						current.WriteRune(next)
+					} else {
+						current.WriteRune(char)
+					}
+					break
+				}
 				if next == '"' || next == '\\' || next == '$' || next == '`' {
 					index++
 					current.WriteRune(next)

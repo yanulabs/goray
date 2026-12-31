@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -345,6 +346,7 @@ func TestInstallMCPJSONCRefusalCLI(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(project, "opencode.jsonc"), []byte("{}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	target := filepath.Join(project, "opencode.json")
 	code, stdout, stderr := runDirect(t, "install", "mcp", "--client", "opencode", "--scope", "project", "--bin", binPath)
 	if code == 0 {
 		t.Fatalf("install beside JSONC succeeded: stdout=%q stderr=%q", stdout, stderr)
@@ -352,8 +354,124 @@ func TestInstallMCPJSONCRefusalCLI(t *testing.T) {
 	if !strings.Contains(stderr, "refusing to create") {
 		t.Fatalf("stderr = %q", stderr)
 	}
-	if _, err := os.Stat(filepath.Join(project, "opencode.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
 		t.Fatalf("opencode.json created beside JSONC: %v", err)
+	}
+	// An explicit --config path is intentional and may live beside opencode.jsonc.
+	code, stdout, stderr = runDirect(t, "install", "mcp", "--config", target, "--bin", binPath)
+	if code != 0 {
+		t.Fatalf("explicit --config beside JSONC failed: stdout=%q stderr=%q", stdout, stderr)
+	}
+	data := readJSONFile(t, target)
+	servers := data["mcp"].(map[string]any)["servers"].(map[string]any)
+	if _, ok := servers["goray"]; !ok {
+		t.Fatalf("explicit config missing goray entry: %v", data)
+	}
+}
+
+func TestShellSplitForGOOSWindowsPaths(t *testing.T) {
+	cases := []struct {
+		name    string
+		goos    string
+		input   string
+		want    []string
+		wantErr string
+	}{
+		{
+			name:  "windows drive path unquoted",
+			goos:  "windows",
+			input: `serve C:\work\repo`,
+			want:  []string{"serve", `C:\work\repo`},
+		},
+		{
+			name:  "windows drive path quoted",
+			goos:  "windows",
+			input: `serve "C:\Program Files\goray"`,
+			want:  []string{"serve", `C:\Program Files\goray`},
+		},
+		{
+			name:  "windows UNC path unquoted",
+			goos:  "windows",
+			input: `serve \\server\share\repo`,
+			want:  []string{"serve", `\\server\share\repo`},
+		},
+		{
+			name:  "windows UNC path quoted",
+			goos:  "windows",
+			input: `serve "\\server\share\repo"`,
+			want:  []string{"serve", `\\server\share\repo`},
+		},
+		{
+			name:  "windows escapes only double quote in double quotes",
+			goos:  "windows",
+			input: `serve "C:\work\\repo" "say \"hi\""`,
+			want:  []string{"serve", `C:\work\\repo`, `say "hi"`},
+		},
+		{
+			name:  "windows trailing backslash literal",
+			goos:  "windows",
+			input: `serve C:\work\`,
+			want:  []string{"serve", `C:\work\`},
+		},
+		{
+			name:    "windows unterminated escaped quote",
+			goos:    "windows",
+			input:   `serve "C:\work\"`,
+			wantErr: "unterminated quote",
+		},
+		{
+			name:  "linux drive path keeps POSIX escaping",
+			goos:  "linux",
+			input: `serve C:\work`,
+			want:  []string{"serve", `C:work`},
+		},
+		{
+			name:  "linux quoted spaces",
+			goos:  "linux",
+			input: `serve "/repo with spaces"`,
+			want:  []string{"serve", "/repo with spaces"},
+		},
+		{
+			name:  "linux backslash escapes space",
+			goos:  "linux",
+			input: `serve /repo\ with\ spaces`,
+			want:  []string{"serve", "/repo with spaces"},
+		},
+		{
+			name:  "linux double quote escapes backslash",
+			goos:  "linux",
+			input: `serve "a\\b" "a\$b"`,
+			want:  []string{"serve", `a\b`, "a$b"},
+		},
+		{
+			name:  "linux single quotes preserve backslash",
+			goos:  "linux",
+			input: `serve 'C:\work\repo'`,
+			want:  []string{"serve", `C:\work\repo`},
+		},
+		{
+			name:    "linux trailing backslash error",
+			goos:    "linux",
+			input:   `serve foo\`,
+			wantErr: "no escaped character",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := shellSplitForGOOS(tc.input, tc.goos)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("shellSplitForGOOS(%q, %q) error = %v, want %q", tc.input, tc.goos, err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("shellSplitForGOOS(%q, %q) error = %v", tc.input, tc.goos, err)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("shellSplitForGOOS(%q, %q) = %#v, want %#v", tc.input, tc.goos, got, tc.want)
+			}
+		})
 	}
 }
 
