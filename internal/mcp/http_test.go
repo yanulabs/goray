@@ -343,6 +343,53 @@ func TestHTTPHostAndOriginValidation(t *testing.T) {
 		map[string]string{"Host": "mcp.local:9999"}); recorder.Code != http.StatusForbidden {
 		t.Fatalf("Host with wrong port = %d: %s", recorder.Code, recorder.Body.String())
 	}
+	// A port-pinned allowlist rejects an omitted Host port, including with a
+	// matching Origin header.
+	if recorder := postHandler(t, allowed, `{"jsonrpc":"2.0","id":1,"method":"ping"}`,
+		map[string]string{"Host": "mcp.local"}); recorder.Code != http.StatusForbidden {
+		t.Fatalf("Host with omitted port = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if recorder := postHandler(t, allowed, `{"jsonrpc":"2.0","id":1,"method":"ping"}`,
+		map[string]string{"Host": "mcp.local", "Origin": "http://mcp.local"}); recorder.Code != http.StatusForbidden {
+		t.Fatalf("matching Origin with omitted Host port = %d: %s", recorder.Code, recorder.Body.String())
+	}
+
+	hostOnly, _ := newHTTPTestHandler(t, nil, HTTPOptions{AllowedHosts: []string{"mcp.local"}})
+	for _, host := range []string{"mcp.local", "mcp.local:4331"} {
+		if recorder := postHandler(t, hostOnly, `{"jsonrpc":"2.0","id":1,"method":"ping"}`,
+			map[string]string{"Host": host}); recorder.Code != http.StatusOK {
+			t.Fatalf("host-only allowlisted Host %q = %d: %s", host, recorder.Code, recorder.Body.String())
+		}
+	}
+
+	defaultPorts, _ := newHTTPTestHandler(t, nil, HTTPOptions{AllowedHosts: []string{"mcp.local:80", "secure.local:443"}})
+	for _, host := range []string{"mcp.local", "secure.local"} {
+		if recorder := postHandler(t, defaultPorts, `{"jsonrpc":"2.0","id":1,"method":"ping"}`,
+			map[string]string{"Host": host}); recorder.Code != http.StatusOK {
+			t.Fatalf("default-port allowlisted Host %q = %d: %s", host, recorder.Code, recorder.Body.String())
+		}
+	}
+	if recorder := postHandler(t, defaultPorts, `{"jsonrpc":"2.0","id":1,"method":"ping"}`,
+		map[string]string{"Host": "mcp.local:81"}); recorder.Code != http.StatusForbidden {
+		t.Fatalf("Host with wrong port for default-port allowlist = %d: %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestHTTPFailedInitializeDoesNotIssueSessionID(t *testing.T) {
+	handler, _ := newHTTPTestHandler(t, nil, HTTPOptions{})
+
+	recorder := postHandler(t, handler,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":"invalid"}`, nil)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("failed initialize = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if got := recorder.Header().Get(sessionHeader); got != "" {
+		t.Fatalf("failed initialize issued Mcp-Session-Id %q", got)
+	}
+	response := decodeHTTPResponse(t, recorder)
+	if response.Error == nil || response.Error.Code != -32602 {
+		t.Fatalf("failed initialize response = %+v, want -32602", response.Error)
+	}
 }
 
 func TestHTTPBearerToken(t *testing.T) {

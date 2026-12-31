@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -13,6 +14,7 @@ import (
 const resourceNotFoundCode = -32002
 
 type resourceSpec struct {
+	toolName    string
 	URI         string `json:"uri"`
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
@@ -20,6 +22,7 @@ type resourceSpec struct {
 }
 
 type resourceTemplateSpec struct {
+	toolName    string
 	URITemplate string `json:"uriTemplate"`
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
@@ -28,6 +31,7 @@ type resourceTemplateSpec struct {
 
 var resourceListSpecs = []resourceSpec{
 	{
+		toolName:    "get_codebase_map",
 		URI:         "goray://map",
 		Name:        "Codebase map",
 		Description: "High-level architecture map (modules, dependencies, hotspots) from get_codebase_map. Query params: format (markdown|json|dot|mermaid), detail (compact|full), root_dir, workspace.",
@@ -37,6 +41,7 @@ var resourceListSpecs = []resourceSpec{
 
 var resourceTemplateSpecs = []resourceTemplateSpec{
 	{
+		toolName:    "get_module_overview",
 		URITemplate: "goray://module/{module}",
 		Name:        "Module overview",
 		Description: "Deep dive on one module from get_module_overview. Query params: format (markdown|json), detail (compact|full), root_dir, workspace.",
@@ -94,11 +99,31 @@ Summarize: what changed, blast radius, breaking changes, test evidence, and rema
 }
 
 func (s *Server) handleResourcesList(notification bool, id json.RawMessage, sink responseSink) {
-	s.reply(sink, notification, id, map[string]any{"resources": resourceListSpecs})
+	resources := make([]resourceSpec, 0, len(resourceListSpecs))
+	for _, spec := range resourceListSpecs {
+		if s.toolEnabled(spec.toolName) {
+			resources = append(resources, spec)
+		}
+	}
+	s.reply(sink, notification, id, map[string]any{"resources": resources})
 }
 
 func (s *Server) handleResourceTemplatesList(notification bool, id json.RawMessage, sink responseSink) {
-	s.reply(sink, notification, id, map[string]any{"resourceTemplates": resourceTemplateSpecs})
+	templates := make([]resourceTemplateSpec, 0, len(resourceTemplateSpecs))
+	for _, spec := range resourceTemplateSpecs {
+		if s.toolEnabled(spec.toolName) {
+			templates = append(templates, spec)
+		}
+	}
+	s.reply(sink, notification, id, map[string]any{"resourceTemplates": templates})
+}
+
+func (s *Server) toolEnabled(name string) bool {
+	if s.disabled[name] {
+		return false
+	}
+	_, ok := s.byName[name]
+	return ok
 }
 
 func (s *Server) handlePromptsList(notification bool, id json.RawMessage, sink responseSink) {
@@ -115,15 +140,15 @@ func (s *Server) handleResourceRead(ctx context.Context, req Request, sessionID 
 		}
 		return
 	}
-	toolName, args, mimeType, ok := parseResourceURI(params.URI)
-	if !ok {
+	toolName, args, mimeType, rpcErr := resolveResourceURI(params.URI)
+	if rpcErr != nil {
 		if !notification {
-			s.send(sink, Response{ID: req.ID, Error: &Error{Code: resourceNotFoundCode, Message: "resource not found: " + params.URI}})
+			s.send(sink, Response{ID: req.ID, Error: rpcErr})
 		}
 		return
 	}
 	tool, exists := s.byName[toolName]
-	if !exists {
+	if !exists || s.disabled[toolName] {
 		if !notification {
 			code := resourceNotFoundCode
 			message := "resource not found: " + params.URI
@@ -155,17 +180,75 @@ func (s *Server) handleResourceRead(ctx context.Context, req Request, sessionID 
 	})
 }
 
-// parseResourceURI maps a goray:// URI to its backing tool call. Supported:
+// resourceQueryParams lists the query parameters accepted by goray:// resource
+// URIs in stable order for validation errors.
+var resourceQueryParams = []string{"format", "detail", "root_dir", "workspace"}
+
+// parseResourceURI reports whether raw maps to a supported goray:// resource.
+func parseResourceURI(raw string) (toolName string, args map[string]any, mimeType string, ok bool) {
+	toolName, args, mimeType, rpcErr := resolveResourceURI(raw)
+	return toolName, args, mimeType, rpcErr == nil
+}
+
+// resolveResourceURI maps a goray:// URI to its backing tool call. Supported:
 //
 //	goray://map[?format&detail&root_dir&workspace]
 //	goray://module/<module>[?format&detail&root_dir&workspace]
-func parseResourceURI(raw string) (toolName string, args map[string]any, mimeType string, ok bool) {
+//
+// Unknown query parameters and malformed query strings return a -32602
+// invalid-params error; unsupported URIs, invalid resource targets, and
+// invalid query values return -32002 resource-not-found.
+func resolveResourceURI(raw string) (toolName string, args map[string]any, mimeType string, rpcErr *Error) {
+	notFound := &Error{Code: resourceNotFoundCode, Message: "resource not found: " + raw}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "goray" {
-		return "", nil, "", false
+		return "", nil, "", notFound
+	}
+
+	// Validate the resource target before query parameters so unknown or
+	// malformed targets always report resource-not-found rather than leaking
+	// query validation errors.
+	module := ""
+	switch u.Host {
+	case "map":
+		if strings.Trim(u.Path, "/") != "" {
+			return "", nil, "", notFound
+		}
+		toolName = "get_codebase_map"
+	case "module":
+		module = strings.TrimPrefix(u.Path, "/")
+		if module == "" {
+			return "", nil, "", notFound
+		}
+		toolName = "get_module_overview"
+	default:
+		return "", nil, "", notFound
+	}
+
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return "", nil, "", &Error{
+			Code:    -32602,
+			Message: fmt.Sprintf("malformed query string %q: %v", u.RawQuery, err),
+		}
+	}
+	keys := make([]string, 0, len(query))
+	for key := range query {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		switch key {
+		case "format", "detail", "root_dir", "workspace":
+		default:
+			return "", nil, "", &Error{
+				Code: -32602,
+				Message: fmt.Sprintf("unknown query parameter %q; allowed query parameters: %s",
+					key, strings.Join(resourceQueryParams, ", ")),
+			}
+		}
 	}
 	args = map[string]any{}
-	query := u.Query()
 	forwardString := func(key string) {
 		if v := query.Get(key); v != "" {
 			args[key] = v
@@ -181,28 +264,17 @@ func parseResourceURI(raw string) (toolName string, args map[string]any, mimeTyp
 		case "false", "0":
 			args["workspace"] = false
 		default:
-			return "", nil, "", false
+			return "", nil, "", notFound
 		}
+	}
+	if module != "" {
+		args["module"] = module
 	}
 	mimeType = "text/markdown"
 	if args["format"] == "json" {
 		mimeType = "application/json"
 	}
-	switch u.Host {
-	case "map":
-		if strings.Trim(u.Path, "/") != "" {
-			return "", nil, "", false
-		}
-		return "get_codebase_map", args, mimeType, true
-	case "module":
-		module := strings.TrimPrefix(u.Path, "/")
-		if module == "" {
-			return "", nil, "", false
-		}
-		args["module"] = module
-		return "get_module_overview", args, mimeType, true
-	}
-	return "", nil, "", false
+	return toolName, args, mimeType, nil
 }
 
 func (s *Server) handlePromptGet(notification bool, id json.RawMessage, params json.RawMessage, sink responseSink) {
