@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -194,16 +195,49 @@ func parseResourceURI(raw string) (toolName string, args map[string]any, mimeTyp
 //	goray://map[?format&detail&root_dir&workspace]
 //	goray://module/<module>[?format&detail&root_dir&workspace]
 //
-// Unknown query parameters return a -32602 invalid-params error; unsupported
-// URIs and invalid query values return -32002 resource-not-found.
+// Unknown query parameters and malformed query strings return a -32602
+// invalid-params error; unsupported URIs, invalid resource targets, and
+// invalid query values return -32002 resource-not-found.
 func resolveResourceURI(raw string) (toolName string, args map[string]any, mimeType string, rpcErr *Error) {
 	notFound := &Error{Code: resourceNotFoundCode, Message: "resource not found: " + raw}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "goray" {
 		return "", nil, "", notFound
 	}
-	query := u.Query()
+
+	// Validate the resource target before query parameters so unknown or
+	// malformed targets always report resource-not-found rather than leaking
+	// query validation errors.
+	module := ""
+	switch u.Host {
+	case "map":
+		if strings.Trim(u.Path, "/") != "" {
+			return "", nil, "", notFound
+		}
+		toolName = "get_codebase_map"
+	case "module":
+		module = strings.TrimPrefix(u.Path, "/")
+		if module == "" {
+			return "", nil, "", notFound
+		}
+		toolName = "get_module_overview"
+	default:
+		return "", nil, "", notFound
+	}
+
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return "", nil, "", &Error{
+			Code:    -32602,
+			Message: fmt.Sprintf("malformed query string %q: %v", u.RawQuery, err),
+		}
+	}
+	keys := make([]string, 0, len(query))
 	for key := range query {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
 		switch key {
 		case "format", "detail", "root_dir", "workspace":
 		default:
@@ -233,25 +267,14 @@ func resolveResourceURI(raw string) (toolName string, args map[string]any, mimeT
 			return "", nil, "", notFound
 		}
 	}
+	if module != "" {
+		args["module"] = module
+	}
 	mimeType = "text/markdown"
 	if args["format"] == "json" {
 		mimeType = "application/json"
 	}
-	switch u.Host {
-	case "map":
-		if strings.Trim(u.Path, "/") != "" {
-			return "", nil, "", notFound
-		}
-		return "get_codebase_map", args, mimeType, nil
-	case "module":
-		module := strings.TrimPrefix(u.Path, "/")
-		if module == "" {
-			return "", nil, "", notFound
-		}
-		args["module"] = module
-		return "get_module_overview", args, mimeType, nil
-	}
-	return "", nil, "", notFound
+	return toolName, args, mimeType, nil
 }
 
 func (s *Server) handlePromptGet(notification bool, id json.RawMessage, params json.RawMessage, sink responseSink) {

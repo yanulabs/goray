@@ -249,3 +249,64 @@ func TestParseResourceURI(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveResourceURIValidationOrderAndMalformedQuery(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		uri      string
+		code     int
+		contains string
+	}{
+		{
+			name:     "multiple unknown params sorted",
+			uri:      "goray://map?z=1&a=2",
+			code:     -32602,
+			contains: `unknown query parameter "a"`,
+		},
+		{
+			name:     "unknown resource before query params",
+			uri:      "goray://unknown?foo=1",
+			code:     -32002,
+			contains: "resource not found",
+		},
+		{
+			name:     "invalid map path before query params",
+			uri:      "goray://map/extra?foo=1",
+			code:     -32002,
+			contains: "resource not found",
+		},
+		{
+			name:     "malformed percent escape",
+			uri:      "goray://map?%zz=1",
+			code:     -32602,
+			contains: "malformed query string",
+		},
+		{
+			name:     "malformed semicolon separator",
+			uri:      "goray://map?format=json;typo=1",
+			code:     -32602,
+			contains: "malformed query string",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, _, _, rpcErr := resolveResourceURI(test.uri)
+			if rpcErr == nil {
+				t.Fatalf("resolveResourceURI(%q) succeeded, want error code %d", test.uri, test.code)
+			}
+			if rpcErr.Code != test.code {
+				t.Fatalf("resolveResourceURI(%q) code = %d, want %d (message: %s)", test.uri, rpcErr.Code, test.code, rpcErr.Message)
+			}
+			if !strings.Contains(rpcErr.Message, test.contains) {
+				t.Fatalf("resolveResourceURI(%q) message = %q, want %q", test.uri, rpcErr.Message, test.contains)
+			}
+		})
+	}
+
+	// Map iteration order is randomized; repeat to ensure the error is stable.
+	for i := 0; i < 50; i++ {
+		_, _, _, rpcErr := resolveResourceURI("goray://map?z=1&m=2&a=3")
+		if rpcErr == nil || rpcErr.Code != -32602 || !strings.Contains(rpcErr.Message, `unknown query parameter "a"`) {
+			t.Fatalf("iteration %d: rpcErr = %+v, want deterministic unknown parameter \"a\"", i, rpcErr)
+		}
+	}
+}
