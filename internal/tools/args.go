@@ -106,6 +106,15 @@ func displaySymbolID(sym *index.Symbol) string {
 	return sym.ID
 }
 
+func hasArg(args map[string]any, keys ...string) bool {
+	for _, key := range keys {
+		if value, ok := args[key]; ok && value != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func stringSliceAliasArg(args map[string]any, keys ...string) ([]string, error) {
 	for _, key := range keys {
 		if _, ok := args[key]; ok {

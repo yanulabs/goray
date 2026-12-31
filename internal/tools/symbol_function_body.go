@@ -18,7 +18,7 @@ func (t *toolset) functionBody() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_function_body",
 		Annotations: readOnlyAnnotations(),
-		Description: "Exact source, cyclomatic complexity, and LOC for functions, methods, and type/struct/interface declarations. Accepts canonical IDs, full Go identifiers, and repository-relative shorthands; use symbol_ids to fetch up to 10 bodies in one call and include_doc to keep leading doc comments. Batch mode returns partial results and reports unresolved IDs in errors.",
+		Description: "Exact source, cyclomatic complexity, and LOC for functions, methods, and type/struct/interface declarations. Accepts canonical IDs, full Go identifiers, and repository-relative shorthands; use symbol_ids to fetch up to 10 bodies in one call and include_doc to keep leading doc comments. Batch mode returns partial results and reports unresolved IDs in errors. Provide either symbol_id or symbol_ids, not both.",
 		InputSchema: object(map[string]any{
 			"symbol_id":   propString("Function, method, or type declaration ID (single-symbol mode)"),
 			"symbol_ids":  map[string]any{"type": "array", "maxItems": 10, "items": map[string]any{"type": "string"}, "description": "Batch symbol IDs (max 10, character-budgeted)"},
@@ -30,6 +30,9 @@ func (t *toolset) functionBody() mcp.Tool {
 			ids, err := stringSliceAliasArg(args, "symbol_ids", "ids")
 			if err != nil {
 				return err.Error(), true
+			}
+			if id != "" && hasArg(args, "symbol_ids", "ids") {
+				return "provide either 'symbol_id' or 'symbol_ids', not both", true
 			}
 			if id == "" && len(ids) == 0 {
 				return "provide 'symbol_id' or 'symbol_ids'", true
