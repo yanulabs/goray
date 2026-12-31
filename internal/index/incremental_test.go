@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"testing"
 )
@@ -154,6 +155,73 @@ func TestIncrementalEquivalence(t *testing.T) {
 	}
 }
 
+func TestIncrementalPackagesMetadata(t *testing.T) {
+	root, leafFile := writeIncrementalModule(t)
+	prev, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := prev.IncrementalPackages(); got != nil {
+		t.Fatalf("full build incremental packages = %v, want nil", got)
+	}
+	if err := os.WriteFile(leafFile, []byte("package leaf\n\nfunc Value() int { return 2 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	incremental, usedIncremental, _, err := BuildIncrementalContext(context.Background(), root, BuildOptions{}, prev, []string{leafFile})
+	if err != nil || !usedIncremental {
+		t.Fatalf("incremental build used=%v err=%v", usedIncremental, err)
+	}
+	want := []string{"example.com/inc/cmd/app", "example.com/inc/leaf", "example.com/inc/mid"}
+	sort.Strings(want)
+	if got := incremental.IncrementalPackages(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("incremental packages = %v, want %v", got, want)
+	}
+	got := incremental.IncrementalPackages()
+	got[0] = "mutated"
+	if again := incremental.IncrementalPackages(); !reflect.DeepEqual(again, want) {
+		t.Fatalf("IncrementalPackages returned mutable internal state: %v", again)
+	}
+	scope := incremental.IncrementalScopeSymbols()
+	if !slices.Contains(scope, "sym:example.com/inc/leaf.Value") || !slices.Contains(scope, "mod:leaf") {
+		t.Fatalf("incremental scope missing leaf symbols: %v", scope)
+	}
+	if slices.Contains(scope, "sym:example.com/inc/sibling.Alone") {
+		t.Fatalf("incremental scope includes unaffected sibling: %v", scope)
+	}
+	added, removed, ok := incremental.IncrementalEdgeChanges()
+	if !ok || len(added) != 0 || len(removed) != 0 {
+		t.Fatalf("incremental edge delta = added %v removed %v ok %v", added, removed, ok)
+	}
+	if _, _, ok := prev.IncrementalEdgeChanges(); ok {
+		t.Fatal("full build reported an incremental edge delta")
+	}
+	if err := os.WriteFile(leafFile, []byte("package leaf\n\nfunc Value() int { return helper() }\n\nfunc helper() int { return 2 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	withEdges, usedIncremental, _, err := BuildIncrementalContext(context.Background(), root, BuildOptions{}, incremental, []string{leafFile})
+	if err != nil || !usedIncremental {
+		t.Fatalf("edge-changing incremental build used=%v err=%v", usedIncremental, err)
+	}
+	added, removed, ok = withEdges.IncrementalEdgeChanges()
+	if !ok || len(added) != 1 || len(removed) != 0 {
+		t.Fatalf("edge-changing delta = added %v removed %v ok %v", added, removed, ok)
+	}
+	wantEdge := SummaryEdge{SrcID: "sym:example.com/inc/leaf.Value", DstID: "sym:example.com/inc/leaf.helper", Kind: "calls"}
+	if added[0] != wantEdge {
+		t.Fatalf("added edge = %+v, want %+v", added[0], wantEdge)
+	}
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/inc\n\ngo 1.23\n\n// touched\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fallback, used, _, err := BuildIncrementalContext(context.Background(), root, BuildOptions{}, incremental, []string{filepath.Join(root, "go.mod")})
+	if err != nil || used {
+		t.Fatalf("fallback build used=%v err=%v", used, err)
+	}
+	if got := fallback.IncrementalPackages(); got != nil {
+		t.Fatalf("fallback incremental packages = %v, want nil", got)
+	}
+}
+
 func TestIncrementalFallsBackForModuleAndPackageChanges(t *testing.T) {
 	root, leafFile := writeIncrementalModule(t)
 	prev, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
@@ -183,6 +251,59 @@ func TestIncrementalFallsBackForModuleAndPackageChanges(t *testing.T) {
 		t.Fatalf("new package: used=%v err=%v", used, err)
 	}
 	_ = leafFile
+}
+
+func TestSnapshotIDsTrackIncrementalBase(t *testing.T) {
+	root, leafFile := writeIncrementalModule(t)
+	prev, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prev.SnapshotID() == "" {
+		t.Fatal("full build has no snapshot ID")
+	}
+	if prev.IncrementalBaseID() != "" {
+		t.Fatalf("full build incremental base = %q, want empty", prev.IncrementalBaseID())
+	}
+
+	if err := os.WriteFile(leafFile, []byte("package leaf\n\nfunc Value() int { return 2 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first, used, _, err := BuildIncrementalContext(context.Background(), root, BuildOptions{}, prev, []string{leafFile})
+	if err != nil || !used {
+		t.Fatalf("first incremental build used=%v err=%v", used, err)
+	}
+	if first.SnapshotID() == "" || first.SnapshotID() == prev.SnapshotID() {
+		t.Fatalf("incremental snapshot ID = %q, want fresh ID distinct from %q", first.SnapshotID(), prev.SnapshotID())
+	}
+	if first.IncrementalBaseID() != prev.SnapshotID() {
+		t.Fatalf("first incremental base = %q, want %q", first.IncrementalBaseID(), prev.SnapshotID())
+	}
+
+	if err := os.WriteFile(leafFile, []byte("package leaf\n\nfunc Value() int { return 3 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	second, used, _, err := BuildIncrementalContext(context.Background(), root, BuildOptions{}, first, []string{leafFile})
+	if err != nil || !used {
+		t.Fatalf("second incremental build used=%v err=%v", used, err)
+	}
+	if second.SnapshotID() == first.SnapshotID() || second.SnapshotID() == prev.SnapshotID() {
+		t.Fatalf("second incremental snapshot ID %q is not unique", second.SnapshotID())
+	}
+	if second.IncrementalBaseID() != first.SnapshotID() {
+		t.Fatalf("second incremental base = %q, want %q", second.IncrementalBaseID(), first.SnapshotID())
+	}
+
+	full, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.IncrementalBaseID() != "" {
+		t.Fatalf("full build incremental base = %q, want empty", full.IncrementalBaseID())
+	}
+	if full.SnapshotID() == prev.SnapshotID() || full.SnapshotID() == first.SnapshotID() {
+		t.Fatalf("full snapshot ID %q is not unique", full.SnapshotID())
+	}
 }
 
 func TestIncrementalSyntaxErrorKeepsStoreHealthy(t *testing.T) {
