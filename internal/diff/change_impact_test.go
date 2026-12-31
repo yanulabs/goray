@@ -411,6 +411,98 @@ deleted file mode 100644
 	}
 }
 
+func TestParseGitDiffHunkBodyHeadersDoNotCorruptFile(t *testing.T) {
+	output := `diff --git a/api/api.go b/api/api.go
+index 1111111..2222222 100644
+--- a/api/api.go
++++ b/api/api.go
+@@ -3 +3,2 @@
+--- something
++++ something
+@@ -8 +9 @@
+--- /dev/null
++++ /dev/null
+new file mode 100644
+deleted file mode 100644
+rename from wrong.go
+rename to wrong.go
+`
+	files := parseGitDiff(output)
+	if len(files) != 1 {
+		t.Fatalf("files = %+v", files)
+	}
+	file := files[0]
+	if file.Path != "api/api.go" || file.OldPath != "api/api.go" || file.Status != ChangeModified {
+		t.Fatalf("file = %+v", file)
+	}
+	if len(file.Hunks) != 2 || file.AddedLines != 3 || file.RemovedLines != 2 {
+		t.Fatalf("hunks = %+v added=%d removed=%d", file.Hunks, file.AddedLines, file.RemovedLines)
+	}
+}
+
+func TestParseGitDiffHandlesOversizedLines(t *testing.T) {
+	hugeLine := "+" + strings.Repeat("x", 4*1024*1024+100)
+	output := strings.Join([]string{
+		"diff --git a/big.go b/big.go",
+		"--- a/big.go",
+		"+++ b/big.go",
+		"@@ -1 +1 @@",
+		"-old",
+		hugeLine,
+		"diff --git a/after.go b/after.go",
+		"--- a/after.go",
+		"+++ b/after.go",
+		"@@ -1 +1 @@",
+		"-before",
+		"+after",
+		"",
+	}, "\n")
+	files := parseGitDiff(output)
+	if len(files) != 2 {
+		t.Fatalf("files = %d, want 2", len(files))
+	}
+	if files[0].Path != "after.go" || files[1].Path != "big.go" {
+		t.Fatalf("paths = %q, %q", files[0].Path, files[1].Path)
+	}
+	if files[1].AddedLines != 1 || files[1].RemovedLines != 1 {
+		t.Fatalf("big.go = %+v", files[1])
+	}
+}
+
+func TestChangeImpactHunkHeaderLikeLinesDoNotCorruptFileRecord(t *testing.T) {
+	root := t.TempDir()
+	writeImpactFile(t, root, "go.mod", "module example.com/impact\n\ngo 1.23\n")
+	writeImpactFile(t, root, "api/api.go", "package api\n\nfunc Stable(x int) int {\n\tscript := `\n-- something\n-- /dev/null\n`\n\t_ = script\n\treturn x\n}\n")
+	commitImpactRepo(t, root)
+	writeImpactFile(t, root, "api/api.go", "package api\n\nfunc Stable(x int) int {\n\tscript := `\n++ something\n++ /dev/null\n`\n\t_ = script\n\treturn x + 1\n}\n")
+
+	rawDiff := gitImpactRun(t, root, "diff", "--unified=0", "--no-color", "HEAD", "--")
+	for _, hunkLine := range []string{"\n--- something\n", "\n--- /dev/null\n", "\n+++ something\n", "\n+++ /dev/null\n"} {
+		if !strings.Contains(rawDiff, hunkLine) {
+			t.Fatalf("git diff missing %q:\n%s", hunkLine, rawDiff)
+		}
+	}
+
+	report := buildImpact(t, root, ChangeImpactOptions{})
+	if len(report.ChangedFiles) != 1 {
+		t.Fatalf("changed files = %+v", report.ChangedFiles)
+	}
+	file := report.ChangedFiles[0]
+	if file.Path != "api/api.go" || file.OldPath != "" || file.Status != ChangeModified {
+		t.Fatalf("changed file = %+v", file)
+	}
+	if !reflect.DeepEqual(file.Symbols, []string{"example.com/impact/api.Stable"}) {
+		t.Fatalf("changed file symbols = %v", file.Symbols)
+	}
+	if len(report.Changes) != 1 {
+		t.Fatalf("changes = %v", changeIDs(report))
+	}
+	change := report.Changes[0]
+	if change.ID != "example.com/impact/api.Stable" || change.Change != ChangeModified {
+		t.Fatalf("change = %+v", change)
+	}
+}
+
 func TestChangeImpactSubdirectoryAndBuildTags(t *testing.T) {
 	root := t.TempDir()
 	writeImpactFile(t, root, "README.md", "fixture\n")

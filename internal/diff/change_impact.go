@@ -177,6 +177,7 @@ func changedFilesContext(ctx context.Context, repo, baseCommit, rel, headRoot st
 func parseGitDiff(output string) []changedFileDiff {
 	var files []changedFileDiff
 	var current *changedFileDiff
+	inHunk := false
 	flush := func() {
 		if current == nil {
 			return
@@ -191,56 +192,68 @@ func parseGitDiff(output string) []changedFileDiff {
 			files = append(files, *current)
 		}
 		current = nil
+		inHunk = false
 	}
-	scanner := bufio.NewScanner(strings.NewReader(output))
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for scanner.Scan() {
-		line := scanner.Text()
-		switch {
-		case strings.HasPrefix(line, "diff --git "):
-			flush()
-			current = &changedFileDiff{}
-			if oldPath, newPath := parseDiffGitHeader(line); newPath != "" {
-				current.OldPath = oldPath
-				current.Path = newPath
-			}
-		case current == nil:
-			continue
-		case strings.HasPrefix(line, "new file mode "):
-			current.Status = ChangeAdded
-		case strings.HasPrefix(line, "deleted file mode "):
-			current.Status = ChangeRemoved
-		case strings.HasPrefix(line, "rename from "):
-			current.OldPath = unquoteGitPath(strings.TrimPrefix(line, "rename from "))
-			current.Status = ChangeRenamed
-		case strings.HasPrefix(line, "rename to "):
-			current.Path = unquoteGitPath(strings.TrimPrefix(line, "rename to "))
-			current.Status = ChangeRenamed
-		case strings.HasPrefix(line, "--- "):
-			value := unquoteGitPath(strings.TrimPrefix(line, "--- "))
-			if value == "/dev/null" {
+	reader := bufio.NewReader(strings.NewReader(output))
+	for {
+		line, readErr := reader.ReadString('\n')
+		if len(line) > 0 {
+			line = strings.TrimSuffix(line, "\n")
+			line = strings.TrimSuffix(line, "\r")
+			switch {
+			case strings.HasPrefix(line, "diff --git "):
+				flush()
+				current = &changedFileDiff{}
+				if oldPath, newPath := parseDiffGitHeader(line); newPath != "" {
+					current.OldPath = oldPath
+					current.Path = newPath
+				}
+			case current == nil:
+				continue
+			case strings.HasPrefix(line, "@@ "):
+				inHunk = true
+				hunk, ok := parseHunkHeader(line)
+				if !ok {
+					continue
+				}
+				current.Hunks = append(current.Hunks, hunk)
+				current.AddedLines += hunk.NewLines
+				current.RemovedLines += hunk.OldLines
+			case inHunk:
+				// Hunk bodies (added/removed lines) can start with prefixes
+				// such as "--- " or "+++ "; never treat them as file headers.
+				continue
+			case strings.HasPrefix(line, "new file mode "):
 				current.Status = ChangeAdded
-			} else if pathValue := stripDiffPrefix(value); pathValue != "" {
-				current.OldPath = pathValue
-				if current.Path == "" {
+			case strings.HasPrefix(line, "deleted file mode "):
+				current.Status = ChangeRemoved
+			case strings.HasPrefix(line, "rename from "):
+				current.OldPath = unquoteGitPath(strings.TrimPrefix(line, "rename from "))
+				current.Status = ChangeRenamed
+			case strings.HasPrefix(line, "rename to "):
+				current.Path = unquoteGitPath(strings.TrimPrefix(line, "rename to "))
+				current.Status = ChangeRenamed
+			case strings.HasPrefix(line, "--- "):
+				value := unquoteGitPath(strings.TrimPrefix(line, "--- "))
+				if value == "/dev/null" {
+					current.Status = ChangeAdded
+				} else if pathValue := stripDiffPrefix(value); pathValue != "" {
+					current.OldPath = pathValue
+					if current.Path == "" {
+						current.Path = pathValue
+					}
+				}
+			case strings.HasPrefix(line, "+++ "):
+				value := unquoteGitPath(strings.TrimPrefix(line, "+++ "))
+				if value == "/dev/null" {
+					current.Status = ChangeRemoved
+				} else if pathValue := stripDiffPrefix(value); pathValue != "" {
 					current.Path = pathValue
 				}
 			}
-		case strings.HasPrefix(line, "+++ "):
-			value := unquoteGitPath(strings.TrimPrefix(line, "+++ "))
-			if value == "/dev/null" {
-				current.Status = ChangeRemoved
-			} else if pathValue := stripDiffPrefix(value); pathValue != "" {
-				current.Path = pathValue
-			}
-		case strings.HasPrefix(line, "@@ "):
-			hunk, ok := parseHunkHeader(line)
-			if !ok {
-				continue
-			}
-			current.Hunks = append(current.Hunks, hunk)
-			current.AddedLines += hunk.NewLines
-			current.RemovedLines += hunk.OldLines
+		}
+		if readErr != nil {
+			break
 		}
 	}
 	flush()
