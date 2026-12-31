@@ -53,7 +53,80 @@ automatically for each `v*` tag.
 
 Download Linux, macOS, or Windows archives (amd64/arm64) from
 [GitHub Releases](https://github.com/yanulabs/goray/releases). Each release
-includes `checksums.txt` with SHA-256 digests.
+includes `checksums.txt` with SHA-256 digests covering the archives and the
+Linux packages below.
+
+### Linux packages (deb, rpm, apk)
+
+Every release publishes `.deb`, `.rpm`, and `.apk` packages for Linux `amd64`
+and `arm64`, named `goray_<version>_linux_<arch>.<ext>`. Download the package
+for your distribution and architecture from
+[GitHub Releases](https://github.com/yanulabs/goray/releases).
+
+Debian / Ubuntu (`.deb`):
+
+```sh
+sudo dpkg -i goray_<version>_linux_amd64.deb
+goray version
+
+# Upgrade
+sudo dpkg -i goray_<new-version>_linux_amd64.deb
+
+# Uninstall
+sudo dpkg -r goray
+```
+
+Fedora / RHEL-compatible (`.rpm`):
+
+```sh
+sudo rpm -i goray_<version>_linux_amd64.rpm
+goray version
+
+# Upgrade
+sudo rpm -U goray_<new-version>_linux_amd64.rpm
+
+# Uninstall
+sudo rpm -e goray
+```
+
+Alpine (`.apk`):
+
+```sh
+sudo apk add --allow-untrusted goray_<version>_linux_amd64.apk
+goray version
+
+# Upgrade
+sudo apk add --allow-untrusted --upgrade goray_<new-version>_linux_amd64.apk
+
+# Uninstall
+sudo apk del goray
+```
+
+Packages are built with [nFPM](https://nfpm.goreleaser.com/) from the same
+static `CGO_ENABLED=0` binary as the archives and install:
+
+- `/usr/bin/goray`
+- `/usr/share/doc/goray/LICENSE`
+- `/usr/share/doc/goray/README.md`
+- `/usr/share/doc/goray/CHANGELOG.md`
+
+Package metadata:
+
+- Name `goray`, vendor `Yanu Labs`, homepage
+  <https://github.com/yanulabs/goray>, license `MIT`, maintainer
+  `Yanu Labs <36811836+Yanujz@users.noreply.github.com>`.
+- Debian section `devel`, priority `optional`; RPM group `Development/Tools`.
+- No runtime dependencies: a pure-Go static binary that never requires a
+  runtime or external service.
+- Debian packages do not carry standard vendor/license control fields; the MIT
+  license is shipped in `/usr/share/doc/goray/LICENSE`. RPM metadata records
+  vendor and license; APK metadata records license.
+- Packages are unsigned and not served from hosted apt/yum/apk repositories, so
+  Alpine installs use `--allow-untrusted`. Verify downloads against the
+  release's `checksums.txt`.
+
+Inspect package metadata with `dpkg-deb --info <file>.deb`,
+`rpm -qpi <file>.rpm`, or `apk info -a goray` after installation.
 
 ### From a local checkout
 

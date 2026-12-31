@@ -96,7 +96,9 @@ Releases use Semantic Versioning and are published from annotated tags.
    git push origin v0.1.0
    ```
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`, which verifies the tree and publishes GoReleaser archives and `checksums.txt` for Linux, macOS, and Windows on amd64/arm64. It then generates `Formula/goray.rb` with `scripts/homebrew-formula`, publishes it to [`yanulabs/homebrew-tap`](https://github.com/yanulabs/homebrew-tap), and audits the published formula on macOS.
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which verifies the tree and publishes GoReleaser archives for Linux, macOS, and Windows on amd64/arm64, Linux `.deb`, `.rpm`, and `.apk` packages on amd64/arm64, and `checksums.txt` covering all release artifacts. It then generates `Formula/goray.rb` with `scripts/homebrew-formula`, publishes it to [`yanulabs/homebrew-tap`](https://github.com/yanulabs/homebrew-tap), and audits the published formula on macOS.
+
+CI's `Linux packages` job builds a GoReleaser snapshot and smoke-tests the generated `.deb`, `.rpm`, and `.apk` packages in Debian, Fedora, and Alpine containers, checking package metadata, installed files, `goray version`, and removal behavior.
 
 The Homebrew step requires the `HOMEBREW_TAP_GITHUB_TOKEN` repository secret: a fine-grained personal access token with `Contents: Read and write` access to the tap repository only. The default `GITHUB_TOKEN` is scoped to this repository and cannot push to another one. If the secret is missing, the release still succeeds with a warning but skips the tap publish and the macOS formula audit; publish `Formula/goray.rb` manually or add the secret and rerun the failed job.
 
