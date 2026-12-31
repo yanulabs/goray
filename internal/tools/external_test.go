@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/yanulabs/goray/internal/index"
@@ -34,6 +35,13 @@ import (
 func Run() error {
 	if err := api.Do(); err != nil {
 		return fmt.Errorf("run: %w", err)
+	}
+	return nil
+}
+
+func RunAgain() error {
+	if err := api.Do(); err != nil {
+		return err
 	}
 	return nil
 }
@@ -109,6 +117,100 @@ func TestExternalDependenciesTool(t *testing.T) {
 	}
 	if len(stdlib.Vulnerable) != 1 || !stdlib.Vulnerable[0].Found || !stdlib.Vulnerable[0].Reachable {
 		t.Fatalf("vulnerable = %+v", stdlib.Vulnerable)
+	}
+}
+
+func TestExternalDependenciesToolLimitValidation(t *testing.T) {
+	idx := buildExternalToolFixture(t)
+	tool := toolMap(t, idx)["get_external_dependencies"]
+
+	for _, tc := range []struct {
+		name       string
+		limit      float64
+		wantDetail string
+	}{
+		{name: "zero", limit: 0, wantDetail: ">= 1"},
+		{name: "negative", limit: -1, wantDetail: ">= 1"},
+		{name: "above maximum", limit: 501, wantDetail: "<= 500"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text, failed := runValidatedTool(tool, map[string]any{"limit": tc.limit})
+			if !failed {
+				t.Fatalf("limit %v accepted: %s", tc.limit, text)
+			}
+			if !strings.Contains(text, `"limit"`) || !strings.Contains(text, tc.wantDetail) {
+				t.Fatalf("limit %v error = %q, want %q and %q", tc.limit, text, `"limit"`, tc.wantDetail)
+			}
+		})
+	}
+}
+
+func TestExternalDependenciesToolPaginationTerminates(t *testing.T) {
+	idx := buildExternalToolFixture(t)
+	tool := toolMap(t, idx)["get_external_dependencies"]
+
+	for _, tc := range []struct {
+		name  string
+		limit float64
+	}{
+		{name: "limit 1", limit: 1},
+		{name: "limit 2", limit: 2},
+		{name: "max limit", limit: 500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			offset := 0
+			pages := 0
+			importsSeen := 0
+			symbolsSeen := 0
+			for {
+				text, failed := runValidatedTool(tool, map[string]any{
+					"limit":  tc.limit,
+					"offset": float64(offset),
+				})
+				if failed {
+					t.Fatalf("page at offset %d failed: %s", offset, text)
+				}
+				var report index.ExternalDependencyReport
+				if err := json.Unmarshal([]byte(text), &report); err != nil {
+					t.Fatalf("decode page: %v\n%s", err, text)
+				}
+				pages++
+				if pages > 10 {
+					t.Fatalf("pagination did not terminate after %d pages", pages)
+				}
+				if report.ImportsReturned > int(tc.limit) || report.SymbolsReturned > int(tc.limit) {
+					t.Fatalf("page exceeded limit %v: imports=%d symbols=%d",
+						tc.limit, report.ImportsReturned, report.SymbolsReturned)
+				}
+				importsSeen += report.ImportsReturned
+				symbolsSeen += report.SymbolsReturned
+				if !report.Truncated {
+					if report.NextOffset != 0 {
+						t.Fatalf("final page at offset %d has next_offset %d", offset, report.NextOffset)
+					}
+					break
+				}
+				if report.NextOffset <= offset {
+					t.Fatalf("truncated page at offset %d did not advance: next_offset=%d", offset, report.NextOffset)
+				}
+				offset = report.NextOffset
+			}
+			if importsSeen != 1 || symbolsSeen < 2 {
+				t.Fatalf("paginated imports=%d symbols=%d, want imports=1 symbols>=2", importsSeen, symbolsSeen)
+			}
+		})
+	}
+
+	text, failed := runValidatedTool(tool, map[string]any{"limit": float64(1), "offset": float64(100)})
+	if failed {
+		t.Fatalf("offset beyond total failed: %s", text)
+	}
+	var offscreen index.ExternalDependencyReport
+	if err := json.Unmarshal([]byte(text), &offscreen); err != nil {
+		t.Fatalf("decode offscreen page: %v\n%s", err, text)
+	}
+	if offscreen.Truncated || offscreen.NextOffset != 0 || offscreen.ImportsReturned != 0 || offscreen.SymbolsReturned != 0 {
+		t.Fatalf("offset beyond total = %+v", offscreen)
 	}
 }
 
