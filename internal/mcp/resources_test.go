@@ -22,12 +22,18 @@ func stubResourceTool(name string) Tool {
 
 func serveResourceRequests(t *testing.T, tools []Tool, lines []string) map[string]map[string]json.RawMessage {
 	t.Helper()
+	return serveResourceRequestsWithDisabled(t, tools, nil, lines)
+}
+
+func serveResourceRequestsWithDisabled(t *testing.T, tools []Tool, disabled []string, lines []string) map[string]map[string]json.RawMessage {
+	t.Helper()
 	input := strings.Join(append([]string{
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 	}, lines...), "\n")
 	var out strings.Builder
 	srv := NewServer(strings.NewReader(input), &out, tools)
+	srv.SetDisabledTools(disabled)
 	if err := srv.Serve(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -147,6 +153,75 @@ func TestResourceReadMissingBackingTool(t *testing.T) {
 	}
 }
 
+func TestResourcesListFiltersDisabledBackingTools(t *testing.T) {
+	responses := serveResourceRequestsWithDisabled(t,
+		[]Tool{stubResourceTool("get_codebase_map"), stubResourceTool("get_module_overview")},
+		[]string{"get_codebase_map"},
+		[]string{
+			`{"jsonrpc":"2.0","id":2,"method":"resources/list"}`,
+			`{"jsonrpc":"2.0","id":3,"method":"resources/templates/list"}`,
+			`{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"goray://map"}}`,
+			`{"jsonrpc":"2.0","id":5,"method":"shutdown"}`,
+		})
+	if resources := resultOf(t, responses["2"])["resources"].([]any); len(resources) != 0 {
+		t.Fatalf("resources/list advertised disabled backing tool: %v", resources)
+	}
+	templates := resultOf(t, responses["3"])["resourceTemplates"].([]any)
+	if len(templates) != 1 || templates[0].(map[string]any)["uriTemplate"] != "goray://module/{module}" {
+		t.Fatalf("resources/templates/list = %v", templates)
+	}
+	var errResp map[string]any
+	if err := json.Unmarshal(responses["4"]["error"], &errResp); err != nil {
+		t.Fatalf("disabled resource read = %v, want error", responses["4"])
+	}
+	if int(errResp["code"].(float64)) != -32602 {
+		t.Fatalf("disabled resource read error = %v, want -32602", errResp)
+	}
+
+	tools := []Tool{stubResourceTool("get_codebase_map"), stubResourceTool("get_module_overview")}
+	responses = serveResourceRequestsWithDisabled(t, tools, []string{"get_module_overview"}, []string{
+		`{"jsonrpc":"2.0","id":2,"method":"resources/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"resources/templates/list"}`,
+		`{"jsonrpc":"2.0","id":4,"method":"shutdown"}`,
+	})
+	resources := resultOf(t, responses["2"])["resources"].([]any)
+	if len(resources) != 1 || resources[0].(map[string]any)["uri"] != "goray://map" {
+		t.Fatalf("resources/list = %v", resources)
+	}
+	if templates := resultOf(t, responses["3"])["resourceTemplates"].([]any); len(templates) != 0 {
+		t.Fatalf("resources/templates/list advertised disabled backing tool: %v", templates)
+	}
+}
+
+func TestResourceReadRejectsUnknownQueryParams(t *testing.T) {
+	responses := serveResourceRequests(t,
+		[]Tool{stubResourceTool("get_codebase_map"), stubResourceTool("get_module_overview")},
+		[]string{
+			`{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"goray://map?top_modules=5"}}`,
+			`{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"goray://module/internal/index?typo=1"}}`,
+			`{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"goray://map?format=json&detail=full&root_dir=/tmp&workspace=true"}}`,
+			`{"jsonrpc":"2.0","id":5,"method":"shutdown"}`,
+		})
+	for _, id := range []string{"2", "3"} {
+		var errResp map[string]any
+		if err := json.Unmarshal(responses[id]["error"], &errResp); err != nil {
+			t.Fatalf("response %s = %v, want error", id, responses[id])
+		}
+		if int(errResp["code"].(float64)) != -32602 {
+			t.Fatalf("response %s error = %v, want -32602", id, errResp)
+		}
+		message, _ := errResp["message"].(string)
+		for _, want := range []string{"unknown query parameter", "format", "detail", "root_dir", "workspace"} {
+			if !strings.Contains(message, want) {
+				t.Fatalf("response %s message %q missing %q", id, message, want)
+			}
+		}
+	}
+	if _, ok := responses["4"]["error"]; ok {
+		t.Fatalf("known query parameters failed: %v", responses["4"])
+	}
+}
+
 func TestParseResourceURI(t *testing.T) {
 	for _, test := range []struct {
 		uri    string
@@ -157,8 +232,10 @@ func TestParseResourceURI(t *testing.T) {
 		{"goray://map", "get_codebase_map", "", true},
 		{"goray://map?workspace=true", "get_codebase_map", "", true},
 		{"goray://map/extra", "", "", false},
+		{"goray://map?top_modules=5", "", "", false},
 		{"goray://module/internal/index", "get_module_overview", "internal/index", true},
 		{"goray://module/", "", "", false},
+		{"goray://module/internal/index?typo=1", "", "", false},
 		{"goray://unknown", "", "", false},
 		{"https://example.com/map", "", "", false},
 		{"goray://map?workspace=bogus", "", "", false},

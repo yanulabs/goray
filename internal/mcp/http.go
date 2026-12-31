@@ -135,7 +135,7 @@ func (h *httpHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeMCPError(w, http.StatusInternalServerError, "internal error: one request produced multiple responses")
 		return
 	}
-	if isInitializeRequest(body) {
+	if responses[0].Error == nil && isInitializeRequest(body) {
 		id, err := newSessionID()
 		if err != nil {
 			writeMCPError(w, http.StatusInternalServerError, "failed to create MCP session id")
@@ -183,7 +183,10 @@ func (h *httpHandler) hostAllowed(authority string) bool {
 		if !strings.EqualFold(host, allowedHost) {
 			continue
 		}
-		if port == "" || allowedPort == "" || port == allowedPort {
+		if allowedPort == "" || port == allowedPort {
+			return true
+		}
+		if port == "" && (allowedPort == "80" || allowedPort == "443") {
 			return true
 		}
 	}
