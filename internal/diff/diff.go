@@ -38,7 +38,25 @@ type Options struct {
 	GOOS   string
 	GOARCH string
 	FailOn []string
-	// ConfigPath optionally selects the .goray.yml architecture rules file.
+	// FailOnSet records that the caller explicitly supplied FailOn (even an
+	// empty list), overriding diff.fail_on from .goray.yml. A non-empty FailOn
+	// also overrides for programmatic callers.
+	FailOnSet bool
+	// HotspotComplexity overrides diff.hotspot_complexity when > 0. Zero uses
+	// the config value, or the default (10) when unset.
+	HotspotComplexity int
+	// Ignore overrides the config ignore globs when IgnoreSet is true or the
+	// list is non-empty.
+	Ignore    []string
+	IgnoreSet bool
+	// BaselinePath overrides the config baseline path when BaselinePathSet is
+	// true; an empty override disables the baseline.
+	BaselinePath    string
+	BaselinePathSet bool
+	// WriteBaseline snapshots the current findings to the effective baseline
+	// path and exits without evaluating gates. It requires a working-tree diff.
+	WriteBaseline bool
+	// ConfigPath optionally selects the .goray.yml config file.
 	// Relative paths resolve against the indexed root; when empty the default
 	// config is searched from the root upward to the repository root.
 	ConfigPath string
@@ -71,8 +89,8 @@ func normalizeOptions(opts Options) Options {
 // deadCodeModeFor selects reachability dead-code semantics when the
 // dead_code_unreachable gate was requested; the Dead section of the report
 // then uses unreachable mode.
-func deadCodeModeFor(opts Options) string {
-	for _, gate := range opts.FailOn {
+func deadCodeModeFor(gates []string) string {
+	for _, gate := range gates {
 		if gate == GateDeadCodeUnreachable {
 			return index.DeadCodeUnreachable
 		}
@@ -104,8 +122,16 @@ func BuildContext(ctx context.Context, opts Options) (Report, error) {
 	}
 	defer ws.cleanup()
 
+	if ws.opts.WriteBaseline && ws.headCommit != "" {
+		return Report{}, &UsageError{Message: "--write-baseline requires a working-tree diff; omit --head and base..head"}
+	}
+
 	if ws.headCommit == "" {
-		rules, rulesPath, rulesConfigured, err := loadLayeringConfig(ws.headRoot, ws.opts.ConfigPath)
+		rules, rulesPath, rulesConfigured, err := loadConfig(ws.headRoot, ws.opts.ConfigPath)
+		if err != nil {
+			return Report{}, err
+		}
+		settings, err := resolveDiffSettings(ws.opts, rules, rulesPath, rulesConfigured, ws.headRoot)
 		if err != nil {
 			return Report{}, err
 		}
@@ -117,10 +143,14 @@ func BuildContext(ctx context.Context, opts Options) (Report, error) {
 		if err != nil {
 			return Report{}, err
 		}
-		return finishWorkingTreeReport(ctx, ws.opts, ws.repo, ws.baseCommit, rules, rulesPath, rulesConfigured, base, head)
+		return finishWorkingTreeReport(ctx, ws.opts, settings, ws.repo, ws.baseCommit, rules, rulesPath, rulesConfigured, base, head)
 	}
 
-	rules, rulesPath, rulesConfigured, err := loadLayeringConfig(ws.headRoot, ws.opts.ConfigPath)
+	rules, rulesPath, rulesConfigured, err := loadConfig(ws.headRoot, ws.opts.ConfigPath)
+	if err != nil {
+		return Report{}, err
+	}
+	settings, err := resolveDiffSettings(ws.opts, rules, rulesPath, rulesConfigured, ws.headRoot)
 	if err != nil {
 		return Report{}, err
 	}
@@ -132,7 +162,7 @@ func BuildContext(ctx context.Context, opts Options) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	return finishRefReport(ws.opts, ws.baseCommit, ws.headCommit, rules, rulesPath, rulesConfigured, base, head)
+	return finishRefReport(ws.opts, settings, ws.baseCommit, ws.headCommit, rules, rulesPath, rulesConfigured, base, head)
 }
 
 // BuildWithHeadContext compares an existing live index snapshot (the working
@@ -155,7 +185,11 @@ func BuildWithHeadContext(ctx context.Context, opts Options, head *index.Index) 
 		return Report{}, err
 	}
 	defer ws.cleanup()
-	rules, rulesPath, rulesConfigured, err := loadLayeringConfig(ws.headRoot, ws.opts.ConfigPath)
+	rules, rulesPath, rulesConfigured, err := loadConfig(ws.headRoot, ws.opts.ConfigPath)
+	if err != nil {
+		return Report{}, err
+	}
+	settings, err := resolveDiffSettings(ws.opts, rules, rulesPath, rulesConfigured, ws.headRoot)
 	if err != nil {
 		return Report{}, err
 	}
@@ -163,7 +197,7 @@ func BuildWithHeadContext(ctx context.Context, opts Options, head *index.Index) 
 	if err != nil {
 		return Report{}, err
 	}
-	return finishWorkingTreeReport(ctx, ws.opts, ws.repo, ws.baseCommit, rules, rulesPath, rulesConfigured, base, head)
+	return finishWorkingTreeReport(ctx, ws.opts, settings, ws.repo, ws.baseCommit, rules, rulesPath, rulesConfigured, base, head)
 }
 
 // resolveRepoRefs resolves the git repository plus the base commit and, when
@@ -244,8 +278,11 @@ func addRefWorktree(ctx context.Context, opts Options, repo, commit, rel, label 
 	return root, cleanup, nil
 }
 
-func finishWorkingTreeReport(ctx context.Context, opts Options, repo, baseCommit string, rules layering.Config, rulesPath string, rulesConfigured bool, base, head *index.Index) (Report, error) {
-	report, err := CompareWithLayeringMode(base, head, rules, rulesPath, rulesConfigured, deadCodeModeFor(opts))
+func finishWorkingTreeReport(ctx context.Context, opts Options, settings diffSettings, repo, baseCommit string, rules layering.Config, rulesPath string, rulesConfigured bool, base, head *index.Index) (Report, error) {
+	report, err := CompareWithOptions(base, head, rules, rulesPath, rulesConfigured, CompareOptions{
+		DeadCodeMode:      deadCodeModeFor(settings.failOn),
+		HotspotComplexity: settings.hotspotComplexity,
+	})
 	if err != nil {
 		return Report{}, layeringUsageError(err)
 	}
@@ -256,13 +293,21 @@ func finishWorkingTreeReport(ctx context.Context, opts Options, repo, baseCommit
 	if headCommit, err := gitOutput(ctx, repo, "rev-parse", "--verify", "HEAD^{commit}"); err == nil {
 		report.Head = strings.TrimSpace(headCommit)
 	}
-	report.Failed = FailedGates(report, opts.FailOn)
 	report.Partial, report.ExcludedPackages = partialIndexState(base, head)
+	if err := finalizeReport(&report, settings, base, head); err != nil {
+		return Report{}, err
+	}
 	return report, nil
 }
 
-func finishRefReport(opts Options, baseCommit, headCommit string, rules layering.Config, rulesPath string, rulesConfigured bool, base, head *index.Index) (Report, error) {
-	report, err := CompareWithLayeringMode(base, head, rules, rulesPath, rulesConfigured, deadCodeModeFor(opts))
+func finishRefReport(opts Options, settings diffSettings, baseCommit, headCommit string, rules layering.Config, rulesPath string, rulesConfigured bool, base, head *index.Index) (Report, error) {
+	if settings.writeBaseline {
+		return Report{}, &UsageError{Message: "--write-baseline requires a working-tree diff; omit --head and base..head"}
+	}
+	report, err := CompareWithOptions(base, head, rules, rulesPath, rulesConfigured, CompareOptions{
+		DeadCodeMode:      deadCodeModeFor(settings.failOn),
+		HotspotComplexity: settings.hotspotComplexity,
+	})
 	if err != nil {
 		return Report{}, layeringUsageError(err)
 	}
@@ -270,12 +315,51 @@ func finishRefReport(opts Options, baseCommit, headCommit string, rules layering
 	report.BaseCommit = baseCommit
 	report.HeadRef = strings.TrimSpace(opts.HeadRef)
 	report.Head = headCommit
-	report.Failed = FailedGates(report, opts.FailOn)
 	report.Partial, report.ExcludedPackages = partialIndexState(base, head)
+	if err := finalizeReport(&report, settings, base, head); err != nil {
+		return Report{}, err
+	}
 	return report, nil
 }
 
-func loadLayeringConfig(root, explicit string) (layering.Config, string, bool, error) {
+func finalizeReport(report *Report, settings diffSettings, base, head *index.Index) error {
+	if settings.ignore != nil && settings.ignore.Len() > 0 {
+		report.IgnoredFindings = filterReportIgnored(report, settings.ignore, base, head)
+	}
+	if settings.writeBaseline {
+		if settings.baselinePath == "" {
+			return &UsageError{Message: "--write-baseline requires a baseline path (set baseline in .goray.yml or pass --baseline)"}
+		}
+		if err := writeBaseline(settings.baselinePath, collectBaselineFindings(*report)); err != nil {
+			return err
+		}
+		capHotspotDeltas(report)
+		report.BaselinePath = settings.baselineDisplay
+		report.Failed = nil
+		return nil
+	}
+	if settings.baselinePath != "" {
+		doc, err := loadBaseline(settings.baselinePath, settings.baselineRequired)
+		if err != nil {
+			return err
+		}
+		if doc != nil {
+			report.BaselinePath = settings.baselineDisplay
+			report.BaselinedFindings = filterReportBaselined(report, doc)
+		}
+	}
+	capHotspotDeltas(report)
+	report.Failed = FailedGates(*report, settings.failOn)
+	return nil
+}
+
+func capHotspotDeltas(report *Report) {
+	if len(report.Hotspots.TopDelta) > maxDiffHotspotDeltas {
+		report.Hotspots.TopDelta = report.Hotspots.TopDelta[:maxDiffHotspotDeltas]
+	}
+}
+
+func loadConfig(root, explicit string) (layering.Config, string, bool, error) {
 	cfg, path, configured, err := layering.Load(root, explicit)
 	if err != nil {
 		return layering.Config{}, "", false, layeringUsageError(err)
@@ -286,7 +370,7 @@ func loadLayeringConfig(root, explicit string) (layering.Config, string, bool, e
 func layeringUsageError(err error) error {
 	var configErr *layering.ConfigError
 	if errors.As(err, &configErr) {
-		return &UsageError{Message: fmt.Sprintf("invalid architecture rules: %v", err)}
+		return &UsageError{Message: fmt.Sprintf("invalid config: %v", err)}
 	}
 	return err
 }

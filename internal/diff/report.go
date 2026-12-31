@@ -31,6 +31,13 @@ type Report struct {
 	// failed to load. ExcludedPackages lists the omitted production packages.
 	Partial          bool     `json:"partial,omitempty"`
 	ExcludedPackages []string `json:"excluded_packages,omitempty"`
+	// IgnoredFindings and BaselinedFindings count delta findings removed by
+	// .goray.yml ignore globs and the configured baseline. BaselinePath is the
+	// configured/selected baseline file when one was read or written. All are
+	// omitted from JSON when unused so existing payloads stay unchanged.
+	IgnoredFindings   int    `json:"ignored_findings,omitempty"`
+	BaselinedFindings int    `json:"baselined_findings,omitempty"`
+	BaselinePath      string `json:"baseline_path,omitempty"`
 }
 
 // Counters reports package, file, LOC, symbol, module-edge, and hotspot totals.

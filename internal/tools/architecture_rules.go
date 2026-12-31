@@ -11,9 +11,9 @@ func (t *toolset) architectureRules() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_architecture_rules",
 		Annotations: readOnlyAnnotations(),
-		Description: "Evaluate declarative architecture layering rules from .goray.yml: named layers (package/module globs), deny/allow dependency edges, and optional rejection of production imports of test-only packages. Returns the validated rules and every current violation with exact importing file:line. Pass config to select another file; relative paths resolve against the project root. Invalid rules return architecture_rules_failed.",
+		Description: "Evaluate declarative architecture layering rules from .goray.yml (or .goray.json): named layers (package/module globs), deny/allow dependency edges, and optional rejection of production imports of test-only packages. Returns the validated rules and every current violation with exact importing file:line. Pass config to select another file; relative paths resolve against the project root. Invalid rules return architecture_rules_failed.",
 		InputSchema: object(map[string]any{
-			"config": propString("Optional rules config path relative to the project root (default: search .goray.yml from the root upward)"),
+			"config": propString("Optional config path relative to the project root (default: search .goray.yml, then .goray.json, from the root upward)"),
 			"format": propEnum("Output format (default: markdown)", "markdown", "json"),
 		}),
 		Run: t.indexed(func(_ *toolset, idx *index.Index, args map[string]any) (string, bool) {

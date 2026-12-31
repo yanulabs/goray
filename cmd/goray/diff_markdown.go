@@ -14,6 +14,7 @@ func printDiffMarkdown(w io.Writer, report diff.Report) error {
 		fmt.Fprintf(&b, "> **Partial index:** %d package(s) excluded: %s\n\n", len(report.ExcludedPackages), strings.Join(report.ExcludedPackages, ", "))
 	}
 	writeDiffSummaryMarkdown(&b, report)
+	writeDiffConfigMarkdown(&b, report)
 	writeDiffCyclesMarkdown(&b, report.Cycles)
 	writeDiffAPIMarkdown(&b, report.API)
 	writeDiffUndocumentedAPIMarkdown(&b, report.UndocumentedAPI)
@@ -44,6 +45,22 @@ func writeDiffSummaryMarkdown(b *strings.Builder, report diff.Report) {
 	row("Symbols", report.Summary.SymbolsBase, report.Summary.Symbols)
 	row("Module edges", report.Summary.ModuleEdgesBase, report.Summary.ModuleEdges)
 	fmt.Fprintf(b, "| Untested hotspots | - | %d | - |\n", report.Summary.UntestedHotspots)
+}
+
+func writeDiffConfigMarkdown(b *strings.Builder, report diff.Report) {
+	if report.IgnoredFindings == 0 && report.BaselinedFindings == 0 && report.BaselinePath == "" {
+		return
+	}
+	b.WriteString("\n## Configuration\n\n")
+	if report.BaselinePath != "" {
+		fmt.Fprintf(b, "- Baseline: `%s`\n", report.BaselinePath)
+	}
+	if report.IgnoredFindings > 0 {
+		fmt.Fprintf(b, "- Ignored findings: %d\n", report.IgnoredFindings)
+	}
+	if report.BaselinedFindings > 0 {
+		fmt.Fprintf(b, "- Baselined findings: %d\n", report.BaselinedFindings)
+	}
 }
 
 func writeDiffCyclesMarkdown(b *strings.Builder, cycles diff.Cycles) {
