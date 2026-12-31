@@ -60,8 +60,9 @@ func (b *builder) summaryFunc(
 	}
 	decls[canonical] = &summaryDecl{
 		sym: ss, existingID: existingID,
-		calleeIDs: append([]string{}, b.idx.Callees[existingID]...),
-		typeRefs:  typeRefs, recvType: sym.RecvType,
+		calleeIDs:     append([]string{}, b.idx.Callees[existingID]...),
+		dispatchSites: append([]summaryDispatchSite{}, b.summaryDispatch[existingID]...),
+		typeRefs:      typeRefs, recvType: sym.RecvType,
 	}
 }
 

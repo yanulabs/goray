@@ -251,6 +251,76 @@ func TestImportSkipsStaleHashesUnlessAll(t *testing.T) {
 	}
 }
 
+func TestImportClearsStaleDepManifestWhenDepHashChanges(t *testing.T) {
+	dir := t.TempDir()
+	c := openTestCache(t)
+	ctx := context.Background()
+	idx := buildSync(t, c, dir, behaviorFixture())
+	callerID := "sym:" + testModule + "/a.Caller"
+	if result := upsertSummary(t, c, idx, callerID, testFuncSummary("cached")); result.Status != "updated" {
+		t.Fatalf("upsert caller: %+v", result)
+	}
+	sym := summaryOfID(t, idx, callerID)
+	var oldDepHash, oldManifest string
+	if err := c.db.QueryRowContext(ctx,
+		"SELECT last_dep_hash, last_dep_manifest FROM "+c.summaryTable("symbol_history")+" WHERE symbol_id = ? AND prompt_version = ?",
+		callerID, PromptVersion).Scan(&oldDepHash, &oldManifest); err != nil {
+		t.Fatal(err)
+	}
+	if oldDepHash != sym.DepHash || strings.TrimSpace(oldManifest) == "" {
+		t.Fatalf("initial history = dep %q manifest %q, want dep %q and non-empty manifest", oldDepHash, oldManifest, sym.DepHash)
+	}
+	summaryJSON, err := json.Marshal(testFuncSummary("imported"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordLine := func(contentHash, depHash string, manifest json.RawMessage) string {
+		return encodeRecord(t, SummaryRecord{
+			SymbolID: callerID, ContentHash: contentHash, SelfHash: sym.SelfHash, DepHash: depHash,
+			DepManifest: manifest, Kind: "func", PromptVersion: PromptVersion, ModelID: "test",
+			Summary: json.RawMessage(summaryJSON),
+		})
+	}
+	importOne := func(line string) {
+		t.Helper()
+		result, err := c.ImportSummaries(ctx, strings.NewReader(line), ImportOptions{All: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Inserted != 1 || result.Skipped != 0 || result.Failed != 0 {
+			t.Fatalf("import result = %+v", result)
+		}
+	}
+	history := func() (string, string) {
+		t.Helper()
+		var depHash, manifest string
+		if err := c.db.QueryRowContext(ctx,
+			"SELECT last_dep_hash, last_dep_manifest FROM "+c.summaryTable("symbol_history")+" WHERE symbol_id = ? AND prompt_version = ?",
+			callerID, PromptVersion).Scan(&depHash, &manifest); err != nil {
+			t.Fatal(err)
+		}
+		return depHash, manifest
+	}
+
+	// A manifest-less record with the same dep hash keeps the prior manifest.
+	importOne(recordLine("import-same-dep", oldDepHash, nil))
+	if depHash, manifest := history(); depHash != oldDepHash || manifest != oldManifest {
+		t.Fatalf("same-dep history = dep %q manifest %q, want dep %q manifest %q", depHash, manifest, oldDepHash, oldManifest)
+	}
+
+	// A manifest-less record with a new dep hash must not inherit the old manifest.
+	importOne(recordLine("import-new-dep", "different-dep", nil))
+	if depHash, manifest := history(); depHash != "different-dep" || manifest != "" {
+		t.Fatalf("new-dep history = dep %q manifest %q, want dep %q manifest empty", depHash, manifest, "different-dep")
+	}
+
+	// A non-empty incoming manifest still replaces the stored one.
+	importOne(recordLine("import-new-manifest", "third-dep", json.RawMessage(`[]`)))
+	if depHash, manifest := history(); depHash != "third-dep" || manifest != "[]" {
+		t.Fatalf("new-manifest history = dep %q manifest %q, want dep %q manifest []", depHash, manifest, "third-dep")
+	}
+}
+
 func TestImportReportsInvalidLinesAndContinues(t *testing.T) {
 	fixture := newTransferFixture(t)
 	ctx := context.Background()

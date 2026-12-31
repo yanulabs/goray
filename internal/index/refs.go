@@ -420,6 +420,7 @@ func (r *refIndexer) recordInterfaceDispatch(p *packages.Package, callerID strin
 	if !ok || fn == nil {
 		return
 	}
+	sigHash := r.b.canonical.canonicalSignatureHash(fn.Name(), fn.Type())
 	var ifaceIDs []string
 	if id := namedTypeID(selection.Recv()); id != "" {
 		if sym := r.b.idx.Symbols[id]; sym != nil && sym.Kind == "interface" {
@@ -436,7 +437,7 @@ func (r *refIndexer) recordInterfaceDispatch(p *packages.Package, callerID strin
 	if len(ifaceIDs) > 0 {
 		for _, ifaceID := range ifaceIDs {
 			r.pendingDispatch = append(r.pendingDispatch, dispatchCall{
-				caller: callerID, iface: ifaceID, method: fn.Name(),
+				caller: callerID, iface: ifaceID, method: fn.Name(), sigHash: sigHash,
 			})
 		}
 		return
@@ -447,6 +448,7 @@ func (r *refIndexer) recordInterfaceDispatch(p *packages.Package, callerID strin
 	r.pendingDispatch = append(r.pendingDispatch, dispatchCall{
 		caller:        callerID,
 		method:        fn.Name(),
+		sigHash:       sigHash,
 		externalIface: iface,
 		via:           types.TypeString(selection.Recv(), func(pkg *types.Package) string { return pkg.Path() }),
 		fromPkg:       p.PkgPath,
@@ -457,9 +459,10 @@ func (r *refIndexer) recordInterfaceDispatch(p *packages.Package, callerID strin
 }
 
 type dispatchCall struct {
-	caller string
-	iface  string
-	method string
+	caller  string
+	iface   string
+	method  string
+	sigHash string
 
 	// externalIface is set when the receiver's static type is an interface
 	// declared outside the indexed module (or anonymous); via is its
@@ -483,19 +486,25 @@ const maxExternalDispatchImpls = 64
 func (r *refIndexer) applyDispatchEdges() {
 	externalCache := map[string][]string{}
 	for _, call := range r.pendingDispatch {
+		impls := make([]string, 0)
 		if call.externalIface != nil {
 			key := call.via + "\x00" + call.method
-			impls, computed := externalCache[key]
+			cached, computed := externalCache[key]
 			if !computed {
-				impls = r.externalDispatchMethods(call.externalIface, call.method)
-				externalCache[key] = impls
+				cached = r.externalDispatchMethods(call.externalIface, call.method)
+				externalCache[key] = cached
 			}
-			for _, methodID := range impls {
+			for _, methodID := range cached {
+				impls = append(impls, methodID)
 				addPair(r.b.callees, call.caller, methodID)
 				addPair(r.b.callers, methodID, call.caller)
 				r.setEdgeKind(call.caller, methodID, CallEdge{Kind: "interface_dispatch", Via: call.via})
 				r.appendDispatchRef(call, methodID)
 			}
+			r.b.addSummaryDispatchSite(call.caller, summaryDispatchSite{
+				iface: call.via, method: call.method,
+				sigHash: call.sigHash, impls: impls,
+			})
 			continue
 		}
 		for _, match := range r.b.idx.IfaceImpls[call.iface] {
@@ -508,11 +517,26 @@ func (r *refIndexer) applyDispatchEdges() {
 			if r.b.idx.Symbols[methodID] == nil {
 				continue
 			}
+			impls = append(impls, methodID)
 			addPair(r.b.callees, call.caller, methodID)
 			addPair(r.b.callers, methodID, call.caller)
 			r.setEdgeKind(call.caller, methodID, CallEdge{Kind: "interface_dispatch", Via: call.iface})
 		}
+		r.b.addSummaryDispatchSite(call.caller, summaryDispatchSite{
+			iface: call.iface, method: call.method,
+			sigHash: call.sigHash, impls: impls,
+		})
 	}
+}
+
+func (b *builder) addSummaryDispatchSite(caller string, site summaryDispatchSite) {
+	if caller == "" {
+		return
+	}
+	if b.summaryDispatch == nil {
+		b.summaryDispatch = map[string][]summaryDispatchSite{}
+	}
+	b.summaryDispatch[caller] = append(b.summaryDispatch[caller], site)
 }
 
 // externalDispatchMethods returns the in-module method IDs implementing one

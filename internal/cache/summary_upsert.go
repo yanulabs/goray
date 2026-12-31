@@ -116,14 +116,15 @@ ON CONFLICT(content_hash, prompt_version) DO UPDATE SET
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `
-INSERT INTO `+c.summaryTable("symbol_history")+` (symbol_id, prompt_version, last_content_hash, last_self_hash, last_dep_hash, updated_at)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO `+c.summaryTable("symbol_history")+` (symbol_id, prompt_version, last_content_hash, last_self_hash, last_dep_hash, last_dep_manifest, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(symbol_id, prompt_version) DO UPDATE SET
     last_content_hash = excluded.last_content_hash,
     last_self_hash = excluded.last_self_hash,
     last_dep_hash = excluded.last_dep_hash,
+    last_dep_manifest = excluded.last_dep_manifest,
     updated_at = excluded.updated_at`,
-			item.sym.ID, PromptVersion, item.sym.ContentHash, item.sym.SelfHash, item.sym.DepHash, now); err != nil {
+			item.sym.ID, PromptVersion, item.sym.ContentHash, item.sym.SelfHash, item.sym.DepHash, item.sym.DepManifest, now); err != nil {
 			return err
 		}
 		results[item.index].Status = "updated"
