@@ -126,6 +126,8 @@ export function HotspotsView({
   const [hideUntracked, setHideUntracked] = useState(hasUntracked);
   const [sortKey, setSortKey] = useState<SortKey>("risk");
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
+  const effectiveSortKey: SortKey =
+    !hasChurn && (sortKey === "churn" || sortKey === "churnRisk") ? "risk" : sortKey;
   const seenUntracked = useRef(hasUntracked);
 
   useEffect(() => {
@@ -169,7 +171,7 @@ export function HotspotsView({
     const direction = sortDirection === "asc" ? 1 : -1;
     result.sort((left, right) => {
       let comparison = 0;
-      switch (sortKey) {
+      switch (effectiveSortKey) {
         case "risk":
           comparison = left.risk - right.risk;
           break;
@@ -204,7 +206,7 @@ export function HotspotsView({
       return left.symbol.id.localeCompare(right.symbol.id);
     });
     return result;
-  }, [report.symbols, search, moduleFilter, untestedOnly, hideGenerated, hideUntracked, sortKey, sortDirection]);
+  }, [report.symbols, search, moduleFilter, untestedOnly, hideGenerated, hideUntracked, effectiveSortKey, sortDirection]);
 
   const maxRisk = rows.reduce((maximum, row) => Math.max(maximum, row.risk), 1);
   const total = useMemo(
@@ -301,7 +303,7 @@ export function HotspotsView({
           <table className={`w-full border-collapse text-left ${hasChurn ? "min-w-[900px]" : "min-w-[780px]"}`}>
             <thead>
               <tr>
-                <SortHeader label="Risk" column="risk" active={sortKey === "risk"} direction={sortDirection} onSort={handleSort} />
+                <SortHeader label="Risk" column="risk" active={effectiveSortKey === "risk"} direction={sortDirection} onSort={handleSort} />
                 <SortHeader label="CC" column="complexity" active={sortKey === "complexity"} direction={sortDirection} onSort={handleSort} />
                 <SortHeader label="LOC" column="loc" active={sortKey === "loc"} direction={sortDirection} onSort={handleSort} />
                 <SortHeader label="Fan-in" column="fanIn" active={sortKey === "fanIn"} direction={sortDirection} onSort={handleSort} />
@@ -366,9 +368,9 @@ export function HotspotsView({
                         <td
                           className="w-[60px] px-2 py-1 text-right font-mono text-[10px] tabular-nums text-zinc-700 dark:text-zinc-300"
                           title={
-                            symbol.churn !== undefined
-                              ? `${symbol.commits ?? 0} commits by ${symbol.authors ?? 0} authors in the churn window`
-                              : "Git churn unavailable"
+                            symbol.churn === undefined || (symbol.commits ?? 0) === 0
+                              ? "No commits in the churn window"
+                              : `${symbol.commits ?? 0} commits by ${symbol.authors ?? 0} authors in the churn window`
                           }
                         >
                           {symbol.churn ?? "—"}
