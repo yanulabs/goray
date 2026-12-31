@@ -122,6 +122,31 @@ func TestValidateArgumentsSupportsLegacyAliases(t *testing.T) {
 	}
 }
 
+func TestValidateArgumentsSupportsQueryAliases(t *testing.T) {
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"query": map[string]any{"type": "string"},
+		},
+		"required": []string{"query"},
+	}
+	for _, alias := range []string{"query", "symbol_id", "symbol", "id"} {
+		t.Run("accept "+alias, func(t *testing.T) {
+			if err := ValidateArguments(schema, map[string]any{alias: "x"}); err != nil {
+				t.Fatalf("alias %q rejected: %v", alias, err)
+			}
+		})
+	}
+	for _, alias := range []string{"query", "symbol_id", "symbol", "id"} {
+		t.Run("reject wrong type "+alias, func(t *testing.T) {
+			err := ValidateArguments(schema, map[string]any{alias: 2})
+			if err == nil || !strings.Contains(err.Error(), `"`+alias+`"`) || !strings.Contains(err.Error(), "string") {
+				t.Fatalf("wrong-typed alias %q error = %v", alias, err)
+			}
+		})
+	}
+}
+
 func TestValidateArgumentsAdditionalProperties(t *testing.T) {
 	closed := map[string]any{
 		"type":       "object",

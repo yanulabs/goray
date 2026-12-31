@@ -15,6 +15,7 @@ import (
 // names that tool handlers still accept. Aliases are validated against the
 // canonical property schema so a wrong-typed legacy name cannot slip through.
 var argumentAliases = map[string][]string{
+	"query":          {"symbol_id", "symbol", "id"},
 	"symbol_id":      {"symbol", "query", "id"},
 	"symbol_ids":     {"ids"},
 	"package":        {"pkg_path", "pkg", "root"},
