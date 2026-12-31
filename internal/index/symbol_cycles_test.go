@@ -2,6 +2,7 @@ package index
 
 import (
 	"context"
+	"reflect"
 	"testing"
 )
 
@@ -115,6 +116,21 @@ func TestSymbolCyclesFiltersAndDeterminism(t *testing.T) {
 				t.Fatalf("nondeterministic order at %d/%d", i, j)
 			}
 		}
+	}
+}
+
+func TestSymbolCycleReportMatchesIndividualQueries(t *testing.T) {
+	idx := buildSymbolCycleFixture(t)
+	opts := SymbolCycleOptions{MinSize: 1}
+	report := idx.SymbolCycleReport(opts)
+	if !reflect.DeepEqual(report.Components, idx.SymbolCycles(opts)) {
+		t.Fatalf("report components = %+v, want %+v", report.Components, idx.SymbolCycles(opts))
+	}
+	if !reflect.DeepEqual(report.Cohesion, idx.PackageCohesion(opts)) {
+		t.Fatalf("report cohesion = %+v, want %+v", report.Cohesion, idx.PackageCohesion(opts))
+	}
+	if again := idx.SymbolCycleReport(opts); !reflect.DeepEqual(again, report) {
+		t.Fatal("symbol cycle report is not deterministic")
 	}
 }
 

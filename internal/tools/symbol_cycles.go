@@ -34,8 +34,9 @@ func (t *toolset) symbolCycles() mcp.Tool {
 				IncludeTests:     boolArg(args, "include_tests", false),
 				IncludeGenerated: boolArg(args, "include_generated", false),
 			}
-			components := idx.SymbolCycles(opts)
-			cohesion := idx.PackageCohesion(opts)
+			report := idx.SymbolCycleReport(opts)
+			components := report.Components
+			cohesion := report.Cohesion
 
 			limit := intArg(args, "limit", 50)
 			if limit > 200 {
