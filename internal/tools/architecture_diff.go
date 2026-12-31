@@ -44,6 +44,16 @@ func (t *toolset) architectureDiff() mcp.Tool {
 				}
 				return err.Error(), true
 			}
+			if profileProvided {
+				root := head.RootDir
+				if root == "" {
+					root = t.src.Root()
+				}
+				profiles, err = t.resolveRequestCoverProfiles(profiles, root)
+				if err != nil {
+					return err.Error(), true
+				}
+			}
 			report, err := diff.BuildWithHeadContext(ctx, diff.Options{
 				BaseRef:       strArg(args, "base_ref", diff.DefaultBaseRef),
 				HeadRef:       strArg(args, "head_ref", ""),

@@ -16,6 +16,14 @@ func (t *toolset) withRequestCoverage(idx *index.Index, args map[string]any) (*i
 		return nil, err
 	}
 	if provided {
+		root := idx.RootDir
+		if strings.TrimSpace(root) == "" {
+			root = t.src.Root()
+		}
+		profiles, err = t.resolveRequestCoverProfiles(profiles, root)
+		if err != nil {
+			return nil, err
+		}
 		return idx.WithCoverProfiles(profiles), nil
 	}
 	if !idx.HasCoverage() && len(idx.CoverageWarnings) == 0 && len(t.coverProfiles) > 0 {
