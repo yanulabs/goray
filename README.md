@@ -128,6 +128,55 @@ Package metadata:
 Inspect package metadata with `dpkg-deb --info <file>.deb`,
 `rpm -qpi <file>.rpm`, or `apk info -a goray` after installation.
 
+### Container images
+
+Multi-architecture container images (`linux/amd64`, `linux/arm64`) are
+published to GitHub Container Registry:
+
+```sh
+docker pull ghcr.io/yanulabs/goray:vX.Y.Z
+docker run --rm ghcr.io/yanulabs/goray:vX.Y.Z version
+```
+
+Every stable release publishes its immutable full-version tag `vX.Y.Z`. The
+moving `X.Y`, `X`, and `latest` tags are published only when that release is
+the highest stable `v*.*.*` tag, so republishing or backporting an older release
+never downgrades moving tags. Prereleases publish only their full
+`vX.Y.Z-<suffix>` tag. Published full-version tags are never overwritten.
+
+Mount the current module at `/workspace` for CLI export or MCP stdio. The image
+is self-contained: it runs as the non-root `nonroot` user (UID 65532) on
+`golang:1.27.5`, includes the Go 1.27.5 toolchain and `git`, sets
+`GOTOOLCHAIN=local`, and keeps `HOME`, `GOPATH`, `GOCACHE`, `GOMODCACHE`, and
+`XDG_CACHE_HOME` under writable `/tmp`. No host Go toolchain mount is needed:
+
+```sh
+docker run --rm -v "$PWD:/workspace" -w /workspace ghcr.io/yanulabs/goray:vX.Y.Z export html -o /workspace/report.html
+docker run -i --rm -v "$PWD:/workspace" -w /workspace ghcr.io/yanulabs/goray:vX.Y.Z serve
+```
+
+The bundled Go toolchain loads packages with `go/packages` and backs the
+`run_tests` and `run_lint` MCP tools. The bundled `git` supports untracked-file
+detection and is required by the `diff` and `impact` commands; the image trusts
+`/workspace` as a git safe directory. `diff` and `impact` create temporary git
+worktrees under `.git`, so they need write access to the checkout. If the
+bind-mounted directory is not writable by UID 65532, add
+`--user "$(id -u):$(id -g)"` so exported files are owned by your host user and
+git-backed commands can write temporary worktrees:
+
+```sh
+docker run --rm --user "$(id -u):$(id -g)" \
+  -v "$PWD:/workspace" -w /workspace \
+  ghcr.io/yanulabs/goray:vX.Y.Z diff HEAD~1
+```
+
+Modules with external dependencies are downloaded on demand into the
+container's `/tmp` module cache, or can use a vendor directory in the mounted
+module. The image pins `GOTOOLCHAIN=local`; pass `-e GOTOOLCHAIN=auto` if a
+module requires a newer Go toolchain and network toolchain downloads are
+acceptable. Image signing and provenance attestations are out of scope for this
+workflow and are not published yet.
+
 ### From a local checkout
 
 ```sh
@@ -885,9 +934,12 @@ make web-build    # typecheck + build internal/render/dist/report.html
 `make build` and `make verify` stay Node-free. Only `make web-build` requires Node.js, and its output is committed. For frontend work, run `goray serve` in one terminal and `make web-dev` in another; edit `web/src` without rebuilding the Go binary. If `serve` picks a port other than `4321`, point the proxy at it with `GORAY_DEV_API=http://127.0.0.1:<port> make web-dev`.
 
 Release artifacts are built with [GoReleaser](https://goreleaser.com/) when a
-`v*` tag is pushed. Validate the release config with `make release-check`, or
-build local snapshot artifacts with `make release-snapshot`. See
-[CHANGELOG.md](CHANGELOG.md) for release history.
+`v*` tag is pushed. The same tag triggers `.github/workflows/container.yml`,
+which smoke-tests a linux/amd64 image before publishing multi-architecture
+(`linux/amd64`, `linux/arm64`) images to `ghcr.io/yanulabs/goray`. Validate the
+release config with `make release-check`, or build local snapshot artifacts
+with `make release-snapshot`. See [CHANGELOG.md](CHANGELOG.md) for release
+history.
 
 ## Contributing
 
