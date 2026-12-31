@@ -2,6 +2,9 @@ package cache
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/yanulabs/goray/internal/index"
 )
@@ -169,6 +173,232 @@ func TestConcurrentSummaryUpsertsAcrossCheckouts(t *testing.T) {
 		if len(ctxA.PreviousSummary) == 0 {
 			t.Fatalf("checkout A cannot see B's summary for %s", id)
 		}
+	}
+}
+
+// waitForSummaryWriteLock polls a raw connection until another connection holds
+// the shared summary write lock, so the test can start an import while an
+// upsert transaction is active rather than relying on timing luck.
+func waitForSummaryWriteLock(probe *sql.DB, upsertDone <-chan struct{}) error {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		select {
+		case <-upsertDone:
+			return errors.New("upsert completed before probe observed its write lock")
+		default:
+		}
+		_, beginErr := probe.Exec("BEGIN IMMEDIATE")
+		if beginErr != nil {
+			message := strings.ToLower(beginErr.Error())
+			if strings.Contains(message, "locked") || strings.Contains(message, "busy") {
+				return nil
+			}
+			return fmt.Errorf("probe BEGIN IMMEDIATE: %w", beginErr)
+		}
+		if _, err := probe.Exec("ROLLBACK"); err != nil {
+			return fmt.Errorf("probe ROLLBACK: %w", err)
+		}
+		if time.Now().After(deadline) {
+			return errors.New("timed out waiting for summary write lock")
+		}
+	}
+}
+
+// TestConcurrentSummaryImportAndUpsertAcrossCheckouts simulates two servers on
+// two checkouts of the same module (distinct working DBs, one shared summary
+// DB) importing and upserting in parallel. The import starts while the upsert
+// write transaction holds the summary lock, deterministically exercising the
+// deferred read-to-write upgrade that used to fail immediately with
+// SQLITE_BUSY. The import must wait for the lock, preserve the conflicting
+// upserted row, and still insert its new record.
+func TestConcurrentSummaryImportAndUpsertAcrossCheckouts(t *testing.T) {
+	isolateCacheHome(t)
+	rootA := t.TempDir()
+	rootB := t.TempDir()
+	files := worktreeModuleFiles()
+	writeCacheModule(t, rootA, files)
+	writeCacheModule(t, rootB, files)
+
+	summaryPath, err := DefaultSummaryPathWithOptions(rootA, PathOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	summaryPathB, err := DefaultSummaryPathWithOptions(rootB, PathOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summaryPath != summaryPathB {
+		t.Fatalf("summary DBs differ across checkouts: %q != %q", summaryPath, summaryPathB)
+	}
+	workingA, err := ResolvePathWithOptions(rootA, "", PathOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	workingB, err := ResolvePathWithOptions(rootB, "", PathOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if workingA == workingB {
+		t.Fatalf("working DBs collide across checkouts: %q", workingA)
+	}
+
+	cacheA, err := OpenSplitForRoot(workingA, summaryPath, rootA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cacheA.Close() }()
+	cacheB, err := OpenSplitForRoot(workingB, summaryPath, rootB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cacheB.Close() }()
+
+	idxA := buildSync(t, cacheA, rootA, nil)
+	idxB := buildSync(t, cacheB, rootB, nil)
+
+	ids := eligibleFuncIDs(t, idxA)
+	if len(ids) < 8 {
+		t.Fatalf("fixture has %d eligible funcs, want >= 8", len(ids))
+	}
+	var idsA, idsB []string
+	for i, id := range ids {
+		if i%2 == 0 {
+			idsA = append(idsA, id)
+		} else {
+			idsB = append(idsB, id)
+		}
+	}
+	preparedA := upsertItems(t, cacheA, idxA, idsA)
+
+	// Seed rows that the imported conflict record must not overwrite.
+	for _, id := range idsA {
+		if result := upsertSummary(t, cacheA, idxA, id, testFuncSummary("seed")); result.Status != "updated" {
+			t.Fatalf("seed %s: %+v", id, result)
+		}
+	}
+
+	ctxA0, err := cacheA.SummaryContext(context.Background(), idsA[0], idxA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctxB0, err := cacheB.SummaryContext(context.Background(), idsB[0], idxB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conflictRecord := SummaryRecord{
+		SymbolID:      idsA[0],
+		ContentHash:   ctxA0.ContentHash,
+		SelfHash:      ctxA0.SelfHash,
+		DepHash:       ctxA0.DepHash,
+		Kind:          "func",
+		PromptVersion: PromptVersion,
+		ModelID:       "import-test",
+		Summary:       json.RawMessage(`{"intent":"conflict","side_effects":["none"],"invariants":[]}`),
+	}
+	insertRecord := SummaryRecord{
+		SymbolID:      idsB[0],
+		ContentHash:   ctxB0.ContentHash,
+		SelfHash:      ctxB0.SelfHash,
+		DepHash:       ctxB0.DepHash,
+		Kind:          "func",
+		PromptVersion: PromptVersion,
+		ModelID:       "import-test",
+		Summary:       json.RawMessage(`{"intent":"inserted","side_effects":["none"],"invariants":[]}`),
+	}
+	payload := strings.Join([]string{
+		encodeRecord(t, conflictRecord),
+		encodeRecord(t, insertRecord),
+	}, "\n") + "\n"
+
+	const upsertCount = 500
+	batch := make([]SummaryInput, 0, upsertCount)
+	for i := 0; i < upsertCount; i++ {
+		item := preparedA[i%len(preparedA)]
+		item.Summary = []byte(fmt.Sprintf(`{"intent":"upsert-%d","side_effects":["none"],"invariants":[]}`, i))
+		batch = append(batch, item)
+	}
+
+	probe, err := sql.Open("sqlite", dbURL(summaryPath, "mode=rw"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = probe.Close() }()
+	probe.SetMaxOpenConns(1)
+	probe.SetMaxIdleConns(1)
+	if _, err := probe.Exec("PRAGMA busy_timeout = 0"); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	upsertDone := make(chan struct{})
+	var upsertResults []UpsertResult
+	var upsertErr error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer close(upsertDone)
+		upsertResults, upsertErr = cacheB.UpsertSummaries(context.Background(), batch)
+	}()
+
+	probeErr := waitForSummaryWriteLock(probe, upsertDone)
+	var importSummary ImportSummary
+	var importErr error
+	if probeErr == nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			importSummary, importErr = cacheA.ImportSummaries(context.Background(), strings.NewReader(payload), ImportOptions{All: true})
+		}()
+	}
+	wg.Wait()
+	if probeErr != nil {
+		t.Fatal(probeErr)
+	}
+	if upsertErr != nil {
+		t.Fatalf("upsert: %v", upsertErr)
+	}
+	if len(upsertResults) != len(batch) {
+		t.Fatalf("upsert results = %d, want %d", len(upsertResults), len(batch))
+	}
+	for i, result := range upsertResults {
+		if result.Status != "updated" {
+			t.Fatalf("upsert[%d] = %+v, want updated", i, result)
+		}
+	}
+	if importErr != nil {
+		t.Fatalf("import: %v", importErr)
+	}
+	if importSummary.Total != 2 || importSummary.Inserted != 1 || importSummary.Skipped != 1 ||
+		importSummary.Unchanged != 0 || importSummary.Failed != 0 {
+		t.Fatalf("import summary = %+v", importSummary)
+	}
+	if got := importSummary.Results[0].Status; got != "conflict" {
+		t.Fatalf("conflict result status = %q, want conflict", got)
+	}
+	if got := importSummary.Results[1].Status; got != "inserted" {
+		t.Fatalf("insert result status = %q, want inserted", got)
+	}
+
+	// The import must not overwrite the conflicting row upserted by checkout B.
+	conflictCached, err := cacheA.lookupForTest(context.Background(), idsA[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conflictCached.State != StateSynced {
+		t.Fatalf("conflict row state = %s, want synced", conflictCached.State)
+	}
+	if got := summaryIntent(t, conflictCached.Summary); got == "conflict" || !strings.HasPrefix(got, "upsert-") {
+		t.Fatalf("conflict row summary intent = %q, want upserted summary", got)
+	}
+	insertedCached, err := cacheB.lookupForTest(context.Background(), idsB[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if insertedCached.State != StateSynced {
+		t.Fatalf("inserted row state = %s, want synced", insertedCached.State)
+	}
+	if got := summaryIntent(t, insertedCached.Summary); got != "inserted" {
+		t.Fatalf("inserted row summary intent = %q, want inserted", got)
 	}
 }
 
