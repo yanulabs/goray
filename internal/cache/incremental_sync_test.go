@@ -54,6 +54,38 @@ func Gone() int { return ChangeMe() + 1 }
 	return incrementalCacheFixture{root: root, changedFile: changedFile, prev: prev}
 }
 
+func incrementalP5Body(value int, extra string) string {
+	return fmt.Sprintf(`package p5
+
+import "example.com/cachetest/internal/core/p3"
+
+func ChangeMe() int { return %d }
+
+func Stable() int { return p3.First() + 42 }
+
+func Caller() int { return ChangeMe() + 1 }
+%s`, value, extra)
+}
+
+func (f incrementalCacheFixture) buildIncremental(t *testing.T, prev *index.Index, body string) *index.Index {
+	t.Helper()
+	if err := os.WriteFile(f.changedFile, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	next, used, _, err := index.BuildIncrementalContext(context.Background(), f.root, index.BuildOptions{}, prev, []string{f.changedFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !used {
+		t.Fatal("expected an incremental rebuild")
+	}
+	wantPackages := []string{incrementalCorePrefix + "p5"}
+	if got := next.IncrementalPackages(); len(got) != 1 || got[0] != wantPackages[0] {
+		t.Fatalf("incremental packages = %v, want %v", got, wantPackages)
+	}
+	return next
+}
+
 func (f incrementalCacheFixture) next(t *testing.T) *index.Index {
 	t.Helper()
 	updated := `package p5
@@ -70,21 +102,7 @@ func Added() int { return Stable() }
 
 func Caller2() int { return Added() + 1 }
 `
-	if err := os.WriteFile(f.changedFile, []byte(updated), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	next, used, _, err := index.BuildIncrementalContext(context.Background(), f.root, index.BuildOptions{}, f.prev, []string{f.changedFile})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !used {
-		t.Fatal("expected an incremental rebuild")
-	}
-	wantPackages := []string{incrementalCorePrefix + "p5"}
-	if got := next.IncrementalPackages(); len(got) != 1 || got[0] != wantPackages[0] {
-		t.Fatalf("incremental packages = %v, want %v", got, wantPackages)
-	}
-	return next
+	return f.buildIncremental(t, f.prev, updated)
 }
 
 func openIncrementalTestCache(t *testing.T) *Cache {
@@ -466,6 +484,131 @@ func TestIncrementalSyncRowWritesProportional(t *testing.T) {
 	if got := next.IncrementalPackages(); len(got) != 1 || got[0] != incrementalCorePrefix+"p5" {
 		t.Fatalf("unexpected affected packages: %v", got)
 	}
+}
+
+func TestIncrementalSyncFallsBackAfterSkippedOrFailedSync(t *testing.T) {
+	ctx := context.Background()
+	fixture := newIncrementalCacheFixture(t)
+	c := openIncrementalTestCache(t)
+	if err := c.Sync(ctx, fixture.prev); err != nil {
+		t.Fatal(err)
+	}
+
+	// Skipped sync: idx1 becomes the in-memory snapshot without reaching SQLite.
+	// idx2's delta is relative to idx1, while SQLite still holds fixture.prev.
+	idx1 := fixture.buildIncremental(t, fixture.prev,
+		incrementalP5Body(2, "\nfunc Added() int { return Stable() }\n"))
+	if idx1.IncrementalBaseID() != fixture.prev.SnapshotID() {
+		t.Fatalf("idx1 base = %q, want %q", idx1.IncrementalBaseID(), fixture.prev.SnapshotID())
+	}
+	idx2 := fixture.buildIncremental(t, idx1,
+		incrementalP5Body(3, "\nfunc Added() int { return Stable() }\n\nfunc Added2() int { return Added() }\n"))
+	stats := syncWritesFor(t, func() error { return c.Sync(ctx, idx2) })
+	if !stats.Full {
+		t.Fatal("sync after skipped snapshot did not fall back to full")
+	}
+	fullAfterSkip := openIncrementalTestCache(t)
+	if err := fullAfterSkip.Sync(ctx, idx2); err != nil {
+		t.Fatal(err)
+	}
+	assertWorkingSnapshotsEqual(t,
+		snapshotWorkingDB(t, fullAfterSkip, idx2.RootDir, false),
+		snapshotWorkingDB(t, c, idx2.RootDir, false))
+
+	// Failed sync: idx3's transaction never commits, so idx4's base does not
+	// match the persisted snapshot and must also fall back to a full sync.
+	idx3 := fixture.buildIncremental(t, idx2,
+		incrementalP5Body(4, "\nfunc Added() int { return Stable() }\n\nfunc Added2() int { return Added() }\n"))
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.Sync(canceled, idx3); err == nil {
+		t.Fatal("canceled Sync unexpectedly succeeded")
+	}
+	idx4 := fixture.buildIncremental(t, idx3,
+		incrementalP5Body(5, "\nfunc Added() int { return Stable() }\n\nfunc Added2() int { return Added() }\n\nfunc Added3() int { return Added2() }\n"))
+	stats = syncWritesFor(t, func() error { return c.Sync(ctx, idx4) })
+	if !stats.Full {
+		t.Fatal("sync after failed snapshot did not fall back to full")
+	}
+	fullAfterFailure := openIncrementalTestCache(t)
+	if err := fullAfterFailure.Sync(ctx, idx4); err != nil {
+		t.Fatal(err)
+	}
+	assertWorkingSnapshotsEqual(t,
+		snapshotWorkingDB(t, fullAfterFailure, idx4.RootDir, false),
+		snapshotWorkingDB(t, c, idx4.RootDir, false))
+}
+
+func TestIncrementalSyncFallsBackAfterExternalRootUpdate(t *testing.T) {
+	ctx := context.Background()
+	fixture := newIncrementalCacheFixture(t)
+	dbPath := filepath.Join(t.TempDir(), "pinned.db")
+	cacheA, err := OpenForRoot(dbPath, fixture.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cacheA.Close() })
+	// A second handle simulates another process syncing the same root.
+	cacheB, err := OpenForRoot(dbPath, fixture.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cacheB.Close() })
+	if err := cacheA.Sync(ctx, fixture.prev); err != nil {
+		t.Fatal(err)
+	}
+
+	// Both incremental snapshots were built against fixture.prev before either
+	// was persisted, like concurrent processes racing on the same working DB.
+	idxA := fixture.buildIncremental(t, fixture.prev,
+		incrementalP5Body(2, "\nfunc AddedA() int { return Stable() }\n"))
+	idxB := fixture.buildIncremental(t, fixture.prev,
+		incrementalP5Body(3, "\nfunc AddedB() int { return Stable() }\n"))
+	if idxA.IncrementalBaseID() != fixture.prev.SnapshotID() ||
+		idxB.IncrementalBaseID() != fixture.prev.SnapshotID() {
+		t.Fatal("sibling snapshots do not share the expected base")
+	}
+	bStats := syncWritesFor(t, func() error { return cacheB.Sync(ctx, idxB) })
+	if bStats.Full {
+		t.Fatal("first external snapshot unexpectedly fell back to full")
+	}
+	aStats := syncWritesFor(t, func() error { return cacheA.Sync(ctx, idxA) })
+	if !aStats.Full {
+		t.Fatal("stale incremental base did not fall back to full sync")
+	}
+	full := openIncrementalTestCache(t)
+	if err := full.Sync(ctx, idxA); err != nil {
+		t.Fatal(err)
+	}
+	assertWorkingSnapshotsEqual(t,
+		snapshotWorkingDB(t, full, idxA.RootDir, false),
+		snapshotWorkingDB(t, cacheA, idxA.RootDir, false))
+}
+
+func TestIncrementalSyncSiblingSnapshotsRemainConsistent(t *testing.T) {
+	ctx := context.Background()
+	fixture := newIncrementalCacheFixture(t)
+	c := openIncrementalTestCache(t)
+	if err := c.Sync(ctx, fixture.prev); err != nil {
+		t.Fatal(err)
+	}
+	idxA := fixture.buildIncremental(t, fixture.prev,
+		incrementalP5Body(2, "\nfunc AddedA() int { return Stable() }\n"))
+	idxB := fixture.buildIncremental(t, fixture.prev,
+		incrementalP5Body(3, "\nfunc AddedB() int { return Stable() }\n"))
+	if stats := syncWritesFor(t, func() error { return c.Sync(ctx, idxA) }); stats.Full {
+		t.Fatal("first sibling did not sync incrementally")
+	}
+	if stats := syncWritesFor(t, func() error { return c.Sync(ctx, idxB) }); !stats.Full {
+		t.Fatal("second sibling from the same base did not fall back to full")
+	}
+	full := openIncrementalTestCache(t)
+	if err := full.Sync(ctx, idxB); err != nil {
+		t.Fatal(err)
+	}
+	assertWorkingSnapshotsEqual(t,
+		snapshotWorkingDB(t, full, idxB.RootDir, false),
+		snapshotWorkingDB(t, c, idxB.RootDir, false))
 }
 
 func TestIncrementalSyncRejectsIncompleteIndex(t *testing.T) {

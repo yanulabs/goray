@@ -66,6 +66,7 @@ func BenchmarkCacheStats(b *testing.B) {
 
 type benchSyncFixture struct {
 	root *index.Index
+	alt  *index.Index
 	a    *index.Index
 	b    *index.Index
 }
@@ -130,7 +131,11 @@ func newBenchSyncFixture(b *testing.B, size int) benchSyncFixture {
 	}
 	idxA := writeLeaf(2)
 	idxB := writeLeaf(3)
-	return benchSyncFixture{root: prev, a: idxA, b: idxB}
+	alt, err := index.BuildWithOptionsContext(context.Background(), dir, index.BuildOptions{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	return benchSyncFixture{root: prev, alt: alt, a: idxA, b: idxB}
 }
 
 func openBenchSyncCache(b *testing.B, idx *index.Index) *Cache {
@@ -155,7 +160,13 @@ func BenchmarkCacheSyncSizes(b *testing.B) {
 				c := openBenchSyncCache(b, fixture.root)
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
-					if err := c.Sync(ctx, fixture.root); err != nil {
+					// Alternate distinct full snapshots so the same-snapshot
+					// no-op fast path does not mask full sync cost.
+					next := fixture.alt
+					if i%2 == 1 {
+						next = fixture.root
+					}
+					if err := c.Sync(ctx, next); err != nil {
 						b.Fatal(err)
 					}
 				}
@@ -164,6 +175,14 @@ func BenchmarkCacheSyncSizes(b *testing.B) {
 				c := openBenchSyncCache(b, fixture.root)
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
+					// a and b are siblings built from root. Restore root
+					// outside the timed section so each incremental sync's
+					// base matches the persisted working snapshot.
+					b.StopTimer()
+					if err := c.Sync(ctx, fixture.root); err != nil {
+						b.Fatal(err)
+					}
+					b.StartTimer()
 					next := fixture.a
 					if i%2 == 1 {
 						next = fixture.b

@@ -42,6 +42,12 @@ const selectWorkingSymbolColumns = `id, parent_id, kind, module_name, pkg_path, 
     is_exported, is_dead, is_eligible,
     sig_hash, self_hash, dep_hash, content_hash, dep_manifest, updated_gen`
 
+const workingSnapshotIDPrefix = "working_snapshot_id:"
+
+func workingSnapshotIDKey(root string) string {
+	return workingSnapshotIDPrefix + root
+}
+
 // syncWriteStats counts working-table row mutations made by one Sync.
 type syncWriteStats struct {
 	Full          bool
@@ -73,6 +79,8 @@ func (c *Cache) Sync(ctx context.Context, idx *index.Index) error {
 	}
 	root := c.Root()
 	affected := idx.IncrementalPackages()
+	snapshotID := idx.SnapshotID()
+	baseID := idx.IncrementalBaseID()
 
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
@@ -82,6 +90,21 @@ func (c *Cache) Sync(ctx context.Context, idx *index.Index) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	storedSnapshotID, err := storedWorkingSnapshotID(ctx, tx, root)
+	if err != nil {
+		return err
+	}
+	if snapshotID != "" && storedSnapshotID == snapshotID {
+		// The database already holds this exact snapshot. Preserve the existing
+		// generation-bump behavior without rewriting any working rows.
+		_ = tx.Rollback()
+		c.generation.Add(1)
+		if syncWriteHook != nil {
+			syncWriteHook(syncWriteStats{})
+		}
+		return nil
+	}
 
 	if _, err := tx.ExecContext(ctx, `INSERT INTO cache_meta (key, value) VALUES ('canonical_root', ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, idx.RootDir); err != nil {
@@ -93,16 +116,15 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value`, idx.RootDir); err != nil
 		return err
 	}
 
-	incremental := len(affected) > 0
+	// An incremental delta is only valid against the exact working snapshot it
+	// was computed from. If the previous sync was skipped, failed, or another
+	// process replaced the root's working state, fall back to a full snapshot.
+	incremental := len(affected) > 0 && baseID != "" && storedSnapshotID == baseID
 	if incremental {
 		hasSnapshot, err := workingSnapshotExists(ctx, tx, root)
 		if err != nil {
 			return err
 		}
-		// An incremental snapshot merged against a previous index can only be
-		// applied incrementally to a database that already holds a working
-		// snapshot for this root. Fresh databases and recovered/empty roots
-		// need the full snapshot.
 		incremental = hasSnapshot
 	}
 
@@ -113,6 +135,9 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value`, idx.RootDir); err != nil
 		stats, err = syncFullTx(ctx, tx, root, idx, generation)
 	}
 	if err != nil {
+		return err
+	}
+	if err := storeWorkingSnapshotID(ctx, tx, root, snapshotID); err != nil {
 		return err
 	}
 
@@ -127,6 +152,24 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value`, idx.RootDir); err != nil
 		syncWriteHook(stats)
 	}
 	return nil
+}
+
+func storedWorkingSnapshotID(ctx context.Context, tx *sql.Tx, root string) (string, error) {
+	var value string
+	err := tx.QueryRowContext(ctx, "SELECT value FROM cache_meta WHERE key = ?", workingSnapshotIDKey(root)).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return value, nil
+}
+
+func storeWorkingSnapshotID(ctx context.Context, tx *sql.Tx, root, snapshotID string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO cache_meta (key, value) VALUES (?, ?)
+ON CONFLICT(key) DO UPDATE SET value = excluded.value`, workingSnapshotIDKey(root), snapshotID)
+	return err
 }
 
 func workingSnapshotExists(ctx context.Context, tx *sql.Tx, root string) (bool, error) {
