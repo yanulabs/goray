@@ -312,28 +312,49 @@ func (s *summaryBuild) behaviorFingerprints() map[string]string {
 			}
 		}
 	}
+	for caller := range s.b.idx.Callees {
+		if sets[caller] == nil {
+			sets[caller] = map[string]struct{}{}
+		}
+	}
 	for depth := 0; depth < summaryBehaviorDepth; depth++ {
-		changed := false
+		// Propagate synchronously: read only the previous round's sets and
+		// merge additions afterwards so map iteration order cannot change
+		// how far an effect travels within the bounded depth.
+		additions := map[string]map[string]struct{}{}
 		for caller, callees := range s.b.idx.Callees {
 			set := sets[caller]
-			if set == nil {
-				set = map[string]struct{}{}
-				sets[caller] = set
-			}
 			for _, callee := range callees {
 				if edge, ok := s.b.idx.CallEdgeKinds[caller+"\x00"+callee]; ok && edge.Kind == "interface_dispatch" {
 					continue
 				}
 				for effect := range sets[callee] {
-					if _, ok := set[effect]; !ok {
-						set[effect] = struct{}{}
-						changed = true
+					if set != nil {
+						if _, ok := set[effect]; ok {
+							continue
+						}
 					}
+					add := additions[caller]
+					if add == nil {
+						add = map[string]struct{}{}
+						additions[caller] = add
+					}
+					add[effect] = struct{}{}
 				}
 			}
 		}
-		if !changed {
+		if len(additions) == 0 {
 			break
+		}
+		for caller, add := range additions {
+			set := sets[caller]
+			if set == nil {
+				set = map[string]struct{}{}
+				sets[caller] = set
+			}
+			for effect := range add {
+				set[effect] = struct{}{}
+			}
 		}
 	}
 	out := make(map[string]string, len(sets))

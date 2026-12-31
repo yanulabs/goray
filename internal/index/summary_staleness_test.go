@@ -3,8 +3,10 @@ package index
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -146,6 +148,39 @@ func Unrelated() int { return 1 }
 	}
 	if dep := findManifestDep(t, manifestFor(t, outerAfter), callerID, "direct", ""); dep.Behavior != EffectFSIO {
 		t.Fatalf("outer behavior dependency = %+v, want fs_io", dep)
+	}
+}
+
+func TestSummaryBehaviorFingerprintsDeterministicPastDepthLimit(t *testing.T) {
+	const chainLen = 12 // longer than summaryBehaviorDepth (8)
+	callees := make(map[string][]string, chainLen)
+	for i := 0; i < chainLen; i++ {
+		callees[fmt.Sprintf("f%d", i)] = []string{fmt.Sprintf("f%d", i+1)}
+	}
+	idx := &Index{
+		Callees:       callees,
+		CallEdgeKinds: map[string]CallEdge{},
+		DirectEffects: map[string][]EffectEvidence{
+			fmt.Sprintf("f%d", chainLen): {{Effect: EffectFSIO}},
+		},
+	}
+	s := &summaryBuild{b: &builder{idx: idx}}
+	baseline := s.behaviorFingerprints()
+	for i := 0; i <= chainLen; i++ {
+		id := fmt.Sprintf("f%d", i)
+		want := EffectNone
+		if chainLen-i <= summaryBehaviorDepth {
+			want = EffectFSIO
+		}
+		if got := baseline[id]; got != want {
+			t.Fatalf("baseline fingerprint for %s = %q, want %q", id, got, want)
+		}
+	}
+	for run := 0; run < 250; run++ {
+		got := s.behaviorFingerprints()
+		if !reflect.DeepEqual(got, baseline) {
+			t.Fatalf("run %d produced non-deterministic fingerprints:\n got %v\nwant %v", run, got, baseline)
+		}
 	}
 }
 
