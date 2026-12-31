@@ -158,33 +158,30 @@ func (c *Cache) ImportSummaries(ctx context.Context, r io.Reader, opts ImportOpt
 		return summary, nil
 	}
 
-	tx, err := c.db.BeginTx(ctx, nil)
-	if err != nil {
-		return summary, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
 	insertedContentHashes := make([]string, 0, len(candidates))
-	for _, item := range candidates {
-		record := item.record
-		status, err := c.importCandidate(ctx, tx, record)
-		if err != nil {
-			return summary, err
+	err := c.withSummaryWriteTx(ctx, func(tx summaryTx) error {
+		for _, item := range candidates {
+			record := item.record
+			status, err := c.importCandidate(ctx, tx, record)
+			if err != nil {
+				return err
+			}
+			result := &summary.Results[item.resultIndex]
+			result.Status = status.status
+			result.Error = status.message
+			switch status.status {
+			case "inserted":
+				summary.Inserted++
+				insertedContentHashes = append(insertedContentHashes, record.ContentHash)
+			case "unchanged":
+				summary.Unchanged++
+			default:
+				summary.Skipped++
+			}
 		}
-		result := &summary.Results[item.resultIndex]
-		result.Status = status.status
-		result.Error = status.message
-		switch status.status {
-		case "inserted":
-			summary.Inserted++
-			insertedContentHashes = append(insertedContentHashes, record.ContentHash)
-		case "unchanged":
-			summary.Unchanged++
-		default:
-			summary.Skipped++
-		}
-	}
-	if err := tx.Commit(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return summary, err
 	}
 	c.generation.Add(1)
@@ -302,10 +299,45 @@ func validateImportSummary(record *SummaryRecord) *importFailure {
 	return nil
 }
 
+// summaryTx is the subset of a SQL connection used by import statements.
+type summaryTx interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// withSummaryWriteTx runs fn inside a transaction that acquires the write lock
+// before its first read. A deferred transaction that reads first would attempt
+// a read-to-write upgrade later, which SQLite fails immediately with
+// SQLITE_BUSY under concurrent writers instead of honoring busy_timeout.
+func (c *Cache) withSummaryWriteTx(ctx context.Context, fn func(summaryTx) error) error {
+	conn, err := c.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		}
+	}()
+	if err := fn(conn); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return err
+	}
+	committed = true
+	return nil
+}
+
 // importCandidate resolves one structurally valid record inside the summary
 // write transaction. It returns inserted/unchanged/conflict and never
 // overwrites an existing row.
-func (c *Cache) importCandidate(ctx context.Context, tx *sql.Tx, record SummaryRecord) (importStatus, error) {
+func (c *Cache) importCandidate(ctx context.Context, tx summaryTx, record SummaryRecord) (importStatus, error) {
 	var selfHash, depHash, kind, modelID, summaryJSON string
 	err := tx.QueryRowContext(ctx, `
 SELECT self_hash, dep_hash, kind, model_id, summary_json
@@ -345,7 +377,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	return importStatus{status: "unchanged"}, nil
 }
 
-func (c *Cache) importHistory(ctx context.Context, tx *sql.Tx, record SummaryRecord) error {
+func (c *Cache) importHistory(ctx context.Context, tx summaryTx, record SummaryRecord) error {
 	if record.SymbolID == "" {
 		return nil
 	}
