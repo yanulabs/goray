@@ -411,7 +411,11 @@ ON CONFLICT(symbol_id, prompt_version) DO UPDATE SET
     last_content_hash = excluded.last_content_hash,
     last_self_hash = excluded.last_self_hash,
     last_dep_hash = excluded.last_dep_hash,
-    last_dep_manifest = CASE WHEN excluded.last_dep_manifest <> '' THEN excluded.last_dep_manifest ELSE last_dep_manifest END,
+    last_dep_manifest = CASE
+        WHEN excluded.last_dep_manifest <> '' THEN excluded.last_dep_manifest
+        WHEN excluded.last_dep_hash = last_dep_hash THEN last_dep_manifest
+        ELSE ''
+    END,
     updated_at = excluded.updated_at`,
 		record.SymbolID, record.PromptVersion, record.ContentHash,
 		record.SelfHash, record.DepHash, manifest, nowString())
