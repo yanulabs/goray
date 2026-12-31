@@ -230,56 +230,82 @@ func (c *cycleCollector) dropDuplicates(seen map[string]bool) {
 	c.deduped = len(out)
 }
 
-// stronglyConnectedComponents is Tarjan's algorithm. Components are sorted
-// lexically so later passes are deterministic.
+// stronglyConnectedComponents returns the strongly connected components of
+// the directed graph using an iterative Kosaraju pass, so deep graphs do not
+// consume recursion stack. Components and their members are sorted so both
+// module-cycle and symbol-cycle callers get deterministic output.
 func stronglyConnectedComponents(nodes []string, adj map[string][]string) [][]string {
-	indices := make(map[string]int, len(nodes))
-	lowlink := make(map[string]int, len(nodes))
-	onStack := make(map[string]bool, len(nodes))
-	stack := make([]string, 0, len(nodes))
-	next := 0
-	var components [][]string
+	ids := append([]string(nil), nodes...)
+	sort.Strings(ids)
 
-	var strongConnect func(string)
-	strongConnect = func(v string) {
-		indices[v] = next
-		lowlink[v] = next
-		next++
-		stack = append(stack, v)
-		onStack[v] = true
-		for _, w := range adj[v] {
-			if _, seen := indices[w]; !seen {
-				strongConnect(w)
-				if lowlink[w] < lowlink[v] {
-					lowlink[v] = lowlink[w]
+	// Pass 1: record finishing order with iterative DFS.
+	visited := make(map[string]bool, len(ids))
+	order := make([]string, 0, len(ids))
+	type frame struct {
+		id    string
+		child int
+	}
+	for _, start := range ids {
+		if visited[start] {
+			continue
+		}
+		visited[start] = true
+		stack := []frame{{id: start}}
+		for len(stack) > 0 {
+			top := &stack[len(stack)-1]
+			neighbors := adj[top.id]
+			if top.child < len(neighbors) {
+				next := neighbors[top.child]
+				top.child++
+				if !visited[next] {
+					visited[next] = true
+					stack = append(stack, frame{id: next})
 				}
 				continue
 			}
-			if onStack[w] && indices[w] < lowlink[v] {
-				lowlink[v] = indices[w]
-			}
-		}
-		if lowlink[v] != indices[v] {
-			return
-		}
-		component := make([]string, 0)
-		for {
-			w := stack[len(stack)-1]
+			order = append(order, top.id)
 			stack = stack[:len(stack)-1]
-			onStack[w] = false
-			component = append(component, w)
-			if w == v {
-				break
+		}
+	}
+
+	// Reverse graph over the visited nodes.
+	reverse := make(map[string][]string, len(visited))
+	for fromID, targets := range adj {
+		if !visited[fromID] {
+			continue
+		}
+		for _, toID := range targets {
+			reverse[toID] = append(reverse[toID], fromID)
+		}
+	}
+	for _, list := range reverse {
+		sort.Strings(list)
+	}
+
+	// Pass 2: assign components in reverse finishing order.
+	assigned := make(map[string]bool, len(visited))
+	components := make([][]string, 0)
+	for i := len(order) - 1; i >= 0; i-- {
+		start := order[i]
+		if assigned[start] {
+			continue
+		}
+		assigned[start] = true
+		component := make([]string, 0)
+		stack := []string{start}
+		for len(stack) > 0 {
+			cur := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			component = append(component, cur)
+			for _, next := range reverse[cur] {
+				if !assigned[next] {
+					assigned[next] = true
+					stack = append(stack, next)
+				}
 			}
 		}
 		sort.Strings(component)
 		components = append(components, component)
-	}
-
-	for _, v := range nodes {
-		if _, seen := indices[v]; !seen {
-			strongConnect(v)
-		}
 	}
 	sort.Slice(components, func(i, j int) bool {
 		return strings.Join(components[i], "\x00") < strings.Join(components[j], "\x00")
