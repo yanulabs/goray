@@ -85,7 +85,19 @@ func (idx *Index) WithCoverProfiles(paths []string) *Index {
 	if len(normalized) == 0 {
 		return idx
 	}
+	// Lazy caches write their pointer fields under these global init mutexes,
+	// so copying the shared snapshot requires holding all three (see
+	// TrackedView). The derived copy clears them so it owns fresh caches.
+	moduleCycleCacheInit.Lock()
+	effectReportCacheInit.Lock()
+	symbolLookupInit.Lock()
 	out := *idx
+	out.cycleCache = nil
+	out.effectsCache = nil
+	out.lookupCache = nil
+	symbolLookupInit.Unlock()
+	effectReportCacheInit.Unlock()
+	moduleCycleCacheInit.Unlock()
 	applyCoverProfiles(&out, normalized)
 	return &out
 }
@@ -368,16 +380,16 @@ func parseCoverProfileFile(display string, data []byte) (string, []coverBlock, [
 		headerIndex = i
 		if !strings.HasPrefix(line, "mode:") {
 			return "", nil, []string{fmt.Sprintf(
-				"coverprofile %s: malformed mode header %q (expected mode: set, count, or atomic)",
-				display, truncateWarningValue(line))}
+				"coverprofile %s: malformed mode header (expected mode: set, count, or atomic)",
+				display)}
 		}
 		mode = strings.TrimSpace(strings.TrimPrefix(line, "mode:"))
 		switch mode {
 		case CoverModeSet, CoverModeCount, CoverModeAtomic:
 		default:
 			return "", nil, []string{fmt.Sprintf(
-				"coverprofile %s: malformed mode %q (expected set, count, or atomic)",
-				display, truncateWarningValue(mode))}
+				"coverprofile %s: malformed mode (expected set, count, or atomic)",
+				display)}
 		}
 		break
 	}
@@ -444,14 +456,6 @@ func parseCoverBlock(line string) (coverBlock, error) {
 		File: match[1], StartLine: startLine, StartCol: startCol,
 		EndLine: endLine, EndCol: endCol, NumStmt: numStmt, Count: count,
 	}, nil
-}
-
-func truncateWarningValue(value string) string {
-	const max = 80
-	if len(value) <= max {
-		return value
-	}
-	return value[:max] + "..."
 }
 
 func coveragePercent(covered, total int) float64 {
@@ -582,16 +586,19 @@ func (r *coverFileResolver) candidates(raw, normalized string) []string {
 			add(rel)
 		}
 	}
-	for _, mod := range r.modules {
-		if strings.HasPrefix(normalized, mod+"/") {
-			add(strings.TrimPrefix(normalized, mod+"/"))
-		}
-	}
+	// Check concrete indexed packages before module-prefix stripping: workspace
+	// modules with overlapping relative paths (root pkg/foo.go and sub/pkg/foo.go)
+	// would otherwise have the shorter module-prefix candidate misattribute the
+	// file to the wrong module's package.
 	for _, pkg := range r.packages {
 		if !strings.HasPrefix(normalized, pkg.PkgPath+"/") {
 			continue
 		}
 		rest := strings.TrimPrefix(normalized, pkg.PkgPath+"/")
+		if strings.Contains(rest, "/") {
+			// This is a child subpackage, not a file directly in pkg.
+			continue
+		}
 		if pkg.Dir != "" && r.root != "" {
 			if rel, err := filepath.Rel(r.root, filepath.Join(pkg.Dir, filepath.FromSlash(rest))); err == nil {
 				add(rel)
@@ -605,9 +612,9 @@ func (r *coverFileResolver) candidates(raw, normalized string) []string {
 			}
 		}
 	}
-	if filepath.IsAbs(raw) && r.root != "" {
-		if rel, err := filepath.Rel(r.root, raw); err == nil {
-			add(rel)
+	for _, mod := range r.modules {
+		if strings.HasPrefix(normalized, mod+"/") {
+			add(strings.TrimPrefix(normalized, mod+"/"))
 		}
 	}
 	return out

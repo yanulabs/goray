@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -298,6 +299,129 @@ func TestCoverProfilePathValidationAndRootResolution(t *testing.T) {
 				t.Fatalf("traversal warnings = %v", idx.CoverageWarnings)
 			}
 		})
+	}
+}
+
+func TestWithCoverProfilesConcurrentWithLazyCaches(t *testing.T) {
+	dir := coverFixtureModule(t)
+	line := coverLineOf(t, coverProfileFixtureSource, "return 2")
+	profile := writeCoverProfileFile(t, "cover.out",
+		"mode: set\n"+
+			"example.com/cov/pkg/pkg.go:"+strconv.Itoa(line)+".1,"+strconv.Itoa(line)+".9 1 1\n")
+	base, err := BuildWithOptionsContext(context.Background(), dir, BuildOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const workers = 8
+	const iterations = 25
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for worker := 0; worker < workers; worker++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			<-start
+			for i := 0; i < iterations; i++ {
+				switch worker % 4 {
+				case 0:
+					copied := base.WithCoverProfile(profile)
+					if copied == base || !copied.HasCoverage() {
+						t.Errorf("WithCoverProfile copy = %v coverage=%v", copied == base, copied.HasCoverage())
+					}
+					cov, _ := copied.CoverageForSymbol("example.com/cov/pkg.StaticCoveredButNotExecuted")
+					if !cov.Executed || cov.CoveragePct != 100 {
+						t.Errorf("copied coverage = %+v", cov)
+					}
+				case 1:
+					_ = base.ModuleCycleReport()
+				case 2:
+					if _, ok := base.Effects("example.com/cov/pkg.Executed", 1); !ok {
+						t.Error("effects lookup failed")
+					}
+				case 3:
+					if matches := base.Resolve("Executed", "func", 5); len(matches) == 0 {
+						t.Error("resolve returned no matches")
+					}
+				}
+			}
+		}(worker)
+	}
+	close(start)
+	wg.Wait()
+}
+
+func TestCoverProfileWarningsDoNotEchoFileContent(t *testing.T) {
+	dir := coverFixtureModule(t)
+	const secret = "TOP_SECRET_COVER_CONTENT_987654"
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "malformed header", body: secret + "\n", want: "malformed mode header"},
+		{name: "malformed mode", body: "mode: " + secret + "\n", want: "malformed mode"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			profile := writeCoverProfileFile(t, "leak.out", tc.body)
+			idx, err := BuildWithOptionsContext(context.Background(), dir, BuildOptions{CoverProfile: profile})
+			if err != nil {
+				t.Fatal(err)
+			}
+			warnings := strings.Join(idx.CoverageWarnings, "\n")
+			if strings.Contains(warnings, secret) {
+				t.Fatalf("warning leaked profile content: %q", warnings)
+			}
+			if !strings.Contains(warnings, tc.want) {
+				t.Fatalf("warnings = %q, want %q", warnings, tc.want)
+			}
+		})
+	}
+}
+
+func TestCoverProfileResolverWorkspaceOverlappingRelativePaths(t *testing.T) {
+	const rootSource = `package pkg
+
+func Root() int {
+	return 1
+}
+`
+	const subSource = `package pkg
+
+// spacer
+// spacer
+func Sub() int {
+	return 2
+}
+`
+	dir := writeGoModule(t, map[string]string{
+		"go.work":        "go 1.23\n\nuse (\n\t.\n\t./sub\n)\n",
+		"go.mod":         "module example.com/wsroot\n\ngo 1.23\n",
+		"pkg/foo.go":     rootSource,
+		"sub/go.mod":     "module example.com/wssub\n\ngo 1.23\n",
+		"sub/pkg/foo.go": subSource,
+	})
+	rootLine := coverLineOf(t, rootSource, "return 1")
+	subLine := coverLineOf(t, subSource, "return 2")
+	profile := writeCoverProfileFile(t, "cover.out",
+		"mode: set\n"+
+			"example.com/wsroot/pkg/foo.go:"+strconv.Itoa(rootLine)+".2,"+strconv.Itoa(rootLine)+".10 1 0\n"+
+			"example.com/wssub/pkg/foo.go:"+strconv.Itoa(subLine)+".2,"+strconv.Itoa(subLine)+".10 1 1\n")
+	idx, err := BuildWithOptionsContext(context.Background(), dir, BuildOptions{Workspace: true, CoverProfile: profile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(idx.CoverageWarnings) != 0 {
+		t.Fatalf("unexpected coverage warnings: %v", idx.CoverageWarnings)
+	}
+	rootCov, ok := idx.CoverageForSymbol("example.com/wsroot/pkg.Root")
+	if !ok || rootCov.Executed || rootCov.CoveragePct != 0 {
+		t.Fatalf("root package coverage = %+v (ok=%v)", rootCov, ok)
+	}
+	subCov, ok := idx.CoverageForSymbol("example.com/wssub/pkg.Sub")
+	if !ok || !subCov.Executed || subCov.CoveragePct != 100 {
+		t.Fatalf("submodule package coverage = %+v (ok=%v)", subCov, ok)
 	}
 }
 
