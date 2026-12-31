@@ -32,6 +32,18 @@ func (t *toolset) searchSymbols() mcp.Tool {
 			if strings.TrimSpace(query) == "" {
 				return "provide a non-empty 'query' (aliases: symbol_id, symbol, id)", true
 			}
+			moduleFilter, err := resolveModuleFilter(idx, moduleArg(args))
+			if err != nil {
+				return err.Error(), true
+			}
+			packageFilter := ""
+			if raw := packageArg(args); raw != "" {
+				resolved, err := resolvePackageFilter(idx, raw)
+				if err != nil {
+					return err.Error(), true
+				}
+				packageFilter = resolved
+			}
 			limit := intArg(args, "limit", 25)
 			if limit > 100 {
 				limit = 100
@@ -40,8 +52,8 @@ func (t *toolset) searchSymbols() mcp.Tool {
 			ranked := idx.SearchSymbols(index.SymbolSearchOptions{
 				Query:        query,
 				Kind:         strArg(args, "kind", ""),
-				Module:       strArg(args, "module", ""),
-				Package:      strArg(args, "package", ""),
+				Module:       moduleFilter,
+				Package:      packageFilter,
 				ExportedOnly: boolArg(args, "exported_only", false),
 				IncludeTests: boolArg(args, "include_tests", false),
 			})
