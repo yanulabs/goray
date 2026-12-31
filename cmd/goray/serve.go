@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/yanulabs/goray/internal/cache"
+	"github.com/yanulabs/goray/internal/index"
 	"github.com/yanulabs/goray/internal/mcp"
 	"github.com/yanulabs/goray/internal/render"
 	"github.com/yanulabs/goray/internal/tools"
@@ -40,6 +41,8 @@ type serveOptions struct {
 	allowedRootsRaw    string
 	mcpHTTPAddr        string
 	mcpToken           string
+	since              string
+	churnWindow        time.Duration
 	workspace          bool
 	readOnly           bool
 	port               int
@@ -83,6 +86,7 @@ func newServeFlagSet(opts *serveOptions) *flag.FlagSet {
 		partialDefault: true,
 		partialUsage:   "serve an index from packages that load when others fail (default: true)",
 	})
+	fs.StringVar(&opts.since, "since", "", "default git churn window relative to the HEAD commit timestamp (e.g. 30d, 12w, 720h; default: 90d)")
 	fs.BoolVar(&opts.noWatch, "no-watch", false, "disable watching")
 	fs.BoolVar(&opts.retainPackages, "retain-packages", false, "retain type-checked packages for faster incremental rebuilds (uses more memory)")
 	fs.BoolVar(&opts.open, "open", false, "open local report")
@@ -121,6 +125,13 @@ func parseServeArgs(args []string) (serveOptions, error) {
 	}
 	if opts.runTestsMaxTimeout < 0 {
 		return serveOptions{}, usagef("--run-tests-max-timeout must not be negative")
+	}
+	if opts.since != "" {
+		window, err := index.ParseChurnWindow(opts.since)
+		if err != nil {
+			return serveOptions{}, usagef("%s", err)
+		}
+		opts.churnWindow = window
 	}
 	if opts.host == "" {
 		return serveOptions{}, usagef("--host must not be empty")

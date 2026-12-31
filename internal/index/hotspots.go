@@ -2,7 +2,10 @@ package index
 
 import (
 	"math/bits"
+	"path/filepath"
 	"sort"
+	"strings"
+	"time"
 )
 
 // HotspotOptions controls hotspot ranking and filtering.
@@ -17,6 +20,8 @@ type HotspotOptions struct {
 	IncludeGenerated bool
 	TrackedOnly      bool
 	UntestedOnly     bool
+	// Since overrides the git churn window. Zero selects the index default.
+	Since time.Duration
 }
 
 func (opts HotspotOptions) selected(module string, generated, untracked bool) bool {
@@ -61,6 +66,10 @@ type Hotspot struct {
 	TotalComplexity int    `json:"total_complexity,omitempty"`
 	FanIn           int    `json:"fan_in"`
 	RiskScore       int    `json:"risk_score"`
+	Churn           int    `json:"churn,omitempty"`
+	Commits         int    `json:"commits,omitempty"`
+	Authors         int    `json:"authors,omitempty"`
+	ChurnRisk       int    `json:"churn_risk,omitempty"`
 	TestCovered     *bool  `json:"test_covered,omitempty"`
 	Fields          int    `json:"fields,omitempty"`
 	Methods         int    `json:"methods,omitempty"`
@@ -75,16 +84,26 @@ type Hotspot struct {
 
 // Hotspots returns ranked items and the total number of matches before limit.
 func (idx *Index) Hotspots(opts HotspotOptions) ([]Hotspot, int) {
+	items, total, _ := idx.HotspotsWithWarning(opts)
+	return items, total
+}
+
+// HotspotsWithWarning returns ranked items, the total number of matches before
+// limit, and a single deterministic warning when git history is unavailable
+// for the requested churn window. Existing item fields and default ranking are
+// unchanged when churn is unavailable.
+func (idx *Index) HotspotsWithWarning(opts HotspotOptions) ([]Hotspot, int, string) {
+	snapshot := idx.churnSnapshot(opts.Since)
 	var items []Hotspot
 	switch opts.Target {
 	case "func":
-		items = idx.funcHotspots(opts)
+		items = idx.funcHotspots(opts, snapshot)
 	case "file":
-		items = idx.fileHotspots(opts)
+		items = idx.fileHotspots(opts, snapshot)
 	case "type":
-		items = idx.typeHotspots(opts)
+		items = idx.typeHotspots(opts, snapshot)
 	default:
-		items = idx.funcHotspots(opts)
+		items = idx.funcHotspots(opts, snapshot)
 	}
 	sortHotspots(items, opts.SortBy)
 	total := len(items)
@@ -92,7 +111,27 @@ func (idx *Index) Hotspots(opts HotspotOptions) ([]Hotspot, int) {
 		items = items[:opts.Limit]
 	}
 	idx.attachHotspotEffects(items)
-	return items, total
+	warning := ""
+	if !snapshot.available {
+		warning = snapshot.warning
+	}
+	return items, total, warning
+}
+
+func applyHotspotChurn(item *Hotspot, snapshot churnSnapshot) {
+	if !snapshot.available || item.File == "" {
+		return
+	}
+	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(item.File)))
+	clean = strings.TrimPrefix(clean, "./")
+	churn, ok := snapshot.files[clean]
+	if !ok || churn.Commits <= 0 {
+		return
+	}
+	item.Churn = churn.Churn
+	item.Commits = churn.Commits
+	item.Authors = churn.Authors
+	item.ChurnRisk = ChurnRiskScore(item.Complexity, churn.Churn)
 }
 
 // attachHotspotEffects enriches only the returned page so effect inference never
@@ -122,7 +161,7 @@ func riskScore(complexity, fanIn int) int {
 	return complexity * (1 + bits.Len(uint(fanIn)))
 }
 
-func (idx *Index) funcHotspots(opts HotspotOptions) []Hotspot {
+func (idx *Index) funcHotspots(opts HotspotOptions, snapshot churnSnapshot) []Hotspot {
 	items := make([]Hotspot, 0)
 	for _, sym := range idx.Symbols {
 		if sym.Kind != "func" && sym.Kind != "method" {
@@ -136,13 +175,15 @@ func (idx *Index) funcHotspots(opts HotspotOptions) []Hotspot {
 			continue
 		}
 		fanIn := len(idx.Callers[sym.ID])
-		items = append(items, Hotspot{
+		item := Hotspot{
 			ID: sym.ID, CanonicalID: sym.CanonicalID(), Name: sym.Name, RecvType: sym.RecvType, Kind: sym.Kind,
 			File: sym.File, Line: sym.Line, Module: sym.ModuleArea,
 			LOC: sym.LOC, Complexity: sym.Cyclomatic, FanIn: fanIn,
 			RiskScore: riskScore(sym.Cyclomatic, fanIn), TestCovered: &covered,
 			Generated: sym.Generated, Untracked: sym.Untracked,
-		})
+		}
+		applyHotspotChurn(&item, snapshot)
+		items = append(items, item)
 	}
 	return items
 }
@@ -153,7 +194,7 @@ type fileAggregate struct {
 	callers   map[string]bool
 }
 
-func (idx *Index) fileHotspots(opts HotspotOptions) []Hotspot {
+func (idx *Index) fileHotspots(opts HotspotOptions, snapshot churnSnapshot) []Hotspot {
 	aggregates := map[string]*fileAggregate{}
 	for _, sym := range idx.Symbols {
 		// Filters that depend on file-level aggregates (min_complexity,
@@ -201,6 +242,7 @@ func (idx *Index) fileHotspots(opts HotspotOptions) []Hotspot {
 		agg.hotspot.FanIn = len(agg.callers)
 		agg.hotspot.TotalComplexity = agg.totalComp
 		agg.hotspot.RiskScore = agg.hotspot.Complexity*3 + agg.hotspot.LOC/10 + agg.hotspot.FanIn*2
+		applyHotspotChurn(&agg.hotspot, snapshot)
 		if !opts.meets(agg.hotspot.Complexity, agg.hotspot.LOC) {
 			continue
 		}
@@ -209,7 +251,7 @@ func (idx *Index) fileHotspots(opts HotspotOptions) []Hotspot {
 	return items
 }
 
-func (idx *Index) typeHotspots(opts HotspotOptions) []Hotspot {
+func (idx *Index) typeHotspots(opts HotspotOptions, snapshot churnSnapshot) []Hotspot {
 	methodCounts := map[string]int{}
 	for _, sym := range idx.Symbols {
 		if sym.Kind == "method" && sym.RecvType != "" && !sym.IsTest {
@@ -230,17 +272,33 @@ func (idx *Index) typeHotspots(opts HotspotOptions) []Hotspot {
 		if !opts.meets(complexity, sym.LOC) {
 			continue
 		}
-		items = append(items, Hotspot{
+		item := Hotspot{
 			ID: sym.ID, CanonicalID: sym.CanonicalID(), Name: sym.Name, Kind: sym.Kind,
 			File: sym.File, Line: sym.Line, Module: sym.ModuleArea, LOC: sym.LOC,
 			Complexity: complexity, FanIn: fanIn, RiskScore: sym.Fields*2 + methods*3 + fanIn,
 			Fields: sym.Fields, Methods: methods, Generated: sym.Generated, Untracked: sym.Untracked,
-		})
+		}
+		applyHotspotChurn(&item, snapshot)
+		items = append(items, item)
 	}
 	return items
 }
 
 func sortHotspots(items []Hotspot, sortBy string) {
+	if sortBy == "churn_risk" {
+		hasChurn := false
+		for _, item := range items {
+			if item.ChurnRisk > 0 {
+				hasChurn = true
+				break
+			}
+		}
+		if !hasChurn {
+			// Without git history (or when no file has commits in the window)
+			// keep the default risk ranking unchanged.
+			sortBy = "risk"
+		}
+	}
 	score := func(item Hotspot) int {
 		switch sortBy {
 		case "complexity":
@@ -249,6 +307,8 @@ func sortHotspots(items []Hotspot, sortBy string) {
 			return item.LOC
 		case "fan_in":
 			return item.FanIn
+		case "churn_risk":
+			return item.ChurnRisk
 		default:
 			return item.RiskScore
 		}

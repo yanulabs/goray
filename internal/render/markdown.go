@@ -105,10 +105,25 @@ func (m markdown) RenderCodebaseMap(idx *index.Index) string {
 	if len(hotspots) == 0 {
 		b.WriteString("- None\n")
 	} else {
-		b.WriteString("| Risk | Name | Module | File | LOC | Complexity | Fan-in |\n|---:|---|---|---|---:|---:|---:|\n")
+		hasChurn := false
 		for _, h := range hotspots {
-			fmt.Fprintf(&b, "| %d | `%s` | `%s` | `%s` | %d | %d | %d |\n",
-				h.RiskScore, h.Name, h.Module, h.displayFile(), h.LOC, h.Complexity, h.FanIn)
+			if h.Churn > 0 {
+				hasChurn = true
+				break
+			}
+		}
+		if hasChurn {
+			b.WriteString("| Risk | Churn | Churn risk | Name | Module | File | LOC | Complexity | Fan-in |\n|---:|---:|---:|---|---|---|---:|---:|---:|\n")
+			for _, h := range hotspots {
+				fmt.Fprintf(&b, "| %d | %d | %d | `%s` | `%s` | `%s` | %d | %d | %d |\n",
+					h.RiskScore, h.Churn, h.ChurnRisk, h.Name, h.Module, h.displayFile(), h.LOC, h.Complexity, h.FanIn)
+			}
+		} else {
+			b.WriteString("| Risk | Name | Module | File | LOC | Complexity | Fan-in |\n|---:|---|---|---|---:|---:|---:|\n")
+			for _, h := range hotspots {
+				fmt.Fprintf(&b, "| %d | `%s` | `%s` | `%s` | %d | %d | %d |\n",
+					h.RiskScore, h.Name, h.Module, h.displayFile(), h.LOC, h.Complexity, h.FanIn)
+			}
 		}
 	}
 	b.WriteString("\nUse `get_hotspots` and `get_module_overview` for deeper drill-down.\n")

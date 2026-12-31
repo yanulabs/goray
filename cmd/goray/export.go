@@ -21,18 +21,20 @@ import (
 )
 
 type exportOptions struct {
-	format    string
-	path      string
-	out       string
-	dbPath    string
-	tags      string
-	goos      string
-	goarch    string
-	module    string
-	pkg       string
-	timeout   time.Duration
-	workspace bool
-	open      bool
+	format      string
+	path        string
+	out         string
+	dbPath      string
+	tags        string
+	goos        string
+	goarch      string
+	module      string
+	pkg         string
+	since       string
+	churnWindow time.Duration
+	timeout     time.Duration
+	workspace   bool
+	open        bool
 }
 
 func newExportFlagSet(format string, opts *exportOptions) *flag.FlagSet {
@@ -49,6 +51,7 @@ func newExportFlagSet(format string, opts *exportOptions) *flag.FlagSet {
 	}, indexFlagConfig{})
 	fs.StringVar(&opts.module, "module", "", "scope export to one module area (md/json: module page; dot/mermaid: package subgraph)")
 	fs.StringVar(&opts.pkg, "package", "", "scope export to one package (md/json: owning module page; dot/mermaid: package plus transitive intra-module dependencies)")
+	fs.StringVar(&opts.since, "since", "", "git churn window relative to the HEAD commit timestamp (e.g. 30d, 12w, 720h; default: 90d)")
 	fs.BoolVar(&opts.open, "open", false, "open HTML report")
 	return fs
 }
@@ -74,6 +77,13 @@ func parseExportArgs(args []string) (exportOptions, error) {
 	positionals, err := parseFlagSet(fs, args[1:])
 	if err != nil {
 		return exportOptions{}, err
+	}
+	if opts.since != "" {
+		window, err := index.ParseChurnWindow(opts.since)
+		if err != nil {
+			return exportOptions{}, usagef("%s", err)
+		}
+		opts.churnWindow = window
 	}
 	if opts.timeout < 0 {
 		return exportOptions{}, usagef("--timeout must be non-negative")
@@ -141,7 +151,7 @@ func export(ctx context.Context, opts exportOptions, stdout, stderr io.Writer, o
 
 func renderExport(ctx context.Context, root string, opts exportOptions, stderr io.Writer) (string, error) {
 	tags := buildTags(opts.tags)
-	idx, err := index.BuildWithOptionsContext(ctx, root, index.BuildOptions{Tags: tags, Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch})
+	idx, err := index.BuildWithOptionsContext(ctx, root, index.BuildOptions{Tags: tags, Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch, ChurnWindow: opts.churnWindow})
 	if err != nil {
 		return "", err
 	}

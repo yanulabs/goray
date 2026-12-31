@@ -2,6 +2,7 @@ package tools
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/yanulabs/goray/internal/index"
 	"github.com/yanulabs/goray/internal/mcp"
@@ -12,10 +13,11 @@ func (t *toolset) hotspots() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_hotspots",
 		Annotations: readOnlyAnnotations(),
-		Description: "Rank functions, files, or types by risk, complexity, LOC, or fan-in with module/generated/untracked filters and static test reachability. Partial indexes add partial and excluded_packages because test reachability can be undercounted.",
+		Description: "Rank functions, files, or types by risk, complexity, LOC, fan-in, or churn_risk (complexity x git churn) with module/generated/untracked filters and static test reachability. Git churn adds churn, commits, authors, and churn_risk to hotspots when git history is available; since configures the history window relative to the HEAD commit timestamp (default: 90d). Outside git or in shallow clones those fields are omitted, ranking stays unchanged, and a single warning is returned. Partial indexes add partial and excluded_packages because test reachability can be undercounted.",
 		InputSchema: object(map[string]any{
 			"target":            propEnum("Ranking target: func, file, or type (default: func)", "func", "file", "type"),
-			"sort_by":           propEnum("Sort key: risk, complexity, loc, or fan_in (default: risk)", "risk", "complexity", "loc", "fan_in"),
+			"sort_by":           propEnum("Sort key: risk, complexity, loc, fan_in, or churn_risk (default: risk)", "risk", "complexity", "loc", "fan_in", "churn_risk"),
+			"since":             propString("Git churn window relative to the HEAD commit timestamp (for example 30d, 12w, 720h; default: 90d)"),
 			"limit":             propIntRange("Max items (default: 20, max: 100)", 100),
 			"module":            propString("Restrict to one module group"),
 			"exclude_modules":   map[string]any{"type": "array", "items": propString("Module group to exclude"), "description": "Module groups to exclude"},
@@ -34,9 +36,18 @@ func (t *toolset) hotspots() mcp.Tool {
 			}
 			sortBy := strArg(args, "sort_by", "risk")
 			switch sortBy {
-			case "risk", "complexity", "loc", "fan_in":
+			case "risk", "complexity", "loc", "fan_in", "churn_risk":
 			default:
 				return "invalid sort_by: " + sortBy, true
+			}
+			sinceRaw := strArg(args, "since", "")
+			var since time.Duration
+			if sinceRaw != "" {
+				parsed, err := index.ParseChurnWindow(sinceRaw)
+				if err != nil {
+					return "invalid since: " + err.Error(), true
+				}
+				since = parsed
 			}
 			untestedOnly := boolArg(args, "untested_only", false)
 			if untestedOnly && target != "func" {
@@ -67,10 +78,11 @@ func (t *toolset) hotspots() mcp.Tool {
 				IncludeGenerated: boolArg(args, "include_generated", false),
 				TrackedOnly:      boolArg(args, "tracked_only", false),
 				UntestedOnly:     untestedOnly,
+				Since:            since,
 			}
-			items, total := idx.Hotspots(opts)
+			items, total, warning := idx.HotspotsWithWarning(opts)
 			partial, excluded := t.partialIndexInfo(idx)
-			return render.JSON(map[string]any{
+			payload := map[string]any{
 				"target": target, "sort_by": sortBy, "limit": limit,
 				"module": opts.Module, "exclude_modules": nonNil(opts.ExcludeModules),
 				"min_complexity": opts.MinComplexity, "min_loc": opts.MinLoc,
@@ -79,7 +91,14 @@ func (t *toolset) hotspots() mcp.Tool {
 				"total":         total, "items": nonNil(items),
 				"index_state": t.src.Status().IndexState,
 				"partial":     partial, "excluded_packages": excluded,
-			}), false
+			}
+			if sinceRaw != "" {
+				payload["since"] = sinceRaw
+			}
+			if warning != "" {
+				payload["warning"] = warning
+			}
+			return render.JSON(payload), false
 		}),
 	}
 }
