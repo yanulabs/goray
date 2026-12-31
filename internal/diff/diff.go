@@ -98,61 +98,41 @@ func buildOptions(opts Options) index.BuildOptions {
 // temporary worktrees for both refs and leaves the working tree untouched.
 // This is the CLI behavior.
 func BuildContext(ctx context.Context, opts Options) (Report, error) {
-	opts = normalizeOptions(opts)
-	repo, baseCommit, headCommit, err := resolveRepoRefs(ctx, opts)
+	ws, err := prepareDiffWorkspace(ctx, opts, nil, true)
 	if err != nil {
 		return Report{}, err
 	}
-	headRoot, err := index.ResolveProjectRoot(opts.Path, opts.Workspace)
-	if err != nil {
-		return Report{}, err
-	}
-	rel, err := repoRelative(repo, headRoot)
-	if err != nil {
-		return Report{}, err
-	}
-	buildOpts := buildOptions(opts)
-	baseRoot, cleanupBase, err := addRefWorktree(ctx, opts, repo, baseCommit, rel, "base")
-	if err != nil {
-		return Report{}, err
-	}
-	defer cleanupBase()
+	defer ws.cleanup()
 
-	if headCommit == "" {
-		rules, rulesPath, rulesConfigured, err := loadLayeringConfig(headRoot, opts.ConfigPath)
+	if ws.headCommit == "" {
+		rules, rulesPath, rulesConfigured, err := loadLayeringConfig(ws.headRoot, ws.opts.ConfigPath)
 		if err != nil {
 			return Report{}, err
 		}
-		head, err := index.BuildWithOptionsContext(ctx, headRoot, buildOpts)
+		head, err := ws.buildWorkingTree(ctx)
 		if err != nil {
-			return Report{}, fmt.Errorf("index working tree: %w", err)
+			return Report{}, err
 		}
-		base, err := index.BuildWithOptionsContext(ctx, baseRoot, buildOpts)
+		base, err := ws.buildBase(ctx)
 		if err != nil {
-			return Report{}, fmt.Errorf("index base ref: %w", err)
+			return Report{}, err
 		}
-		return finishWorkingTreeReport(ctx, opts, repo, baseCommit, rules, rulesPath, rulesConfigured, base, head)
+		return finishWorkingTreeReport(ctx, ws.opts, ws.repo, ws.baseCommit, rules, rulesPath, rulesConfigured, base, head)
 	}
 
-	headWorktreeRoot, cleanupHead, err := addRefWorktree(ctx, opts, repo, headCommit, rel, "head")
+	rules, rulesPath, rulesConfigured, err := loadLayeringConfig(ws.headRoot, ws.opts.ConfigPath)
 	if err != nil {
 		return Report{}, err
 	}
-	defer cleanupHead()
-
-	rules, rulesPath, rulesConfigured, err := loadLayeringConfig(headWorktreeRoot, opts.ConfigPath)
+	base, err := ws.buildBase(ctx)
 	if err != nil {
 		return Report{}, err
 	}
-	base, err := index.BuildWithOptionsContext(ctx, baseRoot, buildOpts)
+	head, err := ws.buildHeadRef(ctx)
 	if err != nil {
-		return Report{}, fmt.Errorf("index base ref: %w", err)
+		return Report{}, err
 	}
-	head, err := index.BuildWithOptionsContext(ctx, headWorktreeRoot, buildOpts)
-	if err != nil {
-		return Report{}, fmt.Errorf("index head ref: %w", err)
-	}
-	return finishRefReport(opts, baseCommit, headCommit, rules, rulesPath, rulesConfigured, base, head)
+	return finishRefReport(ws.opts, ws.baseCommit, ws.headCommit, rules, rulesPath, rulesConfigured, base, head)
 }
 
 // BuildWithHeadContext compares an existing live index snapshot (the working
@@ -170,37 +150,20 @@ func BuildWithHeadContext(ctx context.Context, opts Options, head *index.Index) 
 		}
 		return BuildContext(ctx, opts)
 	}
-	opts = normalizeOptions(opts)
-	repo, baseCommit, err := resolveRepoRef(ctx, opts)
+	ws, err := prepareDiffWorkspace(ctx, opts, head, false)
 	if err != nil {
 		return Report{}, err
 	}
-	headRoot := head.RootDir
-	if headRoot == "" {
-		headRoot = opts.Path
-	}
-	if headRoot == "" {
-		return Report{}, errors.New("head index has no root directory")
-	}
-	rel, err := repoRelative(repo, headRoot)
+	defer ws.cleanup()
+	rules, rulesPath, rulesConfigured, err := loadLayeringConfig(ws.headRoot, ws.opts.ConfigPath)
 	if err != nil {
 		return Report{}, err
 	}
-	rules, rulesPath, rulesConfigured, err := loadLayeringConfig(headRoot, opts.ConfigPath)
+	base, err := ws.buildBase(ctx)
 	if err != nil {
 		return Report{}, err
 	}
-	baseRoot, cleanup, err := addRefWorktree(ctx, opts, repo, baseCommit, rel, "base")
-	if err != nil {
-		return Report{}, err
-	}
-	defer cleanup()
-
-	base, err := index.BuildWithOptionsContext(ctx, baseRoot, buildOptions(opts))
-	if err != nil {
-		return Report{}, fmt.Errorf("index base ref: %w", err)
-	}
-	return finishWorkingTreeReport(ctx, opts, repo, baseCommit, rules, rulesPath, rulesConfigured, base, head)
+	return finishWorkingTreeReport(ctx, ws.opts, ws.repo, ws.baseCommit, rules, rulesPath, rulesConfigured, base, head)
 }
 
 // resolveRepoRefs resolves the git repository plus the base commit and, when
