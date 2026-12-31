@@ -2,7 +2,10 @@ package index
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -67,6 +70,9 @@ func ParseChurnWindow(raw string) (time.Duration, error) {
 		if days <= 0 {
 			return 0, fmt.Errorf("churn window must be positive: %q", raw)
 		}
+		if int64(days) > math.MaxInt64/int64(24*time.Hour) {
+			return 0, fmt.Errorf("churn window too large: %q", raw)
+		}
 		return time.Duration(days) * 24 * time.Hour, nil
 	}
 	units := []struct {
@@ -85,6 +91,9 @@ func ParseChurnWindow(raw string) (time.Duration, error) {
 		count, err := strconv.Atoi(strings.TrimSuffix(value, entry.suffix))
 		if err != nil || count <= 0 {
 			return 0, fmt.Errorf("invalid churn window %q (use e.g. 90d, 12w, 720h)", raw)
+		}
+		if int64(count) > math.MaxInt64/int64(entry.unit) {
+			return 0, fmt.Errorf("churn window too large: %q", raw)
 		}
 		return time.Duration(count) * entry.unit, nil
 	}
@@ -178,6 +187,7 @@ func canonicalChurnRoot(root string) string {
 
 func gitChurnOutput(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	return cmd.Output()
 }
 
@@ -189,12 +199,15 @@ func loadChurnSnapshot(root string, window time.Duration) churnSnapshot {
 	ctx, cancel := context.WithTimeout(context.Background(), churnTimeout)
 	defer cancel()
 
-	meta, err := gitChurnOutput(ctx, rootKey, "rev-parse", "--show-toplevel", "--is-shallow-repository", "HEAD")
+	meta, err := gitChurnOutput(ctx, rootKey, "rev-parse", "--show-toplevel", "--is-shallow-repository")
 	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return churnSnapshot{window: window, warning: churnUnavailableWarning}
+		}
 		return churnSnapshot{window: window, warning: churnNotGitWarning}
 	}
 	lines := strings.Split(strings.TrimSpace(string(meta)), "\n")
-	if len(lines) < 3 {
+	if len(lines) < 2 {
 		return churnSnapshot{window: window, warning: churnNotGitWarning}
 	}
 	top := strings.TrimSpace(lines[0])
@@ -212,12 +225,17 @@ func loadChurnSnapshot(root string, window time.Duration) churnSnapshot {
 	if strings.TrimSpace(lines[1]) == "true" {
 		return churnSnapshot{window: window, warning: churnShallowWarning}
 	}
-	head := strings.TrimSpace(lines[2])
+
+	headMeta, err := gitChurnOutput(ctx, top, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return churnSnapshot{window: window, warning: churnNoHistoryWarning}
+	}
+	head := strings.TrimSpace(string(headMeta))
 	if head == "" {
 		return churnSnapshot{window: window, warning: churnNoHistoryWarning}
 	}
 
-	headMeta, err := gitChurnOutput(ctx, top, "log", "-1", "--format=%ct", head)
+	headMeta, err = gitChurnOutput(ctx, top, "-c", "core.quotePath=false", "log", "--no-show-signature", "-1", "--format=%ct", head)
 	if err != nil {
 		return churnSnapshot{window: window, head: head, warning: churnNoHistoryWarning}
 	}
@@ -238,7 +256,8 @@ func loadChurnSnapshot(root string, window time.Duration) churnSnapshot {
 	if cutoff < 0 {
 		cutoff = 0
 	}
-	raw, err := gitChurnOutput(ctx, top, "log", "--no-merges", "--since=@"+strconv.FormatInt(cutoff, 10),
+	raw, err := gitChurnOutput(ctx, top, "-c", "core.quotePath=false", "log", "--no-show-signature",
+		"--no-merges", "--since=@"+strconv.FormatInt(cutoff, 10),
 		"--format=%x1e%H%x00%aN%x00%aE%x00%ct", "--name-only", head)
 	if err != nil {
 		return churnSnapshot{window: window, head: head, warning: churnUnavailableWarning}

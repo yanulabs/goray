@@ -187,6 +187,13 @@ func TestParseChurnWindow(t *testing.T) {
 		{input: "-1d", ok: false},
 		{input: "bogus", ok: false},
 		{input: "1.5d", ok: false},
+		{input: "300y", ok: false},
+		{input: "600y", ok: false},
+		{input: "110000d", ok: false},
+		{input: "110000", ok: false},
+		{input: "30000mo", ok: false},
+		{input: "1000000w", ok: false},
+		{input: "2562048h", ok: false},
 	}
 	for _, tc := range cases {
 		got, err := ParseChurnWindow(tc.input)
@@ -385,5 +392,51 @@ func TestHotspotChurnNestedModuleRoot(t *testing.T) {
 	hot := findHotspot(t, items, "pkg/hot.go")
 	if hot.Commits != 1 || hot.Authors != 1 || hot.Churn != 2 {
 		t.Fatalf("nested module root churn = %+v", hot)
+	}
+}
+
+func TestHotspotChurnNonASCIIAndShowSignature(t *testing.T) {
+	requireGit(t)
+	root := t.TempDir()
+	initChurnRepo(t, root)
+	churnGit(t, root, nil, "config", "log.showSignature", "true")
+	commitChurnFiles(t, root, "Alice", "alice@example.com", "2020-05-20T12:00:00Z", "non-ascii", map[string]string{
+		"go.mod":        "module example.com/nonascii\n\ngo 1.23\n",
+		"pkg/café.go":   "package pkg\n\nfunc Cafe() int { return 1 }\n",
+		"pkg/stable.go": churnStableBody,
+	})
+	idx := buildChurnIndex(t, root, BuildOptions{})
+	items, _, warning := idx.HotspotsWithWarning(HotspotOptions{Target: "file", Limit: 100})
+	if warning != "" {
+		t.Fatalf("non-ASCII fixture warning = %q", warning)
+	}
+	cafe := findHotspot(t, items, "pkg/café.go")
+	if cafe.Commits != 1 || cafe.Authors != 1 || cafe.Churn != 2 {
+		t.Fatalf("non-ASCII file churn = %+v, want commits=1 authors=1 churn=2", cafe)
+	}
+}
+
+func TestHotspotChurnUnbornHead(t *testing.T) {
+	requireGit(t)
+	root := t.TempDir()
+	initChurnRepo(t, root)
+	writeChurnFile(t, root, "go.mod", "module example.com/unborn\n\ngo 1.23\n")
+
+	snapshot := loadChurnSnapshot(root, DefaultChurnWindow)
+	if snapshot.available || snapshot.warning != churnNoHistoryWarning {
+		t.Fatalf("unborn HEAD snapshot = available:%v warning:%q, want %q", snapshot.available, snapshot.warning, churnNoHistoryWarning)
+	}
+	idx := &Index{RootDir: root}
+	if got := idx.ChurnWarning(0); got != churnNoHistoryWarning {
+		t.Fatalf("unborn HEAD ChurnWarning = %q, want %q", got, churnNoHistoryWarning)
+	}
+}
+
+func TestHotspotChurnMissingGit(t *testing.T) {
+	root := churnGitFixture(t)
+	t.Setenv("PATH", t.TempDir())
+	snapshot := loadChurnSnapshot(root, DefaultChurnWindow)
+	if snapshot.available || snapshot.warning != churnUnavailableWarning {
+		t.Fatalf("missing git snapshot = available:%v warning:%q, want %q", snapshot.available, snapshot.warning, churnUnavailableWarning)
 	}
 }
