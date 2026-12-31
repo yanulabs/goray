@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -14,7 +15,7 @@ import (
 	"github.com/yanulabs/goray/internal/render"
 )
 
-var dbValueFlags = map[string]bool{"db": true, "tags": true, "ttl": true, "capacity": true, "o": true, "out": true, "goos": true, "goarch": true}
+var dbSubcommands = []string{"info", "path", "rm", "prune", "gc", "export-summaries", "import-summaries"}
 
 type dbOptions struct {
 	command    string
@@ -34,9 +35,58 @@ type dbOptions struct {
 	capacity   string
 }
 
+func newDBFlagSet(command string, opts *dbOptions, tags *string) *flag.FlagSet {
+	fs := flag.NewFlagSet("db "+command, flag.ContinueOnError)
+	quietFlagSet(fs)
+	bindStoreFlags := func() {
+		fs.StringVar(&opts.dbPath, "db", "", "SQLite cache path")
+		bindIndexFlags(fs, indexFlagValues{
+			tags:      tags,
+			goos:      &opts.goos,
+			goarch:    &opts.goarch,
+			workspace: &opts.workspace,
+		}, indexFlagConfig{
+			goosUsage:      "target GOOS selecting the working database (default: host; env GORAY_GOOS)",
+			goarchUsage:    "target GOARCH selecting the working database (default: host; env GORAY_GOARCH)",
+			workspaceUsage: "resolve paths in the active go.work",
+		})
+	}
+	switch command {
+	case "prune":
+		fs.BoolVar(&opts.dryRun, "dry-run", false, "print targets without deleting them")
+		fs.BoolVar(&opts.force, "force", false, "remove even if another process holds a lock")
+	case "gc":
+		bindStoreFlags()
+		fs.BoolVar(&opts.dryRun, "dry-run", false, "report what would be removed without changing the DB")
+		fs.StringVar(&opts.ttl, "ttl", "", "summary TTL for gc (duration or never; env GORAY_SUMMARY_TTL)")
+		fs.StringVar(&opts.capacity, "capacity", "", "unreferenced summary limit for gc (0 disables; env GORAY_SUMMARY_CAPACITY)")
+	case "info":
+		bindStoreFlags()
+	case "path":
+		bindStoreFlags()
+		fs.BoolVar(&opts.summaries, "summaries", false, "target the shared summary database")
+	case "rm":
+		bindStoreFlags()
+		fs.BoolVar(&opts.summaries, "summaries", false, "target the shared summary database")
+		fs.BoolVar(&opts.all, "all", false, "remove both working and summary databases")
+		fs.BoolVar(&opts.dryRun, "dry-run", false, "print targets without deleting them")
+		fs.BoolVar(&opts.force, "force", false, "remove even if another process holds a lock")
+	case "export-summaries":
+		bindStoreFlags()
+		bindOutputFlag(fs, &opts.out, "write JSONL to a file instead of stdout")
+	case "import-summaries":
+		bindStoreFlags()
+		fs.BoolVar(&opts.all, "all", false, "import records whose hashes do not match the current working tree")
+	}
+	return fs
+}
+
 func parseDBArgs(args []string) (dbOptions, error) {
 	if len(args) == 0 {
 		return dbOptions{}, usagef("db requires a subcommand: info, path, rm, prune, gc, export-summaries, or import-summaries")
+	}
+	if isHelpFlagToken(args[0]) {
+		return dbOptions{}, flag.ErrHelp
 	}
 	opts := dbOptions{command: args[0]}
 	switch opts.command {
@@ -45,24 +95,8 @@ func parseDBArgs(args []string) (dbOptions, error) {
 		return dbOptions{}, usagef("unknown db subcommand %q (use info, path, rm, prune, gc, export-summaries, or import-summaries)", opts.command)
 	}
 
-	fs := flag.NewFlagSet("db "+opts.command, flag.ContinueOnError)
-	quietFlagSet(fs)
-	fs.StringVar(&opts.dbPath, "db", "", "SQLite cache path")
 	var tags string
-	fs.StringVar(&tags, "tags", "", "Go build tags (comma- or space-separated)")
-	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS selecting the working database (default: host; env GORAY_GOOS)")
-	fs.StringVar(&opts.goarch, "goarch", os.Getenv("GORAY_GOARCH"), "target GOARCH selecting the working database (default: host; env GORAY_GOARCH)")
-	fs.BoolVar(&opts.workspace, "workspace", false, "resolve paths in the active go.work")
-	fs.BoolVar(&opts.summaries, "summaries", false, "target the shared summary database")
-	fs.BoolVar(&opts.all, "all", false, "target both databases (rm) or import stale hashes (import-summaries)")
-	fs.BoolVar(&opts.dryRun, "dry-run", false, "print targets without deleting them")
-	fs.BoolVar(&opts.force, "force", false, "remove even if another process holds a lock")
-	fs.StringVar(&opts.ttl, "ttl", "", "summary TTL for gc (duration or never; env GORAY_SUMMARY_TTL)")
-	fs.StringVar(&opts.capacity, "capacity", "", "unreferenced summary limit for gc (0 disables; env GORAY_SUMMARY_CAPACITY)")
-	if opts.command == "export-summaries" {
-		fs.StringVar(&opts.out, "o", "", "write JSONL to a file instead of stdout")
-		fs.StringVar(&opts.out, "out", "", "write JSONL to a file instead of stdout")
-	}
+	fs := newDBFlagSet(opts.command, &opts, &tags)
 	positionals, err := parseFlagSet(fs, args[1:])
 	if err != nil {
 		return dbOptions{}, err
@@ -76,11 +110,14 @@ func parseDBArgs(args []string) (dbOptions, error) {
 		opts.path = "."
 		return opts, nil
 	case "import-summaries":
-		if len(positionals) != 1 {
-			return dbOptions{}, usagef("db import-summaries requires exactly one file")
+		if len(positionals) < 1 || len(positionals) > 2 {
+			return dbOptions{}, usagef("db import-summaries requires a file and optional path")
 		}
 		opts.importFile = positionals[0]
 		opts.path = "."
+		if len(positionals) == 2 {
+			opts.path = positionals[1]
+		}
 		return opts, nil
 	default:
 		opts.path, err = singlePath(positionals, "db "+opts.command)
@@ -90,6 +127,10 @@ func parseDBArgs(args []string) (dbOptions, error) {
 
 func runDB(args []string, stdout, stderr io.Writer) error {
 	opts, err := parseDBArgs(args)
+	if errors.Is(err, flag.ErrHelp) {
+		printDBHelp(stdout)
+		return nil
+	}
 	if err != nil {
 		return err
 	}

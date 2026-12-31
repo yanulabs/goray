@@ -21,15 +21,6 @@ import (
 	"github.com/yanulabs/goray/internal/tools"
 )
 
-var serveValueFlags = map[string]bool{
-	"db": true, "log-level": true, "port": true, "tags": true,
-	"host": true, "port-range": true, "port-file": true,
-	"summary-ttl": true, "summary-capacity": true,
-	"enable-tools": true, "disable-tools": true, "allowed-roots": true,
-	"mcp-http": true, "mcp-token": true, "run-tests-max-timeout": true,
-	"goos": true, "goarch": true,
-}
-
 type serveOptions struct {
 	path               string
 	dbPath             string
@@ -44,6 +35,9 @@ type serveOptions struct {
 	enableTools        []string
 	disableTools       []string
 	allowedRoots       []string
+	enableToolsRaw     string
+	disableToolsRaw    string
+	allowedRootsRaw    string
 	mcpHTTPAddr        string
 	mcpToken           string
 	workspace          bool
@@ -64,10 +58,9 @@ type serveOptions struct {
 	reportSwitchSet bool
 }
 
-func parseServeArgs(args []string) (serveOptions, error) {
+func newServeFlagSet(opts *serveOptions) *flag.FlagSet {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	quietFlagSet(fs)
-	var opts serveOptions
 	fs.StringVar(&opts.dbPath, "db", "", "SQLite cache path")
 	fs.StringVar(&opts.logLevel, "log-level", envOr("GORAY_LOG_LEVEL", "info"), "log level")
 	fs.IntVar(&opts.port, "port", envInt("GORAY_PORT", defaultServePort), "local HTTP port")
@@ -80,28 +73,38 @@ func parseServeArgs(args []string) (serveOptions, error) {
 	fs.StringVar(&opts.mcpToken, "mcp-token", os.Getenv("GORAY_MCP_TOKEN"), "bearer token required by the HTTP MCP transport")
 	fs.BoolVar(&opts.mcpHTTPNonLoopback, "mcp-http-non-loopback", envBool("GORAY_MCP_HTTP_NON_LOOPBACK"), "allow --mcp-http on a non-loopback address (requires --mcp-token)")
 	fs.BoolVar(&opts.strictPort, "strict-port", envBool("GORAY_STRICT_PORT"), "fail instead of moving to another port")
-	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
-	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS for indexing (default: host; env GORAY_GOOS)")
-	fs.StringVar(&opts.goarch, "goarch", os.Getenv("GORAY_GOARCH"), "target GOARCH for indexing (default: host; env GORAY_GOARCH)")
-	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
+	bindIndexFlags(fs, indexFlagValues{
+		tags:      &opts.tags,
+		goos:      &opts.goos,
+		goarch:    &opts.goarch,
+		workspace: &opts.workspace,
+		partial:   &opts.partial,
+	}, indexFlagConfig{
+		partialDefault: true,
+		partialUsage:   "serve an index from packages that load when others fail (default: true)",
+	})
 	fs.BoolVar(&opts.noWatch, "no-watch", false, "disable watching")
 	fs.BoolVar(&opts.retainPackages, "retain-packages", false, "retain type-checked packages for faster incremental rebuilds (uses more memory)")
-	fs.BoolVar(&opts.partial, "partial", true, "serve an index from packages that load when others fail (default: true)")
 	fs.BoolVar(&opts.open, "open", false, "open local report")
 	fs.BoolVar(&opts.reportSwitch, "report-switch", envBool("GORAY_REPORT_SWITCH"), "enable project switching in the report UI (default: loopback only)")
 	fs.BoolVar(&opts.readOnly, "read-only", envBool("GORAY_READ_ONLY"), "remove command-executing and state-changing MCP tools (env GORAY_READ_ONLY)")
-	var enableTools, disableTools, allowedRoots string
-	fs.StringVar(&enableTools, "enable-tools", "", "comma- or space-separated allowlist of MCP tool names")
-	fs.StringVar(&disableTools, "disable-tools", "", "comma- or space-separated MCP tool names to remove")
-	fs.StringVar(&allowedRoots, "allowed-roots", "", "comma- or space-separated directories that MCP project roots must stay within")
+	fs.StringVar(&opts.enableToolsRaw, "enable-tools", "", "comma- or space-separated allowlist of MCP tool names")
+	fs.StringVar(&opts.disableToolsRaw, "disable-tools", "", "comma- or space-separated MCP tool names to remove")
+	fs.StringVar(&opts.allowedRootsRaw, "allowed-roots", "", "comma- or space-separated directories that MCP project roots must stay within")
 	fs.IntVar(&opts.runTestsMaxTimeout, "run-tests-max-timeout", envInt("GORAY_RUN_TESTS_MAX_TIMEOUT", 0), "maximum timeout_seconds accepted by run_tests in seconds; 0 keeps the default bound (env GORAY_RUN_TESTS_MAX_TIMEOUT)")
+	return fs
+}
+
+func parseServeArgs(args []string) (serveOptions, error) {
+	var opts serveOptions
+	fs := newServeFlagSet(&opts)
 	positionals, err := parseFlagSet(fs, args)
 	if err != nil {
 		return serveOptions{}, err
 	}
-	opts.enableTools = uniqueStrings(splitPolicyList(enableTools))
-	opts.disableTools = uniqueStrings(splitPolicyList(disableTools))
-	opts.allowedRoots = uniqueStrings(splitPolicyList(allowedRoots))
+	opts.enableTools = uniqueStrings(splitPolicyList(opts.enableToolsRaw))
+	opts.disableTools = uniqueStrings(splitPolicyList(opts.disableToolsRaw))
+	opts.allowedRoots = uniqueStrings(splitPolicyList(opts.allowedRootsRaw))
 	if _, ok := os.LookupEnv("GORAY_REPORT_SWITCH"); ok {
 		opts.reportSwitchSet = true
 	}

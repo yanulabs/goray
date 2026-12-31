@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yanulabs/goray/internal/diff"
 )
@@ -98,6 +99,107 @@ func Untouched() int { return 2 }
 		if !strings.Contains(md, want) {
 			t.Fatalf("markdown missing %q:\n%s", want, md)
 		}
+	}
+}
+
+func TestImpactFlagsParity(t *testing.T) {
+	t.Setenv("GORAY_GOOS", "linux")
+	t.Setenv("GORAY_GOARCH", "arm64")
+	opts, err := parseImpactArgs([]string{"HEAD", "--timeout", "30s", "-o", "impact.md"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.goos != "linux" || opts.goarch != "arm64" {
+		t.Fatalf("impact env target = %s/%s, want linux/arm64", opts.goos, opts.goarch)
+	}
+	if opts.timeout != 30*time.Second || opts.out != "impact.md" {
+		t.Fatalf("impact timeout/out = %s/%q", opts.timeout, opts.out)
+	}
+
+	opts, err = parseImpactArgs([]string{"--goos", "windows", "--goarch", "amd64", "--out", "impact.json", "--partial"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.goos != "windows" || opts.goarch != "amd64" || opts.out != "impact.json" || !opts.partial {
+		t.Fatalf("impact flag options = %+v", opts)
+	}
+	opts, err = parseImpactArgs(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.timeout != 2*time.Minute {
+		t.Fatalf("default impact timeout = %s, want 2m", opts.timeout)
+	}
+	if _, err := parseImpactArgs([]string{"--timeout", "-1s"}); err == nil {
+		t.Fatal("negative impact timeout should fail")
+	}
+}
+
+func TestImpactOutputFile(t *testing.T) {
+	root := setupImpactCLIRepo(t)
+	writeImpactCLIFile(t, root, "api/api.go", `package api
+
+func Stable(x int) int { return x + 1 }
+
+func Untouched() int { return 2 }
+`)
+	outPath := filepath.Join(t.TempDir(), "impact.json")
+	var stdout, stderr bytes.Buffer
+	if err := runImpact([]string{"HEAD", root, "--format", "json", "--out", outPath}, &stdout, &stderr); err != nil {
+		t.Fatalf("runImpact --out: %v\nstderr=%s", err, stderr.String())
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("impact --out wrote to stdout: %q", stdout.String())
+	}
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report diff.ChangeImpactReport
+	if err := json.Unmarshal(data, &report); err != nil {
+		t.Fatalf("invalid impact output file: %v\n%s", err, data)
+	}
+	if len(report.Changes) != 1 || report.Changes[0].Name != "Stable" {
+		t.Fatalf("impact output changes = %+v", report.Changes)
+	}
+}
+
+func TestImpactHonorsGOOS(t *testing.T) {
+	root := setupImpactCLIRepo(t)
+	writeImpactCLIFile(t, root, "api/platform_linux.go", `package api
+
+func LinuxOnly() int { return 1 }
+`)
+
+	readChanges := func(t *testing.T, args []string) []string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if err := runImpact(append(args, root, "--format", "json"), &stdout, &stderr); err != nil {
+			t.Fatalf("runImpact %v: %v\nstderr=%s", args, err, stderr.String())
+		}
+		var report diff.ChangeImpactReport
+		if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+			t.Fatalf("invalid JSON: %v\n%s", err, stdout.String())
+		}
+		var names []string
+		for _, change := range report.Changes {
+			names = append(names, change.Name)
+		}
+		return names
+	}
+
+	t.Setenv("GORAY_GOOS", "linux")
+	// The flag wins over the environment; explicitly selecting linux must
+	// include the platform-specific file.
+	if names := readChanges(t, []string{"HEAD", "--goos", "linux"}); !containsString(names, "LinuxOnly") {
+		t.Fatalf("impact --goos linux changes = %v, want LinuxOnly", names)
+	}
+	if names := readChanges(t, []string{"HEAD"}); !containsString(names, "LinuxOnly") {
+		t.Fatalf("impact GORAY_GOOS=linux changes = %v, want LinuxOnly", names)
+	}
+	t.Setenv("GORAY_GOOS", "")
+	if names := readChanges(t, []string{"HEAD", "--goos", "windows"}); containsString(names, "LinuxOnly") {
+		t.Fatalf("impact --goos windows included LinuxOnly: %v", names)
 	}
 }
 

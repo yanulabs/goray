@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"flag"
 	"io"
 	"net"
 	"net/http"
@@ -137,8 +139,8 @@ func TestParseServeMCPHTTPFlagsAndEnv(t *testing.T) {
 	if opts.mcpHTTPAddr != "127.0.0.1:5101" || opts.mcpToken != "flag-token" {
 		t.Fatalf("flag MCP options = %+v", opts)
 	}
-	if !wantsHelp([]string{"--mcp-http", "127.0.0.1:5101", "--help"}, serveValueFlags) {
-		t.Fatal("--help after --mcp-http was not recognized")
+	if _, err := parseServeArgs([]string{"--mcp-http", "127.0.0.1:5101", "--help"}); !errors.Is(err, flag.ErrHelp) {
+		t.Fatalf("--help after --mcp-http = %v, want flag.ErrHelp", err)
 	}
 	if _, err := parseServeArgs([]string{"--mcp-http", "0.0.0.0:5101"}); err == nil {
 		t.Fatal("non-loopback --mcp-http without opt-in should fail")

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 )
@@ -40,11 +42,15 @@ Environment:
   GORAY_PORT_FILE     write the chosen report URL and PID to a file
   GORAY_READ_ONLY     remove command-executing and state-changing MCP tools
   GORAY_BUILD_TAGS    Go build tags (comma- or space-separated)
+  GORAY_GOOS          target GOOS for indexing (default: host)
+  GORAY_GOARCH        target GOARCH for indexing (default: host)
   GORAY_SUMMARY_TTL   summary retention TTL (default: 720h; never disables)
   GORAY_SUMMARY_CAPACITY  max unreferenced summaries (default: 50000; 0 disables)
   GORAY_MCP_HTTP      serve MCP over streamable HTTP at host:port (default: off)
   GORAY_MCP_TOKEN     bearer token for the HTTP MCP transport
   GORAY_MCP_HTTP_NON_LOOPBACK  allow a non-loopback HTTP MCP bind (requires token)
+  GORAY_REPORT_SWITCH enable report UI project switching
+  GORAY_RUN_TESTS_MAX_TIMEOUT  max timeout_seconds accepted by run_tests (0 = default bound)
 
 Examples:
   goray serve
@@ -190,6 +196,8 @@ Subcommands:
   export-summaries  Write summaries as deterministic JSONL for backup or CI artifacts
   import-summaries  Validate and insert a JSONL summary export into the cache
 
+Each subcommand accepts only the flags that apply to it.
+
 Flags:
   --db <path>   Single-database override for info/path/rm/gc/export-summaries/import-summaries
                 (env GORAY_DB)
@@ -237,6 +245,7 @@ Examples:
   goray db gc --ttl never
   goray db export-summaries -o goray-summaries.jsonl
   goray db import-summaries goray-summaries.jsonl
+  goray db import-summaries goray-summaries.jsonl /path/to/repo
   goray db import-summaries goray-summaries.jsonl --all --db /tmp/goray.db
   sqlite3 "$(goray db path)"
 `)
@@ -348,6 +357,7 @@ Flags:
   --goarch <arch>   Target GOARCH for indexing (default: host; env GORAY_GOARCH)
   --timeout <dur>   Indexing timeout (default: none; 0 disables)
   --workspace       Index all modules in the active go.work
+  --partial         Evaluate packages that load when others fail (default: false)
   -h, --help        Show this help
 
 Example config:
@@ -394,7 +404,11 @@ Flags:
   --caller-limit <n>    Max transitive callers per symbol (default: 100)
   --limit <n>           Max changed symbols to return (default: 100)
   --offset <n>          Changed-symbol offset for pagination (default: 0)
+  -o, --out <file>      Write the report to a file with an atomic replace
+  --timeout <dur>       Indexing timeout (default: 2m; 0 disables)
   --tags <list>         Go build tags (comma- or space-separated)
+  --goos <os>           Target GOOS for indexing (default: host; env GORAY_GOOS)
+  --goarch <arch>       Target GOARCH for indexing (default: host; env GORAY_GOARCH)
   --workspace           Index all modules in the active go.work
   --partial             Map changes using partial indexes instead of failing (default: false)
   -h, --help            Show this help
@@ -430,14 +444,24 @@ Examples:
 }
 
 func runHelp(args []string, stdout io.Writer) error {
-	if len(args) == 0 || wantsHelp(args, nil) {
+	fs := flag.NewFlagSet("help", flag.ContinueOnError)
+	quietFlagSet(fs)
+	positionals, err := parseFlagSet(fs, args)
+	if errors.Is(err, flag.ErrHelp) {
 		printRootHelp(stdout)
 		return nil
 	}
-	if len(args) > 1 {
+	if err != nil {
+		return err
+	}
+	if len(positionals) == 0 {
+		printRootHelp(stdout)
+		return nil
+	}
+	if len(positionals) > 1 {
 		return usagef("help accepts at most one command")
 	}
-	switch args[0] {
+	switch positionals[0] {
 	case "serve":
 		printServeHelp(stdout)
 	case "export":
@@ -459,7 +483,7 @@ func runHelp(args []string, stdout io.Writer) error {
 	case "help":
 		printRootHelp(stdout)
 	default:
-		return usagef("unknown command %q", args[0])
+		return usagef("unknown command %q", positionals[0])
 	}
 	return nil
 }

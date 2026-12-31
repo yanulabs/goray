@@ -17,6 +17,38 @@ func writeRulesConfig(t *testing.T, root, body string) {
 	writeDiffFile(t, root, ".goray.yml", body)
 }
 
+func TestRulesPartialFlag(t *testing.T) {
+	opts, err := parseRulesArgs([]string{"."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.partial {
+		t.Fatal("rules must default to strict indexing")
+	}
+	opts, err = parseRulesArgs([]string{"--partial", "."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !opts.partial {
+		t.Fatal("rules --partial was not parsed")
+	}
+	if code, stdout, stderr := runDirect(t, "rules", "--help"); code != 0 || stderr != "" || !strings.Contains(stdout, "--partial") {
+		t.Fatalf("rules --help code=%d stderr=%q\n%s", code, stderr, stdout)
+	}
+
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "go.mod"), "module example.com/partialrules\n\ngo 1.23\n")
+	writeTestFile(t, filepath.Join(root, "good", "good.go"), "package good\n\nfunc Good() int { return 1 }\n")
+	writeTestFile(t, filepath.Join(root, "broken", "broken.go"), "package broken\n\nfunc Broken() int { return missing }\n")
+	if code := runCLI([]string{"rules", root}, &bytes.Buffer{}, &bytes.Buffer{}, nil); code != 1 {
+		t.Fatalf("strict rules over broken package exit = %d, want 1", code)
+	}
+	var stdout bytes.Buffer
+	if code := runCLI([]string{"rules", root, "--partial"}, &stdout, &bytes.Buffer{}, nil); code != 0 {
+		t.Fatalf("partial rules over broken package exit = %d\n%s", code, stdout.String())
+	}
+}
+
 func TestRulesCommandReportsViolationsAndInvalidConfig(t *testing.T) {
 	root := setupDiffRepo(t)
 	writeRulesConfig(t, root, `rules:

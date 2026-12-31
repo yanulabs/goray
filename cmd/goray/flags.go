@@ -46,11 +46,14 @@ func quietFlagSet(fs *flag.FlagSet) {
 func parseFlagSet(fs *flag.FlagSet, args []string) ([]string, error) {
 	normalized, err := normalizeArgs(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil, flag.ErrHelp
+		}
 		return nil, err
 	}
 	if err := fs.Parse(normalized); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return nil, usagef("help requested for %s", fs.Name())
+			return nil, flag.ErrHelp
 		}
 		return nil, usagef("%s", err)
 	}
@@ -62,8 +65,6 @@ func normalizeArgs(fs *flag.FlagSet, args []string) ([]string, error) {
 	fs.VisitAll(func(f *flag.Flag) {
 		bools[f.Name] = isBoolFlag(f)
 	})
-	bools["h"] = true
-	bools["help"] = true
 
 	flags := make([]string, 0, len(args))
 	positionals := make([]string, 0, len(args))
@@ -83,6 +84,9 @@ func normalizeArgs(fs *flag.FlagSet, args []string) ([]string, error) {
 			continue
 		}
 		name, inlineValue := splitFlagToken(arg)
+		if name == "h" || name == "help" {
+			return nil, flag.ErrHelp
+		}
 		isBool, known := bools[name]
 		if !known {
 			return nil, usagef("unknown flag %q", arg)
@@ -114,6 +118,14 @@ func splitFlagToken(arg string) (name string, inlineValue bool) {
 	return token, false
 }
 
+func isHelpFlagToken(arg string) bool {
+	if arg == "-" || arg == "--" || !strings.HasPrefix(arg, "-") {
+		return false
+	}
+	name, _ := splitFlagToken(arg)
+	return name == "h" || name == "help"
+}
+
 func isBoolFlag(f *flag.Flag) bool {
 	type boolFlag interface {
 		IsBoolFlag() bool
@@ -122,24 +134,59 @@ func isBoolFlag(f *flag.Flag) bool {
 	return ok && value.IsBoolFlag()
 }
 
-func wantsHelp(args []string, valueFlags map[string]bool) bool {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			return false
-		}
-		if arg == "-" || !strings.HasPrefix(arg, "-") {
-			continue
-		}
-		name, inlineValue := splitFlagToken(arg)
-		if name == "h" || name == "help" {
-			return true
-		}
-		if valueFlags[name] && !inlineValue {
-			i++
-		}
+// indexFlagValues selects which shared indexing flags a command binds. Nil
+// pointers skip flags that do not apply to that command.
+type indexFlagValues struct {
+	tags      *string
+	goos      *string
+	goarch    *string
+	workspace *bool
+	timeout   *time.Duration
+	partial   *bool
+}
+
+type indexFlagConfig struct {
+	timeoutDefault time.Duration
+	partialDefault bool
+	goosUsage      string
+	goarchUsage    string
+	workspaceUsage string
+	timeoutUsage   string
+	partialUsage   string
+}
+
+func bindIndexFlags(fs *flag.FlagSet, vals indexFlagValues, cfg indexFlagConfig) {
+	if vals.tags != nil {
+		fs.StringVar(vals.tags, "tags", "", "Go build tags (comma- or space-separated)")
 	}
-	return false
+	if vals.goos != nil {
+		fs.StringVar(vals.goos, "goos", os.Getenv("GORAY_GOOS"), usageOr(cfg.goosUsage, "target GOOS for indexing (default: host; env GORAY_GOOS)"))
+	}
+	if vals.goarch != nil {
+		fs.StringVar(vals.goarch, "goarch", os.Getenv("GORAY_GOARCH"), usageOr(cfg.goarchUsage, "target GOARCH for indexing (default: host; env GORAY_GOARCH)"))
+	}
+	if vals.workspace != nil {
+		fs.BoolVar(vals.workspace, "workspace", false, usageOr(cfg.workspaceUsage, "index all modules in the active go.work"))
+	}
+	if vals.timeout != nil {
+		fs.DurationVar(vals.timeout, "timeout", cfg.timeoutDefault, usageOr(cfg.timeoutUsage, "indexing timeout (0 disables)"))
+	}
+	if vals.partial != nil {
+		fs.BoolVar(vals.partial, "partial", cfg.partialDefault, usageOr(cfg.partialUsage, "index packages that load instead of failing on broken packages"))
+	}
+}
+
+func bindOutputFlag(fs *flag.FlagSet, dst *string, usage string) {
+	usage = usageOr(usage, "output file")
+	fs.StringVar(dst, "o", "", usage)
+	fs.StringVar(dst, "out", "", usage)
+}
+
+func usageOr(value, fallback string) string {
+	if value != "" {
+		return value
+	}
+	return fallback
 }
 
 // buildTags normalizes an explicit --tags value, falling back to

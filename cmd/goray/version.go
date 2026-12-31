@@ -71,12 +71,17 @@ func buildSetting(info *debug.BuildInfo, key string) string {
 	return ""
 }
 
-func parseVersionArgs(args []string) (versionOptions, error) {
-	var opts versionOptions
+func newVersionFlagSet(opts *versionOptions) *flag.FlagSet {
 	fs := flag.NewFlagSet("version", flag.ContinueOnError)
 	quietFlagSet(fs)
 	fs.BoolVar(&opts.short, "short", false, "print only the version")
 	fs.BoolVar(&opts.json, "json", false, "print version metadata as JSON")
+	return fs
+}
+
+func parseVersionArgs(args []string) (versionOptions, error) {
+	var opts versionOptions
+	fs := newVersionFlagSet(&opts)
 	positionals, err := parseFlagSet(fs, args)
 	if err != nil {
 		return versionOptions{}, err

@@ -4,17 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"time"
 
 	"github.com/yanulabs/goray/internal/index"
 	"github.com/yanulabs/goray/internal/layering"
 )
-
-var rulesValueFlags = map[string]bool{"config": true, "format": true, "tags": true, "timeout": true, "goos": true, "goarch": true}
 
 type rulesOptions struct {
 	path       string
@@ -25,19 +23,28 @@ type rulesOptions struct {
 	goarch     string
 	timeout    time.Duration
 	workspace  bool
+	partial    bool
+}
+
+func newRulesFlagSet(opts *rulesOptions) *flag.FlagSet {
+	fs := flag.NewFlagSet("rules", flag.ContinueOnError)
+	quietFlagSet(fs)
+	fs.StringVar(&opts.configPath, "config", "", "architecture rules config file (default: .goray.yml)")
+	fs.StringVar(&opts.format, "format", "md", "output format: md or json")
+	bindIndexFlags(fs, indexFlagValues{
+		tags:      &opts.tags,
+		goos:      &opts.goos,
+		goarch:    &opts.goarch,
+		workspace: &opts.workspace,
+		timeout:   &opts.timeout,
+		partial:   &opts.partial,
+	}, indexFlagConfig{})
+	return fs
 }
 
 func parseRulesArgs(args []string) (rulesOptions, error) {
-	fs := flag.NewFlagSet("rules", flag.ContinueOnError)
-	quietFlagSet(fs)
 	opts := rulesOptions{path: ".", format: "md"}
-	fs.StringVar(&opts.configPath, "config", "", "architecture rules config file (default: .goray.yml)")
-	fs.StringVar(&opts.format, "format", "md", "output format: md or json")
-	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
-	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS for indexing (default: host; env GORAY_GOOS)")
-	fs.StringVar(&opts.goarch, "goarch", os.Getenv("GORAY_GOARCH"), "target GOARCH for indexing (default: host; env GORAY_GOARCH)")
-	fs.DurationVar(&opts.timeout, "timeout", 0, "indexing timeout (0 disables)")
-	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
+	fs := newRulesFlagSet(&opts)
 	positionals, err := parseFlagSet(fs, args)
 	if err != nil {
 		return rulesOptions{}, err
@@ -58,11 +65,11 @@ func parseRulesArgs(args []string) (rulesOptions, error) {
 }
 
 func runRules(args []string, stdout, stderr io.Writer) error {
-	if wantsHelp(args, rulesValueFlags) {
+	opts, err := parseRulesArgs(args)
+	if errors.Is(err, flag.ErrHelp) {
 		printRulesHelp(stdout)
 		return nil
 	}
-	opts, err := parseRulesArgs(args)
 	if err != nil {
 		return err
 	}
@@ -81,7 +88,7 @@ func runRules(args []string, stdout, stderr io.Writer) error {
 	ctx, cancel := commandContext(context.Background(), opts.timeout)
 	defer cancel()
 	idx, err := index.BuildWithOptionsContext(ctx, root, index.BuildOptions{
-		Tags: buildTags(opts.tags), Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch,
+		Tags: buildTags(opts.tags), Workspace: opts.workspace, GOOS: opts.goos, GOARCH: opts.goarch, Partial: opts.partial,
 	})
 	if err != nil {
 		return err
