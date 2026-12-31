@@ -253,6 +253,59 @@ func TestIncrementalFallsBackForModuleAndPackageChanges(t *testing.T) {
 	_ = leafFile
 }
 
+func TestSnapshotIDsTrackIncrementalBase(t *testing.T) {
+	root, leafFile := writeIncrementalModule(t)
+	prev, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prev.SnapshotID() == "" {
+		t.Fatal("full build has no snapshot ID")
+	}
+	if prev.IncrementalBaseID() != "" {
+		t.Fatalf("full build incremental base = %q, want empty", prev.IncrementalBaseID())
+	}
+
+	if err := os.WriteFile(leafFile, []byte("package leaf\n\nfunc Value() int { return 2 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first, used, _, err := BuildIncrementalContext(context.Background(), root, BuildOptions{}, prev, []string{leafFile})
+	if err != nil || !used {
+		t.Fatalf("first incremental build used=%v err=%v", used, err)
+	}
+	if first.SnapshotID() == "" || first.SnapshotID() == prev.SnapshotID() {
+		t.Fatalf("incremental snapshot ID = %q, want fresh ID distinct from %q", first.SnapshotID(), prev.SnapshotID())
+	}
+	if first.IncrementalBaseID() != prev.SnapshotID() {
+		t.Fatalf("first incremental base = %q, want %q", first.IncrementalBaseID(), prev.SnapshotID())
+	}
+
+	if err := os.WriteFile(leafFile, []byte("package leaf\n\nfunc Value() int { return 3 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	second, used, _, err := BuildIncrementalContext(context.Background(), root, BuildOptions{}, first, []string{leafFile})
+	if err != nil || !used {
+		t.Fatalf("second incremental build used=%v err=%v", used, err)
+	}
+	if second.SnapshotID() == first.SnapshotID() || second.SnapshotID() == prev.SnapshotID() {
+		t.Fatalf("second incremental snapshot ID %q is not unique", second.SnapshotID())
+	}
+	if second.IncrementalBaseID() != first.SnapshotID() {
+		t.Fatalf("second incremental base = %q, want %q", second.IncrementalBaseID(), first.SnapshotID())
+	}
+
+	full, err := BuildWithOptionsContext(context.Background(), root, BuildOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.IncrementalBaseID() != "" {
+		t.Fatalf("full build incremental base = %q, want empty", full.IncrementalBaseID())
+	}
+	if full.SnapshotID() == prev.SnapshotID() || full.SnapshotID() == first.SnapshotID() {
+		t.Fatalf("full snapshot ID %q is not unique", full.SnapshotID())
+	}
+}
+
 func TestIncrementalSyntaxErrorKeepsStoreHealthy(t *testing.T) {
 	root, leafFile := writeIncrementalModule(t)
 	store := NewStoreWithOptions(root, nil, BuildOptions{})

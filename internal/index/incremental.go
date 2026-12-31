@@ -60,6 +60,7 @@ func BuildIncrementalContext(ctx context.Context, rootDir string, opts BuildOpti
 	if err != nil {
 		return nil, true, len(pkgs), err
 	}
+	idx.incrementalBaseID = prev.SnapshotID()
 	idx.incrementalPackages = sortedKeys(affected)
 	idx.incrementalScopeSymbols = affectedSummarySymbols(idx, affected)
 	idx.incrementalChangedSymbols = changedSummarySymbols(prev.Summary, idx.Summary)

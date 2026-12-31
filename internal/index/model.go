@@ -240,6 +240,12 @@ type Index struct {
 	// can reload only affected packages.
 	pkgs     []*packages.Package
 	testPkgs []*packages.Package
+	// snapshotID uniquely identifies this build. incrementalBaseID records the
+	// snapshotID this snapshot was incrementally built from, or "" for a full
+	// build. Cache sync uses them to verify that the persisted working state
+	// still matches the snapshot the delta was computed against.
+	snapshotID        string
+	incrementalBaseID string
 	// incrementalPackages records the sorted package paths reloaded for an
 	// incremental build; nil for full snapshots.
 	incrementalPackages []string
@@ -277,6 +283,24 @@ func (idx *Index) TotalXRefs() int {
 		n += len(refs)
 	}
 	return n
+}
+
+// SnapshotID returns the unique identifier assigned to this index build.
+// Indexes constructed directly by tests return "".
+func (idx *Index) SnapshotID() string {
+	if idx == nil {
+		return ""
+	}
+	return idx.snapshotID
+}
+
+// IncrementalBaseID returns the SnapshotID of the previous index this snapshot
+// was incrementally built from. Full builds and full fallbacks return "".
+func (idx *Index) IncrementalBaseID() string {
+	if idx == nil {
+		return ""
+	}
+	return idx.incrementalBaseID
 }
 
 // IncrementalPackages returns the sorted package paths reloaded by the
