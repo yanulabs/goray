@@ -102,17 +102,48 @@ func (m markdown) RenderCodebaseMap(idx *index.Index) string {
 
 	b.WriteString("\n## Top Hotspots (non-generated, max 10)\n\n")
 	hotspots := codebaseHotspots(idx, 10)
-	if len(hotspots) == 0 {
+	switch {
+	case len(hotspots) == 0:
 		b.WriteString("- None\n")
-	} else {
+	case idx.HasCoverage():
+		b.WriteString("| Risk | Name | Module | File | LOC | Complexity | Fan-in | Test covered | Executed | Coverage |\n|---:|---|---|---|---:|---:|---:|:---:|:---:|---:|\n")
+		for _, h := range hotspots {
+			fmt.Fprintf(&b, "| %d | `%s` | `%s` | `%s` | %d | %d | %d | %s | %s | %s |\n",
+				h.RiskScore, h.Name, h.Module, h.displayFile(), h.LOC, h.Complexity, h.FanIn,
+				formatOptionalBool(h.TestCovered), formatOptionalBool(h.Executed), formatOptionalPct(h.CoveragePct))
+		}
+	default:
 		b.WriteString("| Risk | Name | Module | File | LOC | Complexity | Fan-in |\n|---:|---|---|---|---:|---:|---:|\n")
 		for _, h := range hotspots {
 			fmt.Fprintf(&b, "| %d | `%s` | `%s` | `%s` | %d | %d | %d |\n",
 				h.RiskScore, h.Name, h.Module, h.displayFile(), h.LOC, h.Complexity, h.FanIn)
 		}
 	}
+	if len(idx.CoverageWarnings) > 0 {
+		b.WriteString("\n")
+		for _, warning := range idx.CoverageWarnings {
+			fmt.Fprintf(&b, "> **Coverage warning:** %s\n", warning)
+		}
+	}
 	b.WriteString("\nUse `get_hotspots` and `get_module_overview` for deeper drill-down.\n")
 	return b.String()
+}
+
+func formatOptionalBool(value *bool) string {
+	if value == nil {
+		return "-"
+	}
+	if *value {
+		return "yes"
+	}
+	return "no"
+}
+
+func formatOptionalPct(value *float64) string {
+	if value == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%.1f%%", *value)
 }
 
 func (markdown) RenderModule(idx *index.Index, mod *index.ModSummary) string {

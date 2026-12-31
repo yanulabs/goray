@@ -78,6 +78,9 @@ type toolset struct {
 	// runTestsMaxTimeoutSeconds bounds run_tests timeout_seconds; zero
 	// keeps the default bound.
 	runTestsMaxTimeoutSeconds int
+	// coverProfiles are the default Go cover profile paths configured for the
+	// server. Per-call coverprofile arguments override them.
+	coverProfiles []string
 }
 
 // projectContextKey carries a per-call project resolved from root_dir or
@@ -100,6 +103,7 @@ func (t *toolset) forCall(ctx context.Context) *toolset {
 		allowedRoots:  t.allowedRoots,
 		serverVersion: t.serverVersion, serverCommit: t.serverCommit, serverBuiltAt: t.serverBuiltAt,
 		runTestsMaxTimeoutSeconds: t.runTestsMaxTimeoutSeconds,
+		coverProfiles:             append([]string(nil), t.coverProfiles...),
 	}
 }
 
@@ -149,6 +153,7 @@ func NewWithPolicy(src Indexer, formats *render.Registry, summaries Summaries, s
 		serverCommit:              policy.ServerCommit,
 		serverBuiltAt:             policy.ServerBuiltAt,
 		runTestsMaxTimeoutSeconds: policy.RunTestsMaxTimeoutSeconds,
+		coverProfiles:             normalizeCoverProfileList(policy.CoverProfile, policy.CoverProfiles),
 	}
 	full := allTools(t, switcher != nil)
 	allow := toolNameSet(policy.EnabledTools)

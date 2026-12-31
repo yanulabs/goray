@@ -13,6 +13,12 @@ func printDiffMarkdown(w io.Writer, report diff.Report) error {
 	if report.Partial {
 		fmt.Fprintf(&b, "> **Partial index:** %d package(s) excluded: %s\n\n", len(report.ExcludedPackages), strings.Join(report.ExcludedPackages, ", "))
 	}
+	if len(report.CoverageWarnings) > 0 {
+		for _, warning := range report.CoverageWarnings {
+			fmt.Fprintf(&b, "> **Coverage warning:** %s\n", warning)
+		}
+		b.WriteString("\n")
+	}
 	writeDiffSummaryMarkdown(&b, report)
 	writeDiffCyclesMarkdown(&b, report.Cycles)
 	writeDiffAPIMarkdown(&b, report.API)
@@ -88,7 +94,11 @@ func writeDiffUndocumentedAPIMarkdown(b *strings.Builder, items []diff.APIChange
 func writeDiffHotspotsMarkdown(b *strings.Builder, hotspots diff.Hotspots) {
 	fmt.Fprintf(b, "\n## Hotspots\n\n- New untested complex functions: %d\n", len(hotspots.New))
 	for _, hotspot := range hotspots.New {
-		fmt.Fprintf(b, "  - `%s` CC=%d LOC=%d (%s:%d)\n", hotspot.Name, hotspot.AfterCC, hotspot.AfterLOC, hotspot.File, hotspot.Line)
+		suffix := ""
+		if hotspot.Executed != nil || hotspot.CoveragePct != nil {
+			suffix = fmt.Sprintf(" [executed=%s coverage=%.1f%%]", boolLabel(hotspot.Executed), floatLabel(hotspot.CoveragePct))
+		}
+		fmt.Fprintf(b, "  - `%s` CC=%d LOC=%d (%s:%d)%s\n", hotspot.Name, hotspot.AfterCC, hotspot.AfterLOC, hotspot.File, hotspot.Line, suffix)
 	}
 	if len(hotspots.TopDelta) > 0 {
 		b.WriteString("\n| Function | CC | LOC | ΔCC | ΔLOC |\n|---|---:|---:|---:|---:|\n")
@@ -97,6 +107,23 @@ func writeDiffHotspotsMarkdown(b *strings.Builder, hotspots diff.Hotspots) {
 				hotspot.Name, hotspot.BeforeCC, hotspot.AfterCC, hotspot.BeforeLOC, hotspot.AfterLOC, hotspot.DeltaCC, hotspot.DeltaLOC)
 		}
 	}
+}
+
+func boolLabel(value *bool) string {
+	if value == nil {
+		return "-"
+	}
+	if *value {
+		return "true"
+	}
+	return "false"
+}
+
+func floatLabel(value *float64) float64 {
+	if value == nil {
+		return 0
+	}
+	return *value
 }
 
 func writeDiffDeadCodeMarkdown(b *strings.Builder, dead diff.DeadCode) {

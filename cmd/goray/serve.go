@@ -28,6 +28,7 @@ type serveOptions struct {
 	tags               string
 	goos               string
 	goarch             string
+	coverProfile       string
 	host               string
 	portFile           string
 	summaryTTL         string
@@ -83,6 +84,7 @@ func newServeFlagSet(opts *serveOptions) *flag.FlagSet {
 		partialDefault: true,
 		partialUsage:   "serve an index from packages that load when others fail (default: true)",
 	})
+	fs.StringVar(&opts.coverProfile, "coverprofile", os.Getenv("GORAY_COVERPROFILE"), "Go cover profile for executed statement coverage (env GORAY_COVERPROFILE)")
 	fs.BoolVar(&opts.noWatch, "no-watch", false, "disable watching")
 	fs.BoolVar(&opts.retainPackages, "retain-packages", false, "retain type-checked packages for faster incremental rebuilds (uses more memory)")
 	fs.BoolVar(&opts.open, "open", false, "open local report")
@@ -212,6 +214,8 @@ func serveContext(ctx context.Context, opts serveOptions, stdin io.Reader, stdou
 		ServerBuiltAt: buildInfo.Built,
 
 		RunTestsMaxTimeoutSeconds: opts.runTestsMaxTimeout,
+
+		CoverProfile: opts.coverProfile,
 	}
 	registry := tools.NewWithPolicy(active.store, formats, summaries, projects, policy)
 	server := mcp.NewServer(stdin, stdout, registry)

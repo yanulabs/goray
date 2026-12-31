@@ -83,6 +83,12 @@ type Status struct {
 	// RecoveredPanics lists panics recovered by guarded helpers during the
 	// current build; omitted when the build was clean.
 	RecoveredPanics []RecoveredPanic `json:"recovered_panics,omitempty"`
+	// Coverage fields describe executed test coverage loaded from optional Go
+	// cover profiles. They are omitted when no profile was configured.
+	CoverageLoaded   bool     `json:"coverage_loaded,omitempty"`
+	CoverageMode     string   `json:"coverage_mode,omitempty"`
+	CoverageProfiles []string `json:"coverage_profiles,omitempty"`
+	CoverageWarnings []string `json:"coverage_warnings,omitempty"`
 }
 
 // WatchStatus is the watcher coverage reported alongside index status. A nil
@@ -382,6 +388,11 @@ func (s *Store) rebuild(ctx context.Context, incremental bool) error {
 		// large AST/type working set resident until unrelated allocations happen.
 		debug.FreeOSMemory()
 	}
+	if err == nil && idx != nil && len(idx.CoverageWarnings) > 0 {
+		for _, warning := range idx.CoverageWarnings {
+			s.log.Warn("cover profile warning", "warning", warning)
+		}
+	}
 	duration := time.Since(start)
 
 	s.mu.Lock()
@@ -558,6 +569,14 @@ func (s *Store) Status() Status {
 		status.XRefs = s.idx.TotalXRefs()
 		status.BuildMS = s.idx.BuildDuration.Milliseconds()
 		status.RecoveredPanics = append([]RecoveredPanic{}, s.idx.RecoveredPanics...)
+		if s.idx.Coverage != nil {
+			status.CoverageLoaded = true
+			status.CoverageMode = s.idx.Coverage.Mode
+			status.CoverageProfiles = append([]string{}, s.idx.Coverage.Profiles...)
+		}
+		if len(s.idx.CoverageWarnings) > 0 {
+			status.CoverageWarnings = append([]string{}, s.idx.CoverageWarnings...)
+		}
 		if !s.idx.BuiltAt.IsZero() {
 			status.LastRebuildAt = s.idx.BuiltAt.UTC().Format(time.RFC3339)
 		}

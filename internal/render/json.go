@@ -32,7 +32,7 @@ func (jsonRenderer) RenderCodebaseMap(idx *index.Index) string {
 		components = []index.ModuleCycleComponent{}
 	}
 
-	return JSON(map[string]any{
+	view := map[string]any{
 		"module_path":             idx.ModulePath,
 		"packages":                len(idx.Packages),
 		"symbols":                 len(idx.Symbols),
@@ -49,7 +49,15 @@ func (jsonRenderer) RenderCodebaseMap(idx *index.Index) string {
 		"top_hotspots":            hotspots,
 		"partial":                 idx.Partial || len(idx.ExcludedPackages) > 0,
 		"excluded_packages":       nonNilStrings(idx.ExcludedPackages),
-	})
+	}
+	if idx.HasCoverage() {
+		view["coverage_mode"] = idx.Coverage.Mode
+		view["coverage_profiles"] = nonNilStrings(idx.Coverage.Profiles)
+	}
+	if len(idx.CoverageWarnings) > 0 {
+		view["coverage_warnings"] = nonNilStrings(idx.CoverageWarnings)
+	}
+	return JSON(view)
 }
 
 func nonNilStrings(values []string) []string {

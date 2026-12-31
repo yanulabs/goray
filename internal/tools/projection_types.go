@@ -76,6 +76,9 @@ type compactCodebase struct {
 	IndexState            index.State                  `json:"index_state"`
 	Partial               bool                         `json:"partial"`
 	ExcludedPackages      []string                     `json:"excluded_packages"`
+	CoverageMode          string                       `json:"coverage_mode,omitempty"`
+	CoverageProfiles      []string                     `json:"coverage_profiles,omitempty"`
+	CoverageWarnings      []string                     `json:"coverage_warnings,omitempty"`
 }
 
 type compactPackage struct {
@@ -125,6 +128,9 @@ type compactModuleOverview struct {
 	ReturnedCount    int                `json:"returned_count"`
 	Hint             string             `json:"hint,omitempty"`
 	IndexState       index.State        `json:"index_state"`
+	CoverageMode     string             `json:"coverage_mode,omitempty"`
+	CoverageProfiles []string           `json:"coverage_profiles,omitempty"`
+	CoverageWarnings []string           `json:"coverage_warnings,omitempty"`
 
 	Summary     json.RawMessage `json:"summary,omitempty"`
 	SyncState   string          `json:"sync_state,omitempty"`
