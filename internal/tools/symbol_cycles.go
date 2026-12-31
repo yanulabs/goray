@@ -20,7 +20,7 @@ func (t *toolset) symbolCycles() mcp.Tool {
 			"min_size":          propIntMin("Minimum component size (default: 2; 1 also reports self-recursive symbols)", 1),
 			"include_tests":     propBool("Include *_test.go symbols as nodes (default: false)"),
 			"include_generated": propBool("Include generated symbols as nodes (default: false)"),
-			"limit":             propIntMin("Max components returned (default: 50, max: 200)", 1),
+			"limit":             propIntRange("Max components returned (default: 50, max: 200)", 200),
 		}),
 		Run: t.indexedCtx(func(t *toolset, _ context.Context, idx *index.Index, args map[string]any) (string, bool) {
 			module, err := resolveModuleFilter(idx, moduleArg(args))

@@ -21,7 +21,7 @@ func (t *toolset) searchSymbols() mcp.Tool {
 			"package":       propString("Optional package filter (import path, relative path, or module name)"),
 			"exported_only": propBool("Only exported symbols (default false)"),
 			"include_tests": propBool("Include *_test.go symbols (default false)"),
-			"limit":         propIntMin("Max results per page (default: 25, max: 100)", 1),
+			"limit":         propIntRange("Max results per page (default: 25, max: 100)", 100),
 			"offset":        propIntMin("Pagination offset (default: 0)", 0),
 		}, "query"),
 		Run: t.indexedCtx(func(t *toolset, ctx context.Context, idx *index.Index, args map[string]any) (string, bool) {

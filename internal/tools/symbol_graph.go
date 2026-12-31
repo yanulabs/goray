@@ -152,6 +152,14 @@ func (t *toolset) implementations() mcp.Tool {
 			if err != nil {
 				return symbolErrorPayload(err), true
 			}
+			if sym.Kind != "interface" && sym.Kind != "struct" && sym.Kind != "type" {
+				return render.JSON(map[string]any{
+					"error": "not_type_symbol",
+					"input": sym.ID,
+					"kind":  sym.Kind,
+					"hint":  "find_implementations requires an interface, struct, or type; use get_call_graph for functions and methods, get_references or get_impact_analysis for callables, values, and fields, and inspect_type for type details",
+				}), true
+			}
 			if sym.Kind == "interface" {
 				return render.JSON(map[string]any{
 					"interface":       sym,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/yanulabs/goray/internal/diff"
 	"github.com/yanulabs/goray/internal/mcp"
@@ -18,7 +19,7 @@ func (t *toolset) architectureDiff() mcp.Tool {
 		InputSchema: object(map[string]any{
 			"base_ref": propString("Git revision to compare against (default: HEAD)"),
 			"head_ref": propString("Optional git revision for the head side (two-commit diff); omit to compare against the live working tree"),
-			"fail_on":  propStringOrArray("Optional gate(s): cycles, dead_code, breaking_api, undocumented_api, untested_hotspots, layering"),
+			"fail_on":  propStringOrArray("Optional gate(s): " + strings.Join(diff.GateNames, ", ")),
 			"config":   propString("Optional architecture rules config path relative to the project root (default: .goray.yml)"),
 			"format":   propEnum("Output format (default: json)", "json", "sarif"),
 		}),
