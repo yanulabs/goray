@@ -366,6 +366,97 @@ func TestExternalFiltersAndPagination(t *testing.T) {
 	}
 }
 
+func TestExternalPaginationTerminates(t *testing.T) {
+	idx := buildExternalFixture(t)
+	opts := ExternalDependencyOptions{
+		IncludeIndirect: true, IncludeUnused: true, IncludeTests: true,
+	}
+	full := idx.ExternalDependencyReport(opts)
+	if full.ImportTotal < 2 || full.SymbolTotal < 2 {
+		t.Fatalf("fixture too small for pagination: imports=%d symbols=%d", full.ImportTotal, full.SymbolTotal)
+	}
+	if full.Truncated || full.NextOffset != 0 {
+		t.Fatalf("single page should not truncate: truncated=%v next=%d", full.Truncated, full.NextOffset)
+	}
+	if full.ImportsReturned != full.ImportTotal || full.SymbolsReturned != full.SymbolTotal {
+		t.Fatalf("single page returned %d/%d imports and %d/%d symbols",
+			full.ImportsReturned, full.ImportTotal, full.SymbolsReturned, full.SymbolTotal)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		limit int
+	}{
+		{name: "limit 1", limit: 1},
+		{name: "limit 2", limit: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pageOpts := opts
+			pageOpts.Limit = tc.limit
+			offset := 0
+			pages := 0
+			importsSeen := 0
+			symbolsSeen := 0
+			maxPages := full.ImportTotal + full.SymbolTotal + 2
+			for {
+				pageOpts.Offset = offset
+				page := idx.ExternalDependencyReport(pageOpts)
+				pages++
+				if pages > maxPages {
+					t.Fatalf("pagination did not terminate after %d pages at offset %d (truncated=%v next=%d)",
+						pages, offset, page.Truncated, page.NextOffset)
+				}
+				if page.ImportsReturned > tc.limit || page.SymbolsReturned > tc.limit {
+					t.Fatalf("page exceeded limit %d: imports=%d symbols=%d",
+						tc.limit, page.ImportsReturned, page.SymbolsReturned)
+				}
+				importsSeen += page.ImportsReturned
+				symbolsSeen += page.SymbolsReturned
+				if !page.Truncated {
+					if page.NextOffset != 0 {
+						t.Fatalf("final page at offset %d has next_offset %d, want 0", offset, page.NextOffset)
+					}
+					break
+				}
+				if page.NextOffset <= offset {
+					t.Fatalf("truncated page at offset %d did not advance: next_offset=%d", offset, page.NextOffset)
+				}
+				offset = page.NextOffset
+			}
+			if importsSeen != full.ImportTotal || symbolsSeen != full.SymbolTotal {
+				t.Fatalf("paginated %d/%d imports and %d/%d symbols",
+					importsSeen, full.ImportTotal, symbolsSeen, full.SymbolTotal)
+			}
+		})
+	}
+
+	maxTotal := full.ImportTotal
+	if full.SymbolTotal > maxTotal {
+		maxTotal = full.SymbolTotal
+	}
+	for _, tc := range []struct {
+		name   string
+		offset int
+	}{
+		{name: "last page", offset: maxTotal - 1},
+		{name: "offset at total", offset: maxTotal},
+		{name: "offset beyond total", offset: maxTotal + 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pageOpts := opts
+			pageOpts.Limit = 1
+			pageOpts.Offset = tc.offset
+			page := idx.ExternalDependencyReport(pageOpts)
+			if page.Truncated || page.NextOffset != 0 {
+				t.Fatalf("offset %d: truncated=%v next_offset=%d", tc.offset, page.Truncated, page.NextOffset)
+			}
+			if tc.offset >= maxTotal && (page.ImportsReturned != 0 || page.SymbolsReturned != 0) {
+				t.Fatalf("offset %d returned imports=%d symbols=%d", tc.offset, page.ImportsReturned, page.SymbolsReturned)
+			}
+		})
+	}
+}
+
 func TestExternalBuildTagsAndIndirectFilter(t *testing.T) {
 	root := t.TempDir()
 	writeExternalFiles(t, root, externalFixtureFiles())

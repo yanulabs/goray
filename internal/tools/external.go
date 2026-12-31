@@ -6,7 +6,11 @@ import (
 	"github.com/yanulabs/goray/internal/render"
 )
 
-const maxVulnerableSymbols = 100
+const (
+	maxVulnerableSymbols           = 100
+	externalDependencyDefaultLimit = 100
+	externalDependencyMaxLimit     = 500
+)
 
 func (t *toolset) externalDependencies() mcp.Tool {
 	return mcp.Tool{
@@ -22,7 +26,7 @@ func (t *toolset) externalDependencies() mcp.Tool {
 			"include_unused":     propBool("Include declared requirements with no indexed importer and report them under unused (default: true)"),
 			"include_tests":      propBool("Include *_test.go import sites and symbol usages (default: true)"),
 			"vulnerable_symbols": propStringOrArray("Optional govulncheck-style symbols (import/path.Symbol) to test for static reference and call-graph reachability"),
-			"limit":              propIntMin("Max import sites and symbol usages per page (default: 100, max: 500)", 0),
+			"limit":              propIntRange("Max import sites and symbol usages per page (default: 100, max: 500)", externalDependencyMaxLimit),
 			"offset":             propIntMin("Pagination offset applied to both imports and symbols (default: 0)", 0),
 		}),
 		Run: t.indexed(func(t *toolset, idx *index.Index, args map[string]any) (string, bool) {
@@ -43,7 +47,7 @@ func (t *toolset) externalDependencies() mcp.Tool {
 				IncludeIndirect: boolArg(args, "include_indirect", true),
 				IncludeUnused:   boolArg(args, "include_unused", true),
 				IncludeTests:    boolArg(args, "include_tests", true),
-				Limit:           intArg(args, "limit", 100),
+				Limit:           intArg(args, "limit", externalDependencyDefaultLimit),
 				Offset:          intArg(args, "offset", 0),
 				Vulnerable:      vulnerable,
 			})

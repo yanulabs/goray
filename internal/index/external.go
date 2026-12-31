@@ -220,8 +220,9 @@ func (idx *Index) ExternalDependencyReport(opts ExternalDependencyOptions) Exter
 	report.Symbols = pageExternal(report.Symbols, opts.Offset, opts.Limit)
 	report.ImportsReturned = len(report.Imports)
 	report.SymbolsReturned = len(report.Symbols)
-	report.Truncated = report.ImportsReturned < report.ImportTotal || report.SymbolsReturned < report.SymbolTotal
-	if report.Truncated {
+	report.Truncated = opts.Offset+report.ImportsReturned < report.ImportTotal ||
+		opts.Offset+report.SymbolsReturned < report.SymbolTotal
+	if report.Truncated && (report.ImportsReturned > 0 || report.SymbolsReturned > 0) {
 		report.NextOffset = opts.Offset + opts.Limit
 	}
 	if len(opts.Vulnerable) > 0 {
