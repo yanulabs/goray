@@ -170,6 +170,21 @@ func TestConfigValidationErrorsPointAtBadKey(t *testing.T) {
 			body: "diff:\n  fail_on:\n    nested: true\n",
 			want: []string{"fail_on", "expected a string or a list of strings"},
 		},
+		{
+			name: "absolute baseline",
+			body: "baseline: /etc/baseline.json\n",
+			want: []string{"baseline", "relative"},
+		},
+		{
+			name: "drive-qualified baseline",
+			body: `baseline: C:\baseline.json` + "\n",
+			want: []string{"baseline", "relative"},
+		},
+		{
+			name: "unc baseline",
+			body: `baseline: \\server\share\baseline.json` + "\n",
+			want: []string{"baseline", "relative"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

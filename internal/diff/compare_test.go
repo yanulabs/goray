@@ -78,7 +78,7 @@ func TestCompareHotspotsFiltersCoverageAndComputesDeltas(t *testing.T) {
 	}
 }
 
-func TestCompareHotspotsCapsDeltasAfterSorting(t *testing.T) {
+func TestCompareHotspotsSortsDeltasWithoutCapping(t *testing.T) {
 	base := &index.Index{Symbols: map[string]*index.Symbol{}}
 	head := &index.Index{Symbols: map[string]*index.Symbol{}, TestCovered: map[string]bool{}}
 	for i := range 12 {
@@ -87,16 +87,16 @@ func TestCompareHotspotsCapsDeltasAfterSorting(t *testing.T) {
 		head.Symbols[id] = &index.Symbol{ID: id, Name: id, Kind: "func", Cyclomatic: 10, LOC: 11 + i}
 	}
 	got := compareHotspots(base, head, DefaultHotspotComplexity)
-	if len(got.TopDelta) != maxDiffHotspotDeltas {
-		t.Fatalf("delta count = %d, want %d", len(got.TopDelta), maxDiffHotspotDeltas)
+	if len(got.TopDelta) != 12 {
+		t.Fatalf("delta count = %d, want 12 (capping happens in finalizeReport)", len(got.TopDelta))
 	}
 	for i := 1; i < len(got.TopDelta); i++ {
 		if got.TopDelta[i-1].DeltaLOC < got.TopDelta[i].DeltaLOC {
 			t.Fatalf("deltas not sorted descending: %+v", got.TopDelta)
 		}
 	}
-	if got.TopDelta[0].ID != "fn-11" || got.TopDelta[9].ID != "fn-02" {
-		t.Fatalf("unexpected retained deltas: %+v", got.TopDelta)
+	if got.TopDelta[0].ID != "fn-11" || got.TopDelta[11].ID != "fn-00" {
+		t.Fatalf("unexpected delta order: %+v", got.TopDelta)
 	}
 }
 

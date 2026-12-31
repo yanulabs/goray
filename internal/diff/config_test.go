@@ -3,6 +3,7 @@ package diff
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -592,6 +593,361 @@ func TestCompareHotspotsHonorsComplexityThreshold(t *testing.T) {
 	if len(report.Hotspots.New) != 1 || report.Hotspots.New[0].ID != "high" || report.Summary.UntestedHotspots != 1 {
 		t.Fatalf("CompareWithOptions threshold report = hotspots %+v summary %+v", report.Hotspots.New, report.Summary)
 	}
+}
+
+func TestResolveDiffSettingsRejectsConfigBaselineEscapes(t *testing.T) {
+	cases := []struct {
+		name      string
+		configure func(t *testing.T, repo, outside, outsideFile string) string
+	}{
+		{
+			name: "absolute path",
+			configure: func(_ *testing.T, _, _, outsideFile string) string {
+				return outsideFile
+			},
+		},
+		{
+			name: "parent traversal",
+			configure: func(_ *testing.T, _, _, _ string) string {
+				return "../outside/secret.json"
+			},
+		},
+		{
+			name: "symlink file escape",
+			configure: func(t *testing.T, repo, _, outsideFile string) string {
+				link := filepath.Join(repo, "link.json")
+				if err := os.Symlink(outsideFile, link); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+				return "link.json"
+			},
+		},
+		{
+			name: "symlink directory escape",
+			configure: func(t *testing.T, repo, outside, _ string) string {
+				linkDir := filepath.Join(repo, "linkdir")
+				if err := os.Symlink(outside, linkDir); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+				return "linkdir/secret.json"
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			repo := filepath.Join(base, "repo")
+			if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			outside := filepath.Join(base, "outside")
+			if err := os.MkdirAll(outside, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			outsideFile := filepath.Join(outside, "secret.json")
+			if err := os.WriteFile(outsideFile, []byte(`{"version":1,"findings":[]}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			baseline := tc.configure(t, repo, outside, outsideFile)
+			cfg := layering.Config{Baseline: baseline}
+			configPath := filepath.Join(repo, ".goray.yml")
+			_, err := resolveDiffSettings(Options{}, cfg, configPath, true, repo)
+			if err == nil {
+				t.Fatalf("baseline %q unexpectedly accepted", baseline)
+			}
+			var usage *UsageError
+			if !errors.As(err, &usage) {
+				t.Fatalf("error type = %T, want *UsageError", err)
+			}
+			if !strings.Contains(err.Error(), "baseline") {
+				t.Fatalf("error %q does not mention baseline", err)
+			}
+		})
+	}
+}
+
+func TestResolveDiffSettingsBaselineContainmentAndCLIOverride(t *testing.T) {
+	base := t.TempDir()
+	repo := filepath.Join(base, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(repo, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(repo, ".goray.yml")
+	cfg := layering.Config{Baseline: "baselines/known.json"}
+	settings, err := resolveDiffSettings(Options{}, cfg, configPath, true, sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPath := filepath.Join(repo, "baselines", "known.json")
+	if settings.baselinePath != wantPath || settings.baselineDisplay != "baselines/known.json" {
+		t.Fatalf("config baseline = path %q display %q, want %q / baselines/known.json",
+			settings.baselinePath, settings.baselineDisplay, wantPath)
+	}
+
+	outsideFile := filepath.Join(base, "outside", "cli-baseline.json")
+	if err := os.MkdirAll(filepath.Dir(outsideFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settings, err = resolveDiffSettings(Options{
+		BaselinePath:    outsideFile,
+		BaselinePathSet: true,
+	}, cfg, configPath, true, sub)
+	if err != nil {
+		t.Fatalf("explicit --baseline override rejected: %v", err)
+	}
+	if settings.baselinePath != filepath.Clean(outsideFile) || settings.baselineDisplay != filepath.ToSlash(outsideFile) {
+		t.Fatalf("explicit baseline = path %q display %q", settings.baselinePath, settings.baselineDisplay)
+	}
+}
+
+func TestFilterReportIgnoredCycleRequiresWholeModuleMatch(t *testing.T) {
+	idx := &index.Index{Packages: map[string]*index.PkgInfo{
+		"example.com/app/legacy/gen":  {PkgPath: "example.com/app/legacy/gen", RelPath: "legacy/gen", ModuleArea: "legacy"},
+		"example.com/app/legacy/real": {PkgPath: "example.com/app/legacy/real", RelPath: "legacy/real", ModuleArea: "legacy"},
+		"example.com/app/mod/gena":    {PkgPath: "example.com/app/mod/gena", RelPath: "generated/a", ModuleArea: "mod"},
+		"example.com/app/mod/genb":    {PkgPath: "example.com/app/mod/genb", RelPath: "generated/b", ModuleArea: "mod"},
+		"example.com/app/other":       {PkgPath: "example.com/app/other", RelPath: "other", ModuleArea: "other"},
+	}}
+	matcher, err := layering.NewGlobMatcher([]string{"legacy/gen/**", "generated/**"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := Report{Cycles: Cycles{
+		New:         []string{"legacy -> other -> legacy", "mod -> other -> mod"},
+		NewSCCEdges: []string{"legacy -> other", "mod -> other"},
+	}}
+	removed := filterReportIgnored(&report, matcher, nil, idx)
+	if removed != 2 {
+		t.Fatalf("removed = %d, want 2", removed)
+	}
+	if !reflect.DeepEqual(report.Cycles.New, []string{"legacy -> other -> legacy"}) {
+		t.Fatalf("cycles.new = %v, want real cycle in legacy module to remain", report.Cycles.New)
+	}
+	if !reflect.DeepEqual(report.Cycles.NewSCCEdges, []string{"legacy -> other"}) {
+		t.Fatalf("cycles.new_scc_edges = %v", report.Cycles.NewSCCEdges)
+	}
+}
+
+func TestFinalizeReportCapsHotspotDeltasAfterFiltering(t *testing.T) {
+	makeIndexes := func() (*index.Index, *index.Index) {
+		base := &index.Index{Symbols: map[string]*index.Symbol{}}
+		head := &index.Index{Symbols: map[string]*index.Symbol{}, TestCovered: map[string]bool{}}
+		add := func(id, file string, baseLOC, headLOC int) {
+			base.Symbols[id] = &index.Symbol{ID: id, Name: id, Kind: "func", File: file, Cyclomatic: 10, LOC: baseLOC}
+			head.Symbols[id] = &index.Symbol{ID: id, Name: id, Kind: "func", File: file, Cyclomatic: 10, LOC: headLOC}
+		}
+		for i := range 11 {
+			add(fmt.Sprintf("example.com/app/generated.Fn%02d", i), fmt.Sprintf("generated/fn%02d.go", i), 10, 110+i)
+		}
+		add("example.com/app/api.Real", "api/real.go", 10, 11)
+		return base, head
+	}
+
+	t.Run("ignore", func(t *testing.T) {
+		base, head := makeIndexes()
+		report, err := CompareWithOptions(base, head, layering.Config{}, "", false, CompareOptions{HotspotComplexity: DefaultHotspotComplexity})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(report.Hotspots.TopDelta) != 12 {
+			t.Fatalf("comparison deltas = %d, want 12 uncapped", len(report.Hotspots.TopDelta))
+		}
+		matcher, err := layering.NewGlobMatcher([]string{"generated/**"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings := diffSettings{
+			ignore:            matcher,
+			hotspotComplexity: DefaultHotspotComplexity,
+			failOn:            []string{GateUntestedHotspots},
+		}
+		if err := finalizeReport(&report, settings, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if len(report.Hotspots.TopDelta) != 1 || report.Hotspots.TopDelta[0].ID != "example.com/app/api.Real" {
+			t.Fatalf("top deltas after ignore = %+v, want real regression", report.Hotspots.TopDelta)
+		}
+		if !reflect.DeepEqual(report.Failed, []string{GateUntestedHotspots}) {
+			t.Fatalf("failed gates = %v, want [untested_hotspots]", report.Failed)
+		}
+	})
+
+	t.Run("baseline", func(t *testing.T) {
+		base, head := makeIndexes()
+		report, err := CompareWithOptions(base, head, layering.Config{}, "", false, CompareOptions{HotspotComplexity: DefaultHotspotComplexity})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "baseline.json")
+		var findings []baselineFinding
+		for i := range 11 {
+			id := fmt.Sprintf("example.com/app/generated.Fn%02d", i)
+			findings = append(findings, baselineFinding{Kind: findingHotspotDelta, Key: []string{id, "false"}})
+		}
+		if err := writeBaseline(path, findings); err != nil {
+			t.Fatal(err)
+		}
+		settings := diffSettings{
+			baselinePath:      path,
+			baselineDisplay:   "baseline.json",
+			baselineRequired:  true,
+			hotspotComplexity: DefaultHotspotComplexity,
+			failOn:            []string{GateUntestedHotspots},
+		}
+		if err := finalizeReport(&report, settings, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if len(report.Hotspots.TopDelta) != 1 || report.Hotspots.TopDelta[0].ID != "example.com/app/api.Real" {
+			t.Fatalf("top deltas after baseline = %+v, want real regression", report.Hotspots.TopDelta)
+		}
+		if report.BaselinedFindings != 11 {
+			t.Fatalf("baselined findings = %d, want 11", report.BaselinedFindings)
+		}
+		if !reflect.DeepEqual(report.Failed, []string{GateUntestedHotspots}) {
+			t.Fatalf("failed gates = %v, want [untested_hotspots]", report.Failed)
+		}
+	})
+
+	t.Run("cap without filters", func(t *testing.T) {
+		base, head := makeIndexes()
+		report, err := CompareWithOptions(base, head, layering.Config{}, "", false, CompareOptions{HotspotComplexity: DefaultHotspotComplexity})
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings := diffSettings{hotspotComplexity: DefaultHotspotComplexity}
+		if err := finalizeReport(&report, settings, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if len(report.Hotspots.TopDelta) != maxDiffHotspotDeltas {
+			t.Fatalf("top deltas = %d, want %d", len(report.Hotspots.TopDelta), maxDiffHotspotDeltas)
+		}
+	})
+}
+
+func TestFilterReportBaselinedKeepsReintroducedLayeringViolation(t *testing.T) {
+	violation := layering.Violation{
+		Rule: "no-b", From: "example.com/app/a", To: "example.com/app/b",
+		File: "a/a.go", Line: 3, Message: "forbidden",
+	}
+	doc := &baselineDocument{
+		Version: baselineVersion,
+		Findings: []baselineFinding{{
+			Kind: findingLayeringResolved,
+			Key:  layeringViolationKey(violation),
+		}},
+	}
+	report := Report{Layering: layering.Report{
+		Configured: true,
+		Violations: []layering.Violation{violation},
+		New:        []layering.Violation{violation},
+		Total:      1,
+	}}
+	removed := filterReportBaselined(&report, doc)
+	if removed != 0 {
+		t.Fatalf("removed = %d, want 0", removed)
+	}
+	if len(report.Layering.Violations) != 1 || report.Layering.Violations[0] != violation {
+		t.Fatalf("reintroduced violation dropped from current violations: %+v", report.Layering.Violations)
+	}
+	if len(report.Layering.New) != 1 {
+		t.Fatalf("reintroduced violation dropped from new: %+v", report.Layering.New)
+	}
+	if !GateTriggered(report, GateLayering) {
+		t.Fatal("reintroduced violation did not trigger layering gate")
+	}
+}
+
+func TestFilterLayeringPreservesTruncatedAndNormalizesEmptyViolations(t *testing.T) {
+	v1 := layering.Violation{Rule: "r", From: "a", To: "b", File: "legacy/viol.go", Line: 1, Message: "m"}
+	v2 := layering.Violation{Rule: "r", From: "b", To: "a", File: "api/viol.go", Line: 2, Message: "m"}
+
+	t.Run("baseline preserves truncated", func(t *testing.T) {
+		doc := &baselineDocument{
+			Version: baselineVersion,
+			Findings: []baselineFinding{{
+				Kind: findingLayeringNew,
+				Key:  layeringViolationKey(v1),
+			}},
+		}
+		report := Report{Layering: layering.Report{
+			Configured: true,
+			Violations: []layering.Violation{v1, v2},
+			New:        []layering.Violation{v1},
+			Total:      2,
+			Truncated:  true,
+		}}
+		filterReportBaselined(&report, doc)
+		if !report.Layering.Truncated {
+			t.Fatal("baseline filtering cleared Truncated")
+		}
+		if len(report.Layering.Violations) != 1 || report.Layering.Violations[0] != v2 {
+			t.Fatalf("violations = %+v, want only %+v", report.Layering.Violations, v2)
+		}
+	})
+
+	t.Run("ignore preserves truncated", func(t *testing.T) {
+		matcher, err := layering.NewGlobMatcher([]string{"legacy/**"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		report := Report{Layering: layering.Report{
+			Configured: true,
+			Violations: []layering.Violation{v1, v2},
+			New:        []layering.Violation{v1},
+			Total:      2,
+			Truncated:  true,
+		}}
+		filterReportIgnored(&report, matcher, nil, nil)
+		if !report.Layering.Truncated {
+			t.Fatal("ignore filtering cleared Truncated")
+		}
+	})
+
+	t.Run("all violations removed produce empty JSON array", func(t *testing.T) {
+		doc := &baselineDocument{
+			Version: baselineVersion,
+			Findings: []baselineFinding{{
+				Kind: findingLayeringNew,
+				Key:  layeringViolationKey(v1),
+			}},
+		}
+		report := Report{Layering: layering.Report{
+			Configured: true,
+			Violations: []layering.Violation{v1},
+			New:        []layering.Violation{v1},
+			Total:      1,
+		}}
+		filterReportBaselined(&report, doc)
+		if report.Layering.Violations == nil || len(report.Layering.Violations) != 0 {
+			t.Fatalf("violations = %#v, want non-nil empty slice", report.Layering.Violations)
+		}
+		data, err := json.Marshal(report.Layering)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), `"violations":[]`) || strings.Contains(string(data), `"violations":null`) {
+			t.Fatalf("layering JSON = %s, want empty array", data)
+		}
+	})
+
+	t.Run("direct nil violations normalized", func(t *testing.T) {
+		var lr layering.Report
+		filterLayeringViolations(&lr, func(layering.Violation) bool { return false })
+		if lr.Violations == nil || len(lr.Violations) != 0 {
+			t.Fatalf("violations = %#v, want non-nil empty slice", lr.Violations)
+		}
+		data, err := json.Marshal(lr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), `"violations":[]`) {
+			t.Fatalf("layering JSON = %s, want empty array", data)
+		}
+	})
 }
 
 func intPtr(value int) *int { return &value }

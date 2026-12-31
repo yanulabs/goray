@@ -77,7 +77,10 @@ func resolveDiffSettings(opts Options, cfg layering.Config, configPath string, c
 		settings.ignore = matcher
 	}
 
-	baselinePath, display, required := resolveBaselinePath(opts, cfg, configPath, configured, root)
+	baselinePath, display, required, err := resolveBaselinePath(opts, cfg, configPath, configured, root)
+	if err != nil {
+		return diffSettings{}, err
+	}
 	settings.baselinePath = baselinePath
 	settings.baselineDisplay = display
 	settings.baselineRequired = required
@@ -87,38 +90,131 @@ func resolveDiffSettings(opts Options, cfg layering.Config, configPath string, c
 	return settings, nil
 }
 
-func resolveBaselinePath(opts Options, cfg layering.Config, configPath string, configured bool, root string) (path, display string, required bool) {
+func resolveBaselinePath(opts Options, cfg layering.Config, configPath string, configured bool, root string) (path, display string, required bool, err error) {
 	if opts.BaselinePathSet {
 		raw := strings.TrimSpace(filepath.ToSlash(opts.BaselinePath))
 		if raw == "" {
-			return "", "", false
+			return "", "", false, nil
 		}
 		resolved := filepath.FromSlash(raw)
 		if !filepath.IsAbs(resolved) {
 			resolved = filepath.Join(root, resolved)
 		}
-		return filepath.Clean(resolved), raw, true
+		return filepath.Clean(resolved), raw, true, nil
 	}
 	if configured && strings.TrimSpace(cfg.Baseline) != "" {
 		raw := strings.TrimSpace(filepath.ToSlash(cfg.Baseline))
-		resolved := filepath.FromSlash(raw)
-		if !filepath.IsAbs(resolved) {
-			baseDir := root
-			if strings.TrimSpace(configPath) != "" {
-				baseDir = filepath.Dir(configPath)
-			}
-			resolved = filepath.Join(baseDir, resolved)
+		if diffBaselineIsAbsoluteOrVolume(raw) {
+			return "", "", false, &UsageError{Message: fmt.Sprintf("invalid config: baseline %q must be relative to the repository (absolute and volume-qualified paths are not allowed)", cfg.Baseline)}
 		}
-		return filepath.Clean(resolved), raw, true
+		resolved := filepath.FromSlash(raw)
+		baseDir := root
+		if strings.TrimSpace(configPath) != "" {
+			baseDir = filepath.Dir(configPath)
+		}
+		resolved = filepath.Clean(filepath.Join(baseDir, resolved))
+		enclosingRoot := enclosingWorktreeRoot(root)
+		canonicalRoot, canonErr := canonicalPath(enclosingRoot)
+		if canonErr != nil {
+			return "", "", false, &UsageError{Message: fmt.Sprintf("invalid config: cannot resolve repository root %s: %v", enclosingRoot, canonErr)}
+		}
+		canonicalBaseline, canonErr := canonicalPath(resolved)
+		if canonErr != nil {
+			return "", "", false, &UsageError{Message: fmt.Sprintf("invalid config: cannot resolve baseline %q: %v", cfg.Baseline, canonErr)}
+		}
+		if !pathWithinRoot(canonicalRoot, canonicalBaseline) {
+			return "", "", false, &UsageError{Message: fmt.Sprintf("invalid config: baseline %q resolves outside repository root %s", cfg.Baseline, enclosingRoot)}
+		}
+		return resolved, raw, true, nil
 	}
 	defaultPath := filepath.Join(root, DefaultBaselineFile)
 	if opts.WriteBaseline {
-		return filepath.Clean(defaultPath), DefaultBaselineFile, false
+		return filepath.Clean(defaultPath), DefaultBaselineFile, false, nil
 	}
 	if info, statErr := os.Stat(defaultPath); statErr == nil && !info.IsDir() {
-		return filepath.Clean(defaultPath), DefaultBaselineFile, false
+		return filepath.Clean(defaultPath), DefaultBaselineFile, false, nil
 	}
-	return "", "", false
+	return "", "", false, nil
+}
+
+// diffBaselineIsAbsoluteOrVolume reports whether a config-sourced baseline path
+// is absolute or volume-qualified on any supported platform.
+func diffBaselineIsAbsoluteOrVolume(path string) bool {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return false
+	}
+	if filepath.IsAbs(path) || filepath.VolumeName(path) != "" {
+		return true
+	}
+	slashed := strings.ReplaceAll(filepath.ToSlash(path), "\\", "/")
+	if strings.HasPrefix(slashed, "/") {
+		return true
+	}
+	if len(slashed) >= 2 && slashed[1] == ':' {
+		first := slashed[0]
+		if (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') {
+			return true
+		}
+	}
+	return false
+}
+
+// enclosingWorktreeRoot returns the canonical directory containing the .git
+// entry enclosing root, or root itself when no git root is present.
+func enclosingWorktreeRoot(root string) string {
+	canonical, err := canonicalPath(root)
+	if err != nil {
+		canonical = filepath.Clean(root)
+	}
+	cur := canonical
+	for {
+		if _, statErr := os.Lstat(filepath.Join(cur, ".git")); statErr == nil {
+			return cur
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return canonical
+		}
+		cur = parent
+	}
+}
+
+// canonicalPath resolves symlinks in path. When path (or a trailing component)
+// does not exist yet, the deepest existing ancestor is canonicalized and the
+// remaining components are appended.
+func canonicalPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if resolved, resolveErr := filepath.EvalSymlinks(abs); resolveErr == nil {
+		return resolved, nil
+	}
+	var suffix []string
+	cur := abs
+	for {
+		if resolved, resolveErr := filepath.EvalSymlinks(cur); resolveErr == nil {
+			for i := len(suffix) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, suffix[i])
+			}
+			return filepath.Clean(resolved), nil
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return filepath.Clean(abs), nil
+		}
+		suffix = append(suffix, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func pathWithinRoot(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	if err != nil || filepath.IsAbs(rel) {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 type baselineDocument struct {

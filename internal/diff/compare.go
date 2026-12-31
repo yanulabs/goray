@@ -196,9 +196,6 @@ func compareHotspots(base, head *index.Index, threshold int) Hotspots {
 		}
 		return out.TopDelta[i].ID < out.TopDelta[j].ID
 	})
-	if len(out.TopDelta) > maxDiffHotspotDeltas {
-		out.TopDelta = out.TopDelta[:maxDiffHotspotDeltas]
-	}
 	return out
 }
 

@@ -133,18 +133,33 @@ func (m *findingMatcher) matchesViolation(violation layering.Violation) bool {
 }
 
 func (m *findingMatcher) matchesCycle(cycle string) bool {
-	values := []string{cycle}
+	if m.globs.Match(cycle) {
+		return true
+	}
 	for _, node := range strings.Split(cycle, " -> ") {
 		node = strings.TrimSpace(node)
 		if node == "" {
 			continue
 		}
-		values = append(values, node, "mod:"+node)
-		for _, loc := range m.index.modules[node] {
-			values = appendLocationValues(values, loc.pkgPath, loc.pkgRel, loc.module)
+		if m.globs.Match(node, "mod:"+node) {
+			return true
+		}
+		locs := m.index.modules[node]
+		if len(locs) == 0 {
+			continue
+		}
+		allMatch := true
+		for _, loc := range locs {
+			if !m.globs.Match(appendLocationValues(nil, loc.pkgPath, loc.pkgRel, loc.module)...) {
+				allMatch = false
+				break
+			}
+		}
+		if allMatch {
+			return true
 		}
 	}
-	return m.globs.Match(values...)
+	return false
 }
 
 func fileMatchValues(file string) []string {
@@ -203,6 +218,7 @@ func filterOut[T any](items []T, drop func(T) bool) ([]T, int) {
 // alongside them and adjust the layering totals without double-counting.
 func filterReportIgnored(report *Report, globs *layering.GlobMatcher, base, head *index.Index) int {
 	if globs == nil || globs.Len() == 0 {
+		normalizeLayeringViolations(&report.Layering)
 		return 0
 	}
 	matcher := newFindingMatcher(globs, base, head)
@@ -255,19 +271,28 @@ func filterReportIgnored(report *Report, globs *layering.GlobMatcher, base, head
 }
 
 func filterLayeringViolations(report *layering.Report, drop func(layering.Violation) bool) {
+	wasTruncated := report.Truncated
 	filtered, removed := filterOut(report.Violations, drop)
-	if removed == 0 {
-		return
+	if removed > 0 {
+		report.Total -= removed
+		if report.Total < len(filtered) {
+			report.Total = len(filtered)
+		}
+		if report.Total < 0 {
+			report.Total = 0
+		}
+	}
+	if filtered == nil {
+		filtered = []layering.Violation{}
 	}
 	report.Violations = filtered
-	report.Total -= removed
-	if report.Total < len(report.Violations) {
-		report.Total = len(report.Violations)
+	report.Truncated = wasTruncated || report.Total > len(report.Violations)
+}
+
+func normalizeLayeringViolations(report *layering.Report) {
+	if report.Violations == nil {
+		report.Violations = []layering.Violation{}
 	}
-	if report.Total < 0 {
-		report.Total = 0
-	}
-	report.Truncated = report.Total > len(report.Violations)
 }
 
 func collectBaselineFindings(report Report) []baselineFinding {
@@ -372,6 +397,7 @@ func baselineKeySet(doc *baselineDocument) map[string]bool {
 func filterReportBaselined(report *Report, doc *baselineDocument) int {
 	set := baselineKeySet(doc)
 	if len(set) == 0 {
+		normalizeLayeringViolations(&report.Layering)
 		return 0
 	}
 	removed := 0
@@ -429,8 +455,7 @@ func filterReportBaselined(report *Report, doc *baselineDocument) int {
 	})
 	removed += n
 	filterLayeringViolations(&report.Layering, func(violation layering.Violation) bool {
-		key := layeringViolationKey(violation)
-		return set[baselineKeyID(findingLayeringNew, key)] || set[baselineKeyID(findingLayeringResolved, key)]
+		return set[baselineKeyID(findingLayeringNew, layeringViolationKey(violation))]
 	})
 	return removed
 }

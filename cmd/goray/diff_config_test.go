@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -411,4 +412,87 @@ baseline: baselines/known.json
 	if !strings.Contains(stderrBuf.String(), "--write-baseline requires a working-tree diff") {
 		t.Fatalf("ref diff write-baseline stderr = %q", stderrBuf.String())
 	}
+}
+
+func TestDiffConfigRejectsEscapingBaselineForReadAndWrite(t *testing.T) {
+	root := setupDiffRepo(t)
+	modifyDiffRepo(t, root)
+
+	t.Run("absolute baseline", func(t *testing.T) {
+		outside := filepath.Join(t.TempDir(), "outside-baseline.json")
+		writeRulesConfig(t, root, fmt.Sprintf("baseline: %q\n", filepath.ToSlash(outside)))
+		for _, args := range [][]string{
+			{"HEAD", root},
+			{"HEAD", root, "--write-baseline"},
+		} {
+			_, code, _, stderr := runDiffJSONCLI(t, args...)
+			if code != 2 || !strings.Contains(stderr, "baseline") || !strings.Contains(stderr, "relative") {
+				t.Fatalf("args %v = exit %d stderr %q, want exit 2 relative-baseline error", args, code, stderr)
+			}
+			if _, err := os.Stat(outside); !os.IsNotExist(err) {
+				t.Fatalf("outside baseline %s was touched: err=%v", outside, err)
+			}
+		}
+	})
+
+	t.Run("parent traversal", func(t *testing.T) {
+		outsideName := filepath.Base(root) + "-escape-baseline.json"
+		outside := filepath.Join(filepath.Dir(root), outsideName)
+		t.Cleanup(func() { _ = os.Remove(outside) })
+		writeRulesConfig(t, root, "baseline: ../"+outsideName+"\n")
+		for _, args := range [][]string{
+			{"HEAD", root},
+			{"HEAD", root, "--write-baseline"},
+		} {
+			_, code, _, stderr := runDiffJSONCLI(t, args...)
+			if code != 2 || !strings.Contains(stderr, "baseline") || !strings.Contains(stderr, "outside") {
+				t.Fatalf("args %v = exit %d stderr %q, want exit 2 outside-root error", args, code, stderr)
+			}
+			if _, err := os.Stat(outside); !os.IsNotExist(err) {
+				t.Fatalf("escaped baseline %s was created: err=%v", outside, err)
+			}
+		}
+	})
+
+	t.Run("symlink escape", func(t *testing.T) {
+		outside := filepath.Join(t.TempDir(), "symlink-target.json")
+		const sentinel = `{"version":1,"findings":[]}`
+		if err := os.WriteFile(outside, []byte(sentinel), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(root, "escape-baseline.json")
+		if err := os.Symlink(outside, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		t.Cleanup(func() { _ = os.Remove(link) })
+		writeRulesConfig(t, root, "baseline: escape-baseline.json\n")
+		for _, args := range [][]string{
+			{"HEAD", root},
+			{"HEAD", root, "--write-baseline"},
+		} {
+			_, code, _, stderr := runDiffJSONCLI(t, args...)
+			if code != 2 || !strings.Contains(stderr, "baseline") || !strings.Contains(stderr, "outside") {
+				t.Fatalf("args %v = exit %d stderr %q, want exit 2 outside-root error", args, code, stderr)
+			}
+			data, err := os.ReadFile(outside)
+			if err != nil || string(data) != sentinel {
+				t.Fatalf("symlink target %s changed: err=%v data=%q", outside, err, data)
+			}
+		}
+	})
+
+	t.Run("explicit override stays unrestricted", func(t *testing.T) {
+		outside := filepath.Join(t.TempDir(), "explicit-baseline.json")
+		writeRulesConfig(t, root, "baseline: ../unused-escape.json\n")
+		report, code, _, stderr := runDiffJSONCLI(t, "HEAD", root, "--baseline", outside, "--write-baseline")
+		if code != 0 {
+			t.Fatalf("explicit --baseline exit = %d, want 0\nstderr=%s", code, stderr)
+		}
+		if report.BaselinePath == "" {
+			t.Fatal("explicit --baseline metadata missing")
+		}
+		if _, err := os.Stat(outside); err != nil {
+			t.Fatalf("explicit --baseline was not written: %v", err)
+		}
+	})
 }

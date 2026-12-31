@@ -333,6 +333,7 @@ func finalizeReport(report *Report, settings diffSettings, base, head *index.Ind
 		if err := writeBaseline(settings.baselinePath, collectBaselineFindings(*report)); err != nil {
 			return err
 		}
+		capHotspotDeltas(report)
 		report.BaselinePath = settings.baselineDisplay
 		report.Failed = nil
 		return nil
@@ -347,8 +348,15 @@ func finalizeReport(report *Report, settings diffSettings, base, head *index.Ind
 			report.BaselinedFindings = filterReportBaselined(report, doc)
 		}
 	}
+	capHotspotDeltas(report)
 	report.Failed = FailedGates(*report, settings.failOn)
 	return nil
+}
+
+func capHotspotDeltas(report *Report) {
+	if len(report.Hotspots.TopDelta) > maxDiffHotspotDeltas {
+		report.Hotspots.TopDelta = report.Hotspots.TopDelta[:maxDiffHotspotDeltas]
+	}
 }
 
 func loadConfig(root, explicit string) (layering.Config, string, bool, error) {

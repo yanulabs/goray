@@ -324,6 +324,30 @@ func normalizeGlob(glob string) string {
 	return glob
 }
 
+// isAbsoluteOrVolumePath reports whether path is absolute or volume-qualified
+// on any supported platform. Config-sourced baseline paths must be relative so
+// they cannot point outside the repository or worktree.
+func isAbsoluteOrVolumePath(path string) bool {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return false
+	}
+	if filepath.IsAbs(path) || filepath.VolumeName(path) != "" {
+		return true
+	}
+	slashed := strings.ReplaceAll(filepath.ToSlash(path), "\\", "/")
+	if strings.HasPrefix(slashed, "/") {
+		return true
+	}
+	if len(slashed) >= 2 && slashed[1] == ':' {
+		first := slashed[0]
+		if (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') {
+			return true
+		}
+	}
+	return false
+}
+
 func (c Config) validate() error {
 	for name, globs := range c.Rules.Layers {
 		if name == "" {
@@ -373,6 +397,9 @@ func (c Config) validate() error {
 		if _, err := compileGlob(glob); err != nil {
 			return fmt.Errorf("ignore[%d] has invalid glob %q: %w", i, glob, err)
 		}
+	}
+	if isAbsoluteOrVolumePath(c.Baseline) {
+		return fmt.Errorf("baseline %q must be relative to the repository (absolute and volume-qualified paths are not allowed)", c.Baseline)
 	}
 	return nil
 }
