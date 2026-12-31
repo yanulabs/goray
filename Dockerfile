@@ -20,7 +20,7 @@ RUN CGO_ENABLED=0 \
       -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${REVISION} -X main.buildDate=${BUILD_DATE}" \
       -o /out/goray ./cmd/goray
 
-FROM gcr.io/distroless/static-debian12:nonroot AS runtime
+FROM golang:1.27.5 AS runtime
 
 ARG VERSION=dev
 ARG REVISION=
@@ -36,11 +36,22 @@ LABEL org.opencontainers.image.title="goray" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.created="${BUILD_DATE}"
 
-# Keep cache paths writable for the non-root user and for a Go toolchain
-# mounted at /usr/local/go when analyzing Go modules.
+# The golang runtime image provides the target-architecture Go toolchain and
+# git that goray shells out to for package loading and git-backed analysis.
+# Add a non-root user matching distroless's nonroot UID/GID, and trust the
+# documented /workspace mount so git works on host-owned bind mounts.
+RUN groupadd --gid 65532 nonroot \
+    && useradd --uid 65532 --gid 65532 --no-create-home --home-dir /tmp --shell /usr/sbin/nologin nonroot \
+    && git config --system --add safe.directory /workspace
+
+# Keep caches writable for the non-root user under /tmp. GOTOOLCHAIN=local
+# prevents implicit toolchain downloads; override it at runtime if needed.
 ENV HOME=/tmp \
-    XDG_CACHE_HOME=/tmp/goray-cache \
-    PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    GOPATH=/tmp/go \
+    GOCACHE=/tmp/go-build \
+    GOMODCACHE=/tmp/go/pkg/mod \
+    GOTOOLCHAIN=local \
+    XDG_CACHE_HOME=/tmp/goray-cache
 
 COPY --from=build /out/goray /usr/local/bin/goray
 

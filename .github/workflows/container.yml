@@ -44,12 +44,6 @@ jobs:
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' && format('refs/tags/{0}', github.event.inputs.tag) || github.ref }}
 
-      - name: Set up Go for smoke-test toolchain mount
-        uses: actions/setup-go@v7
-        with:
-          go-version: "1.27.5"
-          cache: false
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
@@ -80,12 +74,20 @@ jobs:
             fi
             version="$tag"
             publish="true"
+            tags="${IMAGE}:${tag}"
             if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              core="${tag#v}"
-              IFS=. read -r major minor _ <<<"$core"
-              tags="${IMAGE}:${tag}"$'\n'"${IMAGE}:${major}.${minor}"$'\n'"${IMAGE}:${major}"$'\n'"${IMAGE}:latest"
-            else
-              tags="${IMAGE}:${tag}"
+              git fetch --tags --force --quiet
+              latest_stable="$({
+                git tag --list 'v*'
+                printf '%s\n' "$tag"
+              } | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -uV | tail -n 1)"
+              if [ "$tag" = "$latest_stable" ]; then
+                core="${tag#v}"
+                IFS=. read -r major minor _ <<<"$core"
+                tags="${IMAGE}:${tag}"$'\n'"${IMAGE}:${major}.${minor}"$'\n'"${IMAGE}:${major}"$'\n'"${IMAGE}:latest"
+              else
+                echo "Tag ${tag} is not the highest stable release (${latest_stable}); publishing only the immutable ${tag} tag"
+              fi
             fi
           fi
 
@@ -136,7 +138,7 @@ jobs:
           printf '%s\n' "$json" | grep -Fq "\"commit\":\"${REVISION}\""
           printf '%s\n' "$json" | grep -Fq "\"built\":\"${BUILD_DATE}\""
 
-      - name: Verify image hardening and OCI labels
+      - name: Verify image user, runtime tools, and OCI labels
         shell: bash
         env:
           VERSION: ${{ steps.meta.outputs.version }}
@@ -150,12 +152,20 @@ jobs:
             nonroot|nonroot:nonroot|65532|65532:65532) ;;
             *) echo "::error::unexpected image user: $user" >&2; exit 1 ;;
           esac
-          if docker run --rm --entrypoint /bin/sh "$SMOKE_IMAGE" -c true >/dev/null 2>&1; then
-            echo "::error::image unexpectedly contains /bin/sh" >&2
+          uid="$(docker run --rm --entrypoint id "$SMOKE_IMAGE" -u)"
+          if [ "$uid" != "65532" ]; then
+            echo "::error::expected runtime UID 65532, got $uid" >&2
             exit 1
           fi
-          if docker run --rm --entrypoint go "$SMOKE_IMAGE" version >/dev/null 2>&1; then
-            echo "::error::image unexpectedly contains the Go toolchain" >&2
+          go_version="$(docker run --rm --entrypoint go "$SMOKE_IMAGE" version)"
+          echo "$go_version"
+          printf '%s\n' "$go_version" | grep -Fq "go1.27.5"
+          git_version="$(docker run --rm --entrypoint git "$SMOKE_IMAGE" --version)"
+          echo "$git_version"
+          printf '%s\n' "$git_version" | grep -Fq "git version"
+          toolchain="$(docker run --rm --entrypoint go "$SMOKE_IMAGE" env GOTOOLCHAIN)"
+          if [ "$toolchain" != "local" ]; then
+            echo "::error::expected GOTOOLCHAIN=local, got $toolchain" >&2
             exit 1
           fi
           docker image inspect --format '{{json .Config.Labels}}' "$SMOKE_IMAGE" > "$RUNNER_TEMP/labels.json"
@@ -220,7 +230,7 @@ jobs:
           print(f"MCP stdio ok: {len(tools)} tools, version {want_version}")
           PY
 
-      - name: Smoke test analysis with mounted Go toolchain
+      - name: Smoke test self-contained analysis and git commands
         shell: bash
         env:
           VERSION: ${{ steps.meta.outputs.version }}
@@ -243,13 +253,20 @@ jobs:
               fmt.Println("container smoke")
           }
           EOF
-          goroot="$(go env GOROOT)"
+          git -C "$module" init -q
+          git -C "$module" config user.email "container-smoke@example.com"
+          git -C "$module" config user.name "container smoke"
+          git -C "$module" add go.mod main.go
+          git -C "$module" commit -q -m "initial"
+          if [ "$(docker run --rm -v "$module:/workspace:ro" -w /workspace \
+            --entrypoint git "$SMOKE_IMAGE" rev-parse --is-inside-work-tree)" != "true" ]; then
+            echo "::error::git cannot read /workspace as the non-root user" >&2
+            exit 1
+          fi
+
           docker run --rm \
             -v "$module:/workspace" \
-            -v "$goroot:/usr/local/go:ro" \
             -w /workspace \
-            -e CGO_ENABLED=0 \
-            -e GOTOOLCHAIN=local \
             "$SMOKE_IMAGE" export html -o /workspace/report.html
           test -s "$module/report.html"
 
@@ -261,10 +278,7 @@ jobs:
           EOF
           timeout 90s docker run -i --rm \
             -v "$module:/workspace:ro" \
-            -v "$goroot:/usr/local/go:ro" \
             -w /workspace \
-            -e CGO_ENABLED=0 \
-            -e GOTOOLCHAIN=local \
             "$SMOKE_IMAGE" serve . --port 0 --no-watch --log-level off \
             < "$requests" > "$responses" 2> "$RUNNER_TEMP/analysis-serve-stderr.log"
           cat "$RUNNER_TEMP/analysis-serve-stderr.log" >&2
@@ -286,6 +300,22 @@ jobs:
           print("serve analysis ok:", ids[:3])
           PY
 
+          printf '\nfunc extra() int { return 1 }\n' >> "$module/main.go"
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -v "$module:/workspace" \
+            -w /workspace \
+            "$SMOKE_IMAGE" diff HEAD --format json > "$RUNNER_TEMP/diff-report.json"
+          python3 - "$RUNNER_TEMP/diff-report.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as f:
+              report = json.load(f)
+          assert report["base_ref"] == "HEAD", report
+          assert report["base_commit"], report
+          assert report["summary"]["symbols"] >= 1, report
+          print("diff ok:", report["base_ref"], report["base_commit"])
+          PY
+
       - name: Log in to GitHub Container Registry
         if: steps.meta.outputs.publish == 'true'
         uses: docker/login-action@v4
@@ -301,8 +331,16 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
-          if docker buildx imagetools inspect "${IMAGE}:${VERSION}" >/dev/null 2>&1; then
+          set +e
+          inspect_err="$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" 2>&1 >/dev/null)"
+          inspect_status=$?
+          set -e
+          if [ "$inspect_status" -eq 0 ]; then
             echo "::error::${IMAGE}:${VERSION} already exists; immutable release tags are never overwritten" >&2
+            exit 1
+          fi
+          if ! printf '%s\n' "$inspect_err" | grep -Eqi '(not found|manifest unknown|name unknown|404)'; then
+            echo "::error::could not verify ${IMAGE}:${VERSION} availability (inspect exited ${inspect_status}): ${inspect_err}" >&2
             exit 1
           fi
           echo "Immutable tag ${IMAGE}:${VERSION} is available"

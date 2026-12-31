@@ -138,46 +138,44 @@ docker pull ghcr.io/yanulabs/goray:vX.Y.Z
 docker run --rm ghcr.io/yanulabs/goray:vX.Y.Z version
 ```
 
-Stable releases publish the immutable full-version tag `vX.Y.Z` together with
-the moving `X.Y`, `X`, and `latest` tags. Prereleases publish only their full
-`vX.Y.Z-<suffix>` tag; `latest` moves only for stable releases. Published
-full-version tags are never overwritten.
+Every stable release publishes its immutable full-version tag `vX.Y.Z`. The
+moving `X.Y`, `X`, and `latest` tags are published only when that release is
+the highest stable `v*.*.*` tag, so republishing or backporting an older release
+never downgrades moving tags. Prereleases publish only their full
+`vX.Y.Z-<suffix>` tag. Published full-version tags are never overwritten.
 
-Mount the current module at `/workspace` for CLI export or MCP stdio (analysis
-commands also need the Go toolchain mount described below):
+Mount the current module at `/workspace` for CLI export or MCP stdio. The image
+is self-contained: it runs as the non-root `nonroot` user (UID 65532) on
+`golang:1.27.5`, includes the Go 1.27.5 toolchain and `git`, sets
+`GOTOOLCHAIN=local`, and keeps `HOME`, `GOPATH`, `GOCACHE`, `GOMODCACHE`, and
+`XDG_CACHE_HOME` under writable `/tmp`. No host Go toolchain mount is needed:
 
 ```sh
 docker run --rm -v "$PWD:/workspace" -w /workspace ghcr.io/yanulabs/goray:vX.Y.Z export html -o /workspace/report.html
 docker run -i --rm -v "$PWD:/workspace" -w /workspace ghcr.io/yanulabs/goray:vX.Y.Z serve
 ```
 
-The image runs as the non-root `nonroot` user (UID 65532) on
-`gcr.io/distroless/static-debian12:nonroot` and contains no shell or Go
-toolchain. Because `goray` invokes `go list` to load Go packages, analysis
-commands need a Go toolchain available inside the container. Mount a Linux Go
-toolchain at `/usr/local/go` (the image puts `/usr/local/go/bin` on `PATH` and
-keeps caches under `/tmp`):
+The bundled Go toolchain loads packages with `go/packages` and backs the
+`run_tests` and `run_lint` MCP tools. The bundled `git` supports untracked-file
+detection and is required by the `diff` and `impact` commands; the image trusts
+`/workspace` as a git safe directory. `diff` and `impact` create temporary git
+worktrees under `.git`, so they need write access to the checkout. If the
+bind-mounted directory is not writable by UID 65532, add
+`--user "$(id -u):$(id -g)"` so exported files are owned by your host user and
+git-backed commands can write temporary worktrees:
 
 ```sh
-docker run --rm \
+docker run --rm --user "$(id -u):$(id -g)" \
   -v "$PWD:/workspace" -w /workspace \
-  -v "$(go env GOROOT):/usr/local/go:ro" \
-  -e CGO_ENABLED=0 \
-  ghcr.io/yanulabs/goray:vX.Y.Z export html -o /workspace/report.html
-
-docker run -i --rm \
-  -v "$PWD:/workspace" -w /workspace \
-  -v "$(go env GOROOT):/usr/local/go:ro" \
-  -e CGO_ENABLED=0 \
-  ghcr.io/yanulabs/goray:vX.Y.Z serve
+  ghcr.io/yanulabs/goray:vX.Y.Z diff HEAD~1
 ```
 
-`$(go env GOROOT)` must point to a Linux Go toolchain (for example on Linux or
-in CI); modules with external dependencies also need a module cache or
-vendored dependencies available inside the container. If the bind-mounted
-directory is not writable by UID 65532, add `--user "$(id -u):$(id -g)"` so
-exported files are owned by your host user. Image signing and provenance
-attestations are out of scope for this workflow and are not published yet.
+Modules with external dependencies are downloaded on demand into the
+container's `/tmp` module cache, or can use a vendor directory in the mounted
+module. The image pins `GOTOOLCHAIN=local`; pass `-e GOTOOLCHAIN=auto` if a
+module requires a newer Go toolchain and network toolchain downloads are
+acceptable. Image signing and provenance attestations are out of scope for this
+workflow and are not published yet.
 
 ### From a local checkout
 
