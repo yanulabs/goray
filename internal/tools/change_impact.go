@@ -20,10 +20,10 @@ func (t *toolset) changeImpact() mcp.Tool {
 		InputSchema: object(map[string]any{
 			"base_ref":     propString("Git revision to compare against (default: HEAD); working-tree changes are included"),
 			"files":        propStringOrArray("Optional repository- or module-relative changed paths to restrict the analysis"),
-			"depth":        propInt("Max reverse call-graph depth for transitive callers (default: 3)"),
-			"caller_limit": propInt("Max transitive callers per changed symbol (default: 100)"),
-			"limit":        propInt("Max changed symbols to return (default: 100)"),
-			"offset":       propInt("Changed-symbol offset for pagination (default: 0)"),
+			"depth":        propIntMin("Max reverse call-graph depth for transitive callers (default: 3)", 1),
+			"caller_limit": propIntMin("Max transitive callers per changed symbol (default: 100)", 1),
+			"limit":        propIntMin("Max changed symbols to return (default: 100)", 1),
+			"offset":       propIntMin("Changed-symbol offset for pagination (default: 0)", 0),
 		}),
 		Run: t.indexedCtx(func(t *toolset, ctx context.Context, head *index.Index, args map[string]any) (string, bool) {
 			files, err := filesArg(args)

@@ -222,6 +222,92 @@ func TestRegisteredToolsAcceptLegacyAliases(t *testing.T) {
 	}
 }
 
+func TestRegisteredToolsEnforceDocumentedIntegerBounds(t *testing.T) {
+	list := NewWithPolicy(fakeIndexer{}, render.NewRegistry(), nil, &fakeSwitcher{project: Project{Indexer: fakeIndexer{}}}, Policy{})
+	tools := make(map[string]mcp.Tool, len(list))
+	for _, tool := range list {
+		tools[tool.Name] = tool
+	}
+	valid := []struct {
+		name string
+		tool string
+		args map[string]any
+	}{
+		{
+			name: "change impact lower bounds", tool: "get_change_impact",
+			args: map[string]any{"depth": float64(1), "caller_limit": float64(1), "limit": float64(1), "offset": float64(0)},
+		},
+		{name: "search symbols max limit", tool: "search_symbols", args: map[string]any{"query": "x", "limit": float64(100)}},
+		{name: "effects max depth", tool: "get_effects", args: map[string]any{"symbol_id": "x", "depth": float64(20)}},
+		{name: "symbol cycles max limit", tool: "get_symbol_cycles", args: map[string]any{"limit": float64(200)}},
+	}
+	for _, tc := range valid {
+		t.Run("accept/"+tc.name, func(t *testing.T) {
+			tool, ok := tools[tc.tool]
+			if !ok {
+				t.Fatalf("%s not registered", tc.tool)
+			}
+			if err := mcp.ValidateArguments(tool.InputSchema, tc.args); err != nil {
+				t.Fatalf("%s rejected %v: %v", tc.tool, tc.args, err)
+			}
+		})
+	}
+
+	invalid := []struct {
+		name      string
+		tool      string
+		args      map[string]any
+		wantParam string
+		wantBound string
+	}{
+		{
+			name: "change impact negative depth", tool: "get_change_impact",
+			args: map[string]any{"depth": float64(-1)}, wantParam: `"depth"`, wantBound: ">= 1",
+		},
+		{
+			name: "change impact negative caller_limit", tool: "get_change_impact",
+			args: map[string]any{"caller_limit": float64(-1)}, wantParam: `"caller_limit"`, wantBound: ">= 1",
+		},
+		{
+			name: "change impact negative limit", tool: "get_change_impact",
+			args: map[string]any{"limit": float64(-1)}, wantParam: `"limit"`, wantBound: ">= 1",
+		},
+		{
+			name: "change impact negative offset", tool: "get_change_impact",
+			args: map[string]any{"offset": float64(-1)}, wantParam: `"offset"`, wantBound: ">= 0",
+		},
+		{
+			name: "search symbols limit above max", tool: "search_symbols",
+			args: map[string]any{"query": "x", "limit": float64(101)}, wantParam: `"limit"`, wantBound: "<= 100",
+		},
+		{
+			name: "effects depth above max", tool: "get_effects",
+			args: map[string]any{"symbol_id": "x", "depth": float64(21)}, wantParam: `"depth"`, wantBound: "<= 20",
+		},
+		{
+			name: "symbol cycles limit above max", tool: "get_symbol_cycles",
+			args: map[string]any{"limit": float64(201)}, wantParam: `"limit"`, wantBound: "<= 200",
+		},
+	}
+	for _, tc := range invalid {
+		t.Run("reject/"+tc.name, func(t *testing.T) {
+			tool, ok := tools[tc.tool]
+			if !ok {
+				t.Fatalf("%s not registered", tc.tool)
+			}
+			err := mcp.ValidateArguments(tool.InputSchema, tc.args)
+			if err == nil {
+				t.Fatalf("%s accepted out-of-range arguments %v", tc.tool, tc.args)
+			}
+			for _, want := range []string{tc.wantParam, tc.wantBound} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("%s error %q does not contain %q", tc.tool, err, want)
+				}
+			}
+		})
+	}
+}
+
 func runValidatedTool(tool mcp.Tool, args map[string]any) (string, bool) {
 	if err := mcp.ValidateArguments(tool.InputSchema, args); err != nil {
 		return err.Error(), true

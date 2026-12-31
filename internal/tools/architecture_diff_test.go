@@ -421,6 +421,21 @@ func TestGetArchitectureDiffRejectsUnknownHeadRef(t *testing.T) {
 	assertNoLeakedWorktrees(t, root)
 }
 
+func TestGetArchitectureDiffFailOnSchemaListsEveryGate(t *testing.T) {
+	tool := projectionTool(t, &index.Index{}, "get_architecture_diff", nil)
+	properties, _ := tool.InputSchema["properties"].(map[string]any)
+	failOn, _ := properties["fail_on"].(map[string]any)
+	description, _ := failOn["description"].(string)
+	for _, gate := range diff.GateNames {
+		if !diff.ValidGate(gate) {
+			t.Fatalf("GateNames contains invalid gate %q", gate)
+		}
+		if !strings.Contains(description, gate) {
+			t.Fatalf("fail_on description %q does not list valid gate %q", description, gate)
+		}
+	}
+}
+
 func TestGetArchitectureDiffRejectsUnknownGate(t *testing.T) {
 	root := setupArchRepo(t)
 	tool := toolMap(t, buildArchIndex(t, root))["get_architecture_diff"]

@@ -22,7 +22,7 @@ func (t *toolset) effects() mcp.Tool {
 		Description: "Deterministic side effects for a function or method: direct evidence, transitive effects over direct/interface_dispatch/func_value call edges, the first call path reaching each effect, and concurrency signals. Effect names match the v2 summary side_effects enum; pure functions report ['none'].",
 		InputSchema: object(map[string]any{
 			"symbol_id": propString("Function or method symbol ID in any accepted form"),
-			"depth":     propIntMin("Maximum transitive call depth (default 8, max 20)", 1),
+			"depth":     propIntRange("Maximum transitive call depth (default 8, max 20)", 20),
 			"limit":     propIntRange("Maximum evidence and path entries returned (default 50, max 200)", effectPathMaxLimit),
 		}, "symbol_id"),
 		Run: t.indexed(func(t *toolset, idx *index.Index, args map[string]any) (string, bool) {
