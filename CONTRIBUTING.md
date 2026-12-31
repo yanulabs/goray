@@ -11,7 +11,6 @@ Requirements:
 - Go 1.26.12 or newer. CI and release builds use Go 1.27.5.
 - `golangci-lint` v2 for `make lint` / `make verify`.
 - Node.js 22.12+ and npm only for frontend work under `web/` (see `.nvmrc`).
-- Python 3.10+ only for `make install-mcp` / `make uninstall-mcp`.
 
 Clone and build:
 
@@ -43,9 +42,11 @@ CI also runs goray against itself: the "Goray self-check" job builds the branch 
 | `internal/cache` | SQLite working and summary caches |
 | `internal/render` | Markdown, JSON, DOT, Mermaid, and HTML rendering |
 | `internal/report` | Offline report view model |
+| `internal/install` | Cross-platform MCP config and skill installers |
+| `internal/skill` | Embedded agent skill (`SKILL.md`) |
 | `internal/watch` | Incremental rebuilds |
 | `web` | React report source; build output is committed under `internal/render/dist` |
-| `scripts` | Installer tooling only; not part of the binary |
+| `scripts/homebrew-formula` | Release formula generator |
 
 ## Coding rules
 

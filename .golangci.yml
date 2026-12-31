@@ -37,7 +37,9 @@ linters:
         # SQL identifier fragments are internal constants; values are always bound.
         - G202
         # Subprocesses are fixed binaries (git, go, golangci-lint, browser openers).
+        # G702 taint findings cover the same fixed binaries with caller-supplied paths.
         - G204
+        - G702
         # These reads are confined to a resolved project root or explicit CLI path.
         - G304
         - G703
