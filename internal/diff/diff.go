@@ -112,6 +112,13 @@ func resolveDiffCoverProfiles(basePath string, profiles []string) []string {
 			out = append(out, filepath.Clean(profile))
 			continue
 		}
+		if !filepath.IsLocal(filepath.FromSlash(profile)) {
+			// Pass non-local relative paths through untouched so the profile
+			// loader rejects them instead of resolving them to an existing
+			// absolute file (for example ../outside.out).
+			out = append(out, profile)
+			continue
+		}
 		candidates := make([]string, 0, 2)
 		if strings.TrimSpace(basePath) != "" {
 			candidates = append(candidates, filepath.Join(basePath, profile))
