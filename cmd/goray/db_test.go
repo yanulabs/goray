@@ -674,6 +674,82 @@ func TestDBSummaryTransferExplicitDB(t *testing.T) {
 	}
 }
 
+func TestDBSubcommandFlagApplicability(t *testing.T) {
+	isolateCLIEnv(t)
+	rejected := []struct {
+		name string
+		args []string
+	}{
+		{"prune rejects summaries", []string{"db", "prune", "--summaries"}},
+		{"prune rejects ttl", []string{"db", "prune", "--ttl", "1h"}},
+		{"prune rejects db", []string{"db", "prune", "--db", "/tmp/x.db"}},
+		{"path rejects dry-run", []string{"db", "path", "--dry-run"}},
+		{"path rejects force", []string{"db", "path", "--force"}},
+		{"info rejects summaries", []string{"db", "info", "--summaries"}},
+		{"info rejects ttl", []string{"db", "info", "--ttl", "1h"}},
+		{"gc rejects out", []string{"db", "gc", "--out", "x.jsonl"}},
+		{"rm rejects ttl", []string{"db", "rm", "--ttl", "1h"}},
+		{"export rejects all", []string{"db", "export-summaries", "--all"}},
+		{"import rejects force", []string{"db", "import-summaries", "file.jsonl", "--force"}},
+	}
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			code, stdout, stderr := runDBCli(t, tc.args...)
+			if code != 2 || stdout != "" || !strings.Contains(stderr, "unknown flag") {
+				t.Fatalf("%v: code=%d stdout=%q stderr=%q", tc.args, code, stdout, stderr)
+			}
+		})
+	}
+
+	applicable := [][]string{
+		{"info", ".", "--db", "x.db", "--tags", "integration", "--goos", "linux", "--goarch", "amd64", "--workspace"},
+		{"path", ".", "--summaries", "--goos", "linux"},
+		{"rm", ".", "--summaries", "--all", "--dry-run", "--force", "--workspace"},
+		{"prune", "--dry-run", "--force"},
+		{"gc", ".", "--dry-run", "--ttl", "1h", "--capacity", "10", "--db", "x.db"},
+		{"export-summaries", ".", "-o", "out.jsonl", "--out", "out.jsonl", "--tags", "integration"},
+		{"import-summaries", "file.jsonl", ".", "--all", "--goos", "linux"},
+	}
+	for _, args := range applicable {
+		if _, err := parseDBArgs(args); err != nil {
+			t.Fatalf("parseDBArgs(%v): %v", args, err)
+		}
+	}
+}
+
+func TestDBImportSummariesOptionalPath(t *testing.T) {
+	isolateCLIEnv(t)
+	root := writeCLITransferModule(t)
+	if code, _, errOut := runDBCli(t, "index", root); code != 0 {
+		t.Fatalf("index exit %d: %s", code, errOut)
+	}
+	seedCLITransferSummary(t, root)
+
+	exportPath := filepath.Join(t.TempDir(), "summaries.jsonl")
+	if code, _, errOut := runDBCli(t, "db", "export-summaries", root, "-o", exportPath); code != 0 {
+		t.Fatalf("export exit %d: %s", code, errOut)
+	}
+
+	isolateCLIEnv(t)
+	if code, _, errOut := runDBCli(t, "index", root); code != 0 {
+		t.Fatalf("reindex exit %d: %s", code, errOut)
+	}
+	outside := t.TempDir()
+	t.Chdir(outside)
+	code, out, errOut := runDBCli(t, "db", "import-summaries", exportPath, root)
+	if code != 0 {
+		t.Fatalf("import with path from outside repo exit %d: %s\n%s", code, errOut, out)
+	}
+	summary, _ := decodeImportSummary(t, out)
+	if summary.Total != 1 || summary.Inserted != 1 || summary.Failed != 0 || summary.Skipped != 0 {
+		t.Fatalf("import summary = %+v", summary)
+	}
+
+	if code, _, _ := runDBCli(t, "db", "import-summaries", exportPath, root, "extra"); code != 2 {
+		t.Fatalf("import with extra positional exit = %d, want 2", code)
+	}
+}
+
 func TestDBGCCLI(t *testing.T) {
 	t.Setenv("GORAY_SUMMARY_TTL", "")
 	t.Setenv("GORAY_SUMMARY_CAPACITY", "")

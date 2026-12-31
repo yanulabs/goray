@@ -3,18 +3,16 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/yanulabs/goray/internal/cache"
 	"github.com/yanulabs/goray/internal/index"
 )
-
-var indexValueFlags = map[string]bool{"db": true, "tags": true, "timeout": true, "goos": true, "goarch": true}
 
 type indexOptions struct {
 	path      string
@@ -54,18 +52,27 @@ type indexResult struct {
 	CacheQuarantined []cache.QuarantineEvent `json:"cache_quarantined,omitempty"`
 }
 
-func parseIndexArgs(args []string) (indexOptions, error) {
+func newIndexFlagSet(opts *indexOptions) *flag.FlagSet {
 	fs := flag.NewFlagSet("index", flag.ContinueOnError)
 	quietFlagSet(fs)
-	var opts indexOptions
 	fs.StringVar(&opts.dbPath, "db", "", "SQLite cache path")
-	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
-	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS for indexing (default: host; env GORAY_GOOS)")
-	fs.StringVar(&opts.goarch, "goarch", os.Getenv("GORAY_GOARCH"), "target GOARCH for indexing (default: host; env GORAY_GOARCH)")
-	fs.DurationVar(&opts.timeout, "timeout", 0, "indexing timeout (0 disables)")
-	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
-	fs.BoolVar(&opts.partial, "partial", false, "index the packages that load when others fail")
+	bindIndexFlags(fs, indexFlagValues{
+		tags:      &opts.tags,
+		goos:      &opts.goos,
+		goarch:    &opts.goarch,
+		workspace: &opts.workspace,
+		timeout:   &opts.timeout,
+		partial:   &opts.partial,
+	}, indexFlagConfig{
+		partialUsage: "index the packages that load when others fail",
+	})
 	fs.BoolVar(&opts.json, "json", false, "emit JSON stats")
+	return fs
+}
+
+func parseIndexArgs(args []string) (indexOptions, error) {
+	var opts indexOptions
+	fs := newIndexFlagSet(&opts)
 	positionals, err := parseFlagSet(fs, args)
 	if err != nil {
 		return indexOptions{}, err
@@ -82,6 +89,10 @@ func parseIndexArgs(args []string) (indexOptions, error) {
 
 func runIndex(args []string, stdout, stderr io.Writer) error {
 	opts, err := parseIndexArgs(args)
+	if errors.Is(err, flag.ErrHelp) {
+		printIndexHelp(stdout)
+		return nil
+	}
 	if err != nil {
 		return err
 	}

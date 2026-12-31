@@ -1,55 +1,74 @@
 package main
 
 import (
+	"errors"
+	"flag"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 )
 
 // completionCommand describes one goray subcommand for shell completion
-// generation. Flags are long names without the leading dashes, in help
-// order. Keep this table in sync with the FlagSets in the command files;
-// TestCompletionScriptsCoverCommandsAndFlags guards the common cases.
+// generation. Flag names come directly from the command's FlagSet.
 type completionCommand struct {
 	name  string
 	flags []string
 }
 
-var completionCommands = []completionCommand{
-	{name: "serve", flags: []string{
-		"db", "log-level", "port", "port-range", "host", "port-file", "tags",
-		"goos", "goarch", "summary-ttl", "summary-capacity", "mcp-http",
-		"mcp-token", "mcp-http-non-loopback", "strict-port", "workspace",
-		"no-watch", "retain-packages", "partial", "open", "report-switch",
-		"read-only", "enable-tools", "disable-tools", "allowed-roots",
-		"run-tests-max-timeout", "help",
-	}},
-	{name: "export", flags: []string{
-		"o", "out", "db", "tags", "goos", "goarch", "timeout", "workspace",
-		"module", "package", "open", "help",
-	}},
-	{name: "db", flags: []string{
-		"db", "tags", "goos", "goarch", "workspace", "summaries", "all",
-		"dry-run", "force", "ttl", "capacity", "o", "out", "help",
-	}},
-	{name: "index", flags: []string{
-		"db", "tags", "goos", "goarch", "timeout", "workspace", "partial",
-		"json", "help",
-	}},
-	{name: "diff", flags: []string{
-		"format", "fail-on", "config", "tags", "goos", "goarch", "head",
-		"o", "out", "timeout", "workspace", "partial", "help",
-	}},
-	{name: "rules", flags: []string{
-		"config", "format", "tags", "goos", "goarch", "timeout", "workspace", "help",
-	}},
-	{name: "impact", flags: []string{
-		"format", "files", "depth", "caller-limit", "limit", "offset",
-		"tags", "workspace", "partial", "help",
-	}},
-	{name: "version", flags: []string{"short", "json", "help"}},
-	{name: "completion", flags: []string{"help"}},
-	{name: "help", flags: []string{}},
+var completionCommands = buildCompletionCommands()
+
+func completionFlagNames(fs *flag.FlagSet) []string {
+	names := make([]string, 0)
+	fs.VisitAll(func(f *flag.Flag) {
+		names = append(names, f.Name)
+	})
+	return append(names, "help")
+}
+
+func newCompletionFlagSet() *flag.FlagSet {
+	fs := flag.NewFlagSet("completion", flag.ContinueOnError)
+	quietFlagSet(fs)
+	return fs
+}
+
+func buildCompletionCommands() []completionCommand {
+	var serveOpts serveOptions
+	var exportOpts exportOptions
+	var indexOpts indexOptions
+	var diffOpts diffOptions
+	var rulesOpts rulesOptions
+	var impactOpts impactOptions
+	var versionOpts versionOptions
+
+	dbFlags := make([]string, 0)
+	seen := map[string]bool{}
+	for _, subcommand := range dbSubcommands {
+		var opts dbOptions
+		var tags string
+		fs := newDBFlagSet(subcommand, &opts, &tags)
+		fs.VisitAll(func(f *flag.Flag) {
+			if !seen[f.Name] {
+				seen[f.Name] = true
+				dbFlags = append(dbFlags, f.Name)
+			}
+		})
+	}
+	sort.Strings(dbFlags)
+	dbFlags = append(dbFlags, "help")
+
+	return []completionCommand{
+		{name: "serve", flags: completionFlagNames(newServeFlagSet(&serveOpts))},
+		{name: "export", flags: completionFlagNames(newExportFlagSet("html", &exportOpts))},
+		{name: "db", flags: dbFlags},
+		{name: "index", flags: completionFlagNames(newIndexFlagSet(&indexOpts))},
+		{name: "diff", flags: completionFlagNames(newDiffFlagSet(&diffOpts))},
+		{name: "rules", flags: completionFlagNames(newRulesFlagSet(&rulesOpts))},
+		{name: "impact", flags: completionFlagNames(newImpactFlagSet(&impactOpts))},
+		{name: "version", flags: completionFlagNames(newVersionFlagSet(&versionOpts))},
+		{name: "completion", flags: completionFlagNames(newCompletionFlagSet())},
+		{name: "help", flags: []string{}},
+	}
 }
 
 func completionCommandNames() []string {
@@ -61,11 +80,16 @@ func completionCommandNames() []string {
 }
 
 func runCompletionCommand(args []string, stdout io.Writer) error {
-	if wantsHelp(args, nil) {
+	fs := newCompletionFlagSet()
+	positionals, err := parseFlagSet(fs, args)
+	if errors.Is(err, flag.ErrHelp) {
 		printCompletionHelp(stdout)
 		return nil
 	}
-	return runCompletion(args, stdout)
+	if err != nil {
+		return err
+	}
+	return runCompletion(positionals, stdout)
 }
 
 func runCompletion(args []string, stdout io.Writer) error {
@@ -113,7 +137,7 @@ func bashCompletionScript() string {
 		}
 		flags := make([]string, 0, len(cmd.flags))
 		for _, flag := range cmd.flags {
-			flags = append(flags, "--"+flag)
+			flags = append(flags, completionFlagDisplay(flag))
 		}
 		fmt.Fprintf(&b, "\t\t%s) COMPREPLY=( $(compgen -W \"%s\" -- \"$cur\") ) ;;\n", cmd.name, strings.Join(flags, " "))
 	}
@@ -148,7 +172,7 @@ func zshCompletionScript() string {
 		}
 		flags := make([]string, 0, len(cmd.flags))
 		for _, flag := range cmd.flags {
-			flags = append(flags, "--"+flag)
+			flags = append(flags, completionFlagDisplay(flag))
 		}
 		fmt.Fprintf(&b, "\t\t%s) compadd -- %s ;;\n", cmd.name, strings.Join(flags, " "))
 	}
@@ -170,10 +194,21 @@ func fishCompletionScript() string {
 			continue
 		}
 		for _, flag := range cmd.flags {
-			fmt.Fprintf(&b, "complete -c goray -n \"__fish_seen_subcommand_from %s\" -l %s\n", cmd.name, flag)
+			if len(flag) == 1 {
+				fmt.Fprintf(&b, "complete -c goray -n \"__fish_seen_subcommand_from %s\" -s %s\n", cmd.name, flag)
+			} else {
+				fmt.Fprintf(&b, "complete -c goray -n \"__fish_seen_subcommand_from %s\" -l %s\n", cmd.name, flag)
+			}
 		}
 	}
 	return b.String()
+}
+
+func completionFlagDisplay(flag string) string {
+	if len(flag) == 1 {
+		return "-" + flag
+	}
+	return "--" + flag
 }
 
 func printCompletionHelp(w io.Writer) {

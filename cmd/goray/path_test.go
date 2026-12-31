@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -150,7 +151,7 @@ func TestHelpCommands(t *testing.T) {
 		if code != 0 || stderr != "" {
 			t.Fatalf("%v: code=%d stderr=%q", args, code, stderr)
 		}
-		for _, want := range []string{"Usage:", "serve [path]", "export <html|md|dot|json|mermaid>", "db <info|path|rm|prune|gc|export-summaries|import-summaries>", "index [path]", "rules [path]", "completion <bash|zsh|fish>", "GORAY_DB", "GORAY_LOG_LEVEL", "GORAY_SUMMARY_TTL", "GORAY_SUMMARY_CAPACITY", "goray db path"} {
+		for _, want := range []string{"Usage:", "serve [path]", "export <html|md|dot|json|mermaid>", "db <info|path|rm|prune|gc|export-summaries|import-summaries>", "index [path]", "rules [path]", "completion <bash|zsh|fish>", "GORAY_DB", "GORAY_LOG_LEVEL", "GORAY_GOOS", "GORAY_GOARCH", "GORAY_REPORT_SWITCH", "GORAY_RUN_TESTS_MAX_TIMEOUT", "GORAY_SUMMARY_TTL", "GORAY_SUMMARY_CAPACITY", "goray db path"} {
 			if !strings.Contains(stdout, want) {
 				t.Fatalf("%v help missing %q:\n%s", args, want, stdout)
 			}
@@ -266,14 +267,11 @@ func TestFlagOrderingAndParsing(t *testing.T) {
 	if opts, err := parseExportArgs([]string{"dot", "-o", "-h"}); err != nil || opts.out != "-h" {
 		t.Fatalf("flag-looking output value was not preserved: %+v (%v)", opts, err)
 	}
-	if wantsHelp([]string{"dot", "-o", "-h"}, exportValueFlags) {
-		t.Fatal("-h used as an -o value must not trigger help")
+	if _, err := parseExportArgs([]string{"dot", "--help"}); !errors.Is(err, flag.ErrHelp) {
+		t.Fatalf("--help after a format = %v, want flag.ErrHelp", err)
 	}
-	if !wantsHelp([]string{"dot", "--help"}, exportValueFlags) {
-		t.Fatal("--help after a format should trigger help")
-	}
-	if wantsHelp([]string{"--", "--help"}, nil) {
-		t.Fatal("--help after -- must be positional")
+	if opts, err := parseIndexArgs([]string{"--", "--help"}); err != nil || opts.path != "--help" {
+		t.Fatalf("--help after -- must be positional: %+v (%v)", opts, err)
 	}
 
 	serveCases := []struct {

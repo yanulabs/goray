@@ -16,12 +16,6 @@ import (
 	"github.com/yanulabs/goray/internal/diff"
 )
 
-var diffValueFlags = map[string]bool{
-	"format": true, "fail-on": true, "tags": true, "head": true,
-	"o": true, "out": true, "timeout": true, "config": true,
-	"goos": true, "goarch": true,
-}
-
 const defaultDiffTimeout = 2 * time.Minute
 
 type diffOptions struct {
@@ -30,6 +24,7 @@ type diffOptions struct {
 	path       string
 	format     string
 	failOn     []string
+	failOnRaw  string
 	tags       string
 	goos       string
 	goarch     string
@@ -40,23 +35,32 @@ type diffOptions struct {
 	configPath string
 }
 
-func parseDiffArgs(args []string) (diffOptions, error) {
+func newDiffFlagSet(opts *diffOptions) *flag.FlagSet {
 	fs := flag.NewFlagSet("diff", flag.ContinueOnError)
 	quietFlagSet(fs)
-	opts := diffOptions{baseRef: diff.DefaultBaseRef, path: ".", format: "md", timeout: defaultDiffTimeout}
 	fs.StringVar(&opts.format, "format", "md", "output format: md, json, or sarif")
-	var failOn string
-	fs.StringVar(&failOn, "fail-on", "", "comma-separated gates: cycles, dead_code, breaking_api, undocumented_api, untested_hotspots, layering")
+	fs.StringVar(&opts.failOnRaw, "fail-on", "", "comma-separated gates: cycles, dead_code, breaking_api, undocumented_api, untested_hotspots, layering")
 	fs.StringVar(&opts.configPath, "config", "", "architecture rules config file (default: .goray.yml)")
-	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
-	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS for indexing both sides (default: host; env GORAY_GOOS)")
-	fs.StringVar(&opts.goarch, "goarch", os.Getenv("GORAY_GOARCH"), "target GOARCH for indexing both sides (default: host; env GORAY_GOARCH)")
+	bindIndexFlags(fs, indexFlagValues{
+		tags:      &opts.tags,
+		goos:      &opts.goos,
+		goarch:    &opts.goarch,
+		workspace: &opts.workspace,
+		timeout:   &opts.timeout,
+		partial:   &opts.partial,
+	}, indexFlagConfig{
+		timeoutDefault: defaultDiffTimeout,
+		goosUsage:      "target GOOS for indexing both sides (default: host; env GORAY_GOOS)",
+		goarchUsage:    "target GOARCH for indexing both sides (default: host; env GORAY_GOARCH)",
+	})
 	fs.StringVar(&opts.headRef, "head", "", "git revision for the head side (two-commit diff)")
-	fs.StringVar(&opts.out, "o", "", "output file (atomic replace)")
-	fs.StringVar(&opts.out, "out", "", "output file (atomic replace)")
-	fs.DurationVar(&opts.timeout, "timeout", defaultDiffTimeout, "indexing timeout (0 disables)")
-	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
-	fs.BoolVar(&opts.partial, "partial", false, "index packages that load instead of failing on broken packages")
+	bindOutputFlag(fs, &opts.out, "output file (atomic replace)")
+	return fs
+}
+
+func parseDiffArgs(args []string) (diffOptions, error) {
+	opts := diffOptions{baseRef: diff.DefaultBaseRef, path: ".", format: "md"}
+	fs := newDiffFlagSet(&opts)
 	positionals, err := parseFlagSet(fs, args)
 	if err != nil {
 		return diffOptions{}, err
@@ -107,7 +111,7 @@ func parseDiffArgs(args []string) (diffOptions, error) {
 			}
 		}
 	}
-	for _, gate := range strings.Split(failOn, ",") {
+	for _, gate := range strings.Split(opts.failOnRaw, ",") {
 		gate = strings.TrimSpace(gate)
 		if gate == "" {
 			continue
@@ -153,6 +157,10 @@ func isDiffPathArg(arg string) bool {
 
 func runDiff(args []string, stdout, stderr io.Writer) error {
 	opts, err := parseDiffArgs(args)
+	if errors.Is(err, flag.ErrHelp) {
+		printDiffHelp(stdout)
+		return nil
+	}
 	if err != nil {
 		return err
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,43 +14,55 @@ import (
 	"github.com/yanulabs/goray/internal/diff"
 )
 
-var impactValueFlags = map[string]bool{
-	"format": true, "files": true, "depth": true, "limit": true,
-	"offset": true, "caller-limit": true, "tags": true,
-}
+const defaultImpactTimeout = 2 * time.Minute
 
 type impactOptions struct {
 	baseRef     string
 	path        string
 	format      string
 	files       []string
+	filesRaw    string
 	depth       int
 	limit       int
 	offset      int
 	callerLimit int
 	tags        string
+	goos        string
+	goarch      string
+	out         string
+	timeout     time.Duration
 	workspace   bool
 	partial     bool
 }
 
-func parseImpactArgs(args []string) (impactOptions, error) {
+func newImpactFlagSet(opts *impactOptions) *flag.FlagSet {
 	fs := flag.NewFlagSet("impact", flag.ContinueOnError)
 	quietFlagSet(fs)
+	fs.StringVar(&opts.format, "format", "md", "output format: md or json")
+	fs.StringVar(&opts.filesRaw, "files", "", "comma-separated repository- or module-relative changed paths")
+	fs.IntVar(&opts.depth, "depth", diff.DefaultChangeDepth, "max transitive caller depth")
+	fs.IntVar(&opts.limit, "limit", diff.DefaultChangeLimit, "max changed symbols to return")
+	fs.IntVar(&opts.offset, "offset", 0, "changed-symbol offset")
+	fs.IntVar(&opts.callerLimit, "caller-limit", diff.DefaultChangeCallerLimit, "max transitive callers per symbol")
+	bindOutputFlag(fs, &opts.out, "output file (atomic replace)")
+	bindIndexFlags(fs, indexFlagValues{
+		tags:      &opts.tags,
+		goos:      &opts.goos,
+		goarch:    &opts.goarch,
+		workspace: &opts.workspace,
+		timeout:   &opts.timeout,
+		partial:   &opts.partial,
+	}, indexFlagConfig{timeoutDefault: defaultImpactTimeout})
+	return fs
+}
+
+func parseImpactArgs(args []string) (impactOptions, error) {
 	opts := impactOptions{
 		baseRef: diff.DefaultBaseRef, path: ".", format: "md",
 		depth: diff.DefaultChangeDepth, limit: diff.DefaultChangeLimit,
 		callerLimit: diff.DefaultChangeCallerLimit,
 	}
-	fs.StringVar(&opts.format, "format", "md", "output format: md or json")
-	var files string
-	fs.StringVar(&files, "files", "", "comma-separated repository- or module-relative changed paths")
-	fs.IntVar(&opts.depth, "depth", diff.DefaultChangeDepth, "max transitive caller depth")
-	fs.IntVar(&opts.limit, "limit", diff.DefaultChangeLimit, "max changed symbols to return")
-	fs.IntVar(&opts.offset, "offset", 0, "changed-symbol offset")
-	fs.IntVar(&opts.callerLimit, "caller-limit", diff.DefaultChangeCallerLimit, "max transitive callers per symbol")
-	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
-	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
-	fs.BoolVar(&opts.partial, "partial", false, "index packages that load instead of failing on broken packages")
+	fs := newImpactFlagSet(&opts)
 	positionals, err := parseFlagSet(fs, args)
 	if err != nil {
 		return impactOptions{}, err
@@ -62,7 +75,10 @@ func parseImpactArgs(args []string) (impactOptions, error) {
 	if opts.depth < 0 || opts.limit < 0 || opts.offset < 0 || opts.callerLimit < 0 {
 		return impactOptions{}, usagef("impact depth, limit, offset, and caller-limit must be non-negative")
 	}
-	opts.files = splitImpactFiles(files)
+	if opts.timeout < 0 {
+		return impactOptions{}, usagef("--timeout must be non-negative")
+	}
+	opts.files = splitImpactFiles(opts.filesRaw)
 	if len(positionals) > 2 {
 		return impactOptions{}, usagef("impact accepts at most a base ref and a path")
 	}
@@ -99,15 +115,21 @@ func splitImpactFiles(value string) []string {
 
 func runImpact(args []string, stdout, stderr io.Writer) error {
 	opts, err := parseImpactArgs(args)
+	if errors.Is(err, flag.ErrHelp) {
+		printImpactHelp(stdout)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := commandContext(context.Background(), opts.timeout)
 	defer cancel()
 	report, err := diff.BuildChangeImpactContext(ctx, diff.Options{
 		BaseRef:   opts.baseRef,
 		Path:      opts.path,
 		Tags:      buildTags(opts.tags),
+		GOOS:      opts.goos,
+		GOARCH:    opts.goarch,
 		Workspace: opts.workspace,
 		Partial:   opts.partial,
 	}, diff.ChangeImpactOptions{
@@ -128,10 +150,23 @@ func runImpact(args []string, stdout, stderr io.Writer) error {
 		_, _ = fmt.Fprintf(stderr, "goray impact: base %s -> working tree (%d changed symbols, %d tests)\n",
 			opts.baseRef, report.Summary.ChangedSymbols, report.Summary.Tests)
 	}
+	return writeImpactOutput(stdout, report, opts)
+}
+
+func writeImpactOutput(stdout io.Writer, report diff.ChangeImpactReport, opts impactOptions) error {
+	var buf bytes.Buffer
 	if opts.format == "json" {
-		encoder := json.NewEncoder(stdout)
+		encoder := json.NewEncoder(&buf)
 		encoder.SetIndent("", "  ")
-		return encoder.Encode(report)
+		if err := encoder.Encode(report); err != nil {
+			return err
+		}
+	} else if err := printImpactMarkdown(&buf, report); err != nil {
+		return err
 	}
-	return printImpactMarkdown(stdout, report)
+	if opts.out != "" {
+		return writeAtomic(opts.out, buf.Bytes(), ".goray-impact-*.tmp")
+	}
+	_, err := stdout.Write(buf.Bytes())
+	return err
 }

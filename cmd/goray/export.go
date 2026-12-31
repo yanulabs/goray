@@ -20,8 +20,6 @@ import (
 	"github.com/yanulabs/goray/internal/report"
 )
 
-var exportValueFlags = map[string]bool{"o": true, "out": true, "db": true, "tags": true, "timeout": true, "goos": true, "goarch": true, "module": true, "package": true}
-
 type exportOptions struct {
 	format    string
 	path      string
@@ -37,9 +35,30 @@ type exportOptions struct {
 	open      bool
 }
 
+func newExportFlagSet(format string, opts *exportOptions) *flag.FlagSet {
+	fs := flag.NewFlagSet("export "+format, flag.ContinueOnError)
+	quietFlagSet(fs)
+	bindOutputFlag(fs, &opts.out, "output file")
+	fs.StringVar(&opts.dbPath, "db", "", "SQLite cache path")
+	bindIndexFlags(fs, indexFlagValues{
+		tags:      &opts.tags,
+		goos:      &opts.goos,
+		goarch:    &opts.goarch,
+		workspace: &opts.workspace,
+		timeout:   &opts.timeout,
+	}, indexFlagConfig{})
+	fs.StringVar(&opts.module, "module", "", "scope export to one module area (md/json: module page; dot/mermaid: package subgraph)")
+	fs.StringVar(&opts.pkg, "package", "", "scope export to one package (md/json: owning module page; dot/mermaid: package plus transitive intra-module dependencies)")
+	fs.BoolVar(&opts.open, "open", false, "open HTML report")
+	return fs
+}
+
 func parseExportArgs(args []string) (exportOptions, error) {
 	if len(args) == 0 {
 		return exportOptions{}, usagef("export requires a format: html, md, dot, json, or mermaid")
+	}
+	if isHelpFlagToken(args[0]) {
+		return exportOptions{}, flag.ErrHelp
 	}
 	opts := exportOptions{format: args[0]}
 	if strings.HasPrefix(opts.format, "-") {
@@ -51,19 +70,7 @@ func parseExportArgs(args []string) (exportOptions, error) {
 		return exportOptions{}, usagef("unknown export format %q (use html, md, dot, json, or mermaid)", opts.format)
 	}
 
-	fs := flag.NewFlagSet("export "+opts.format, flag.ContinueOnError)
-	quietFlagSet(fs)
-	fs.StringVar(&opts.out, "o", "", "output file")
-	fs.StringVar(&opts.out, "out", "", "output file")
-	fs.StringVar(&opts.dbPath, "db", "", "SQLite cache path")
-	fs.StringVar(&opts.tags, "tags", "", "Go build tags (comma- or space-separated)")
-	fs.StringVar(&opts.goos, "goos", os.Getenv("GORAY_GOOS"), "target GOOS for indexing (default: host; env GORAY_GOOS)")
-	fs.StringVar(&opts.goarch, "goarch", os.Getenv("GORAY_GOARCH"), "target GOARCH for indexing (default: host; env GORAY_GOARCH)")
-	fs.DurationVar(&opts.timeout, "timeout", 0, "indexing timeout (0 disables)")
-	fs.BoolVar(&opts.workspace, "workspace", false, "index all modules in the active go.work")
-	fs.StringVar(&opts.module, "module", "", "scope export to one module area (md/json: module page; dot/mermaid: package subgraph)")
-	fs.StringVar(&opts.pkg, "package", "", "scope export to one package (md/json: owning module page; dot/mermaid: package plus transitive intra-module dependencies)")
-	fs.BoolVar(&opts.open, "open", false, "open HTML report")
+	fs := newExportFlagSet(opts.format, &opts)
 	positionals, err := parseFlagSet(fs, args[1:])
 	if err != nil {
 		return exportOptions{}, err
@@ -89,6 +96,10 @@ func parseExportArgs(args []string) (exportOptions, error) {
 
 func runExport(args []string, stdout, stderr io.Writer, opener func(string) error) error {
 	opts, err := parseExportArgs(args)
+	if errors.Is(err, flag.ErrHelp) {
+		printExportHelp(stdout)
+		return nil
+	}
 	if err != nil {
 		return err
 	}

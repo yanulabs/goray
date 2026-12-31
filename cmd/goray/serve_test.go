@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net"
@@ -153,8 +155,8 @@ func TestServePortEnvAndFlagPrecedence(t *testing.T) {
 	if !opts.retainPackages {
 		t.Fatal("--retain-packages was not parsed")
 	}
-	if !wantsHelp([]string{"--retain-packages", "--help"}, serveValueFlags) {
-		t.Fatal("--help after boolean --retain-packages was not recognized")
+	if _, err := parseServeArgs([]string{"--retain-packages", "--help"}); !errors.Is(err, flag.ErrHelp) {
+		t.Fatalf("--help after boolean --retain-packages = %v, want flag.ErrHelp", err)
 	}
 }
 
