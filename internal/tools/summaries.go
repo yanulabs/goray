@@ -121,7 +121,7 @@ func (t *toolset) getSummaryContext() mcp.Tool {
 	return mcp.Tool{
 		Name:        "get_summary_context",
 		Annotations: readOnlyAnnotations(),
-		Description: "Prepares raw source context for WRITING or updating summaries (schema, hashes, staleness, dependencies; max 25, budgeted). Not a reader for cached summaries: use lookup_symbol or the parent package/module summary for reading.",
+		Description: "Prepares raw source context for WRITING or updating summaries (schema, hashes, staleness, dependencies; max 25, budgeted). Batch mode returns partial results and reports unresolved IDs in errors. Provide either symbol_id or symbol_ids, not both. Not a reader for cached summaries: use lookup_symbol or the parent package/module summary for reading.",
 		InputSchema: object(map[string]any{
 			"symbol_id":  propString("Canonical symbol ID (including mod:/pkg:/file: summary targets), full Go identifier, or repository-relative shorthand (single-symbol mode)"),
 			"symbol_ids": map[string]any{"type": "array", "maxItems": 25, "items": map[string]any{"type": "string"}, "description": "Batch symbol or canonical mod:/pkg:/file: IDs in any accepted identifier form (max 25)"},
@@ -135,6 +135,9 @@ func (t *toolset) getSummaryContext() mcp.Tool {
 			ids, err := stringSliceAliasArg(args, "symbol_ids", "ids")
 			if err != nil {
 				return err.Error(), true
+			}
+			if id != "" && hasArg(args, "symbol_ids", "ids") {
+				return "provide either 'symbol_id' or 'symbol_ids', not both", true
 			}
 			if id == "" && len(ids) == 0 {
 				return "provide 'symbol_id' or 'symbol_ids'", true
@@ -155,12 +158,14 @@ func (t *toolset) getSummaryContext() mcp.Tool {
 			}
 			maxChars := intArg(args, "max_chars", 40000)
 			contexts := make([]json.RawMessage, 0, len(ids))
+			failures := make([]summaryContextFailure, 0)
 			truncated := make([]string, 0)
 			used := 0
 			for i, symbolID := range ids {
 				summaryContext, err := t.summaryContextFor(ctx, idx, symbolID)
 				if err != nil {
-					return summaryErrorPayload(symbolID, err), true
+					failures = append(failures, summaryContextFailureFor(symbolID, err))
+					continue
 				}
 				raw := json.RawMessage(render.JSON(summaryContext))
 				if len(contexts) > 0 && used+len(raw) > maxChars {
@@ -171,17 +176,23 @@ func (t *toolset) getSummaryContext() mcp.Tool {
 				used += len(raw)
 			}
 			out := struct {
-				PromptVersion string            `json:"prompt_version"`
-				IndexState    index.State       `json:"index_state"`
-				Contexts      []json.RawMessage `json:"contexts"`
-				TruncatedIDs  []string          `json:"truncated_ids"`
+				PromptVersion string                  `json:"prompt_version"`
+				IndexState    index.State             `json:"index_state"`
+				Contexts      []json.RawMessage       `json:"contexts"`
+				Errors        []summaryContextFailure `json:"errors,omitempty"`
+				TruncatedIDs  []string                `json:"truncated_ids"`
 			}{
 				PromptVersion: cache.PromptVersion,
 				IndexState:    t.src.Status().IndexState,
 				Contexts:      contexts,
+				Errors:        failures,
 				TruncatedIDs:  truncated,
 			}
-			return render.JSON(out), false
+			text := render.JSON(out)
+			if len(contexts) == 0 && len(failures) > 0 {
+				return text, true
+			}
+			return text, false
 		}),
 	}
 }
@@ -280,6 +291,49 @@ func (t *toolset) notEligibleContext(ctx context.Context, sym *index.Symbol) cac
 		}
 	}
 	return out
+}
+
+// summaryContextFailure reports one batch item that could not be resolved while
+// the rest of the batch still succeeds.
+type summaryContextFailure struct {
+	SymbolID        string   `json:"symbol_id,omitempty"`
+	Error           string   `json:"error"`
+	Input           string   `json:"input,omitempty"`
+	Package         string   `json:"package,omitempty"`
+	Candidates      []string `json:"candidates,omitempty"`
+	ExpectedFormats []string `json:"expected_formats,omitempty"`
+	NearestMatches  []string `json:"nearest_matches,omitempty"`
+	Hint            string   `json:"hint,omitempty"`
+	Message         string   `json:"message,omitempty"`
+}
+
+func summaryContextFailureFor(id string, err error) summaryContextFailure {
+	failure := summaryContextFailure{SymbolID: id, Error: "summary_error", Message: err.Error()}
+	var ambiguous *index.AmbiguousSymbolError
+	if errors.As(err, &ambiguous) {
+		failure.Error = "ambiguous_symbol"
+		failure.Input = ambiguous.Query
+		failure.Candidates = ambiguous.IDs
+		failure.Hint = "retry with one of the canonical candidate IDs"
+		return failure
+	}
+	var notFound *index.SymbolNotFoundError
+	if errors.As(err, &notFound) {
+		failure.Error = "symbol_not_found"
+		failure.Input = notFound.Query
+		failure.ExpectedFormats = index.SymbolIDFormats()
+		failure.NearestMatches = notFound.Suggestions
+		failure.Hint = "call lookup_symbol with the same input to discover valid IDs"
+		return failure
+	}
+	var packageTarget *index.PackageTargetError
+	if errors.As(err, &packageTarget) {
+		failure.Error = "package_target"
+		failure.Input = packageTarget.Query
+		failure.Package = packageTarget.Package
+		failure.Hint = "use a symbol ID or canonical mod:/pkg:/file: summary ID; get_api_surface returns exported symbol IDs for this package"
+	}
+	return failure
 }
 
 func summaryErrorPayload(query string, err error) string {

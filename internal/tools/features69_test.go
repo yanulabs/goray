@@ -233,6 +233,13 @@ func TestFunctionBodyBatchAndBudget(t *testing.T) {
 	if !failed || !strings.Contains(text, "provide 'symbol_id' or 'symbol_ids'") {
 		t.Fatalf("empty args = %q failed=%v", text, failed)
 	}
+	text, failed = tool.Run(context.Background(), map[string]any{
+		"symbol_id":  normal,
+		"symbol_ids": []any{also},
+	})
+	if !failed || !strings.Contains(text, "provide either 'symbol_id' or 'symbol_ids', not both") {
+		t.Fatalf("conflicting selectors = %q failed=%v", text, failed)
+	}
 	text, failed = tool.Run(context.Background(), map[string]any{"symbol_ids": []any{"missing"}})
 	if !failed || !strings.Contains(text, `"error": "symbol_not_found"`) {
 		t.Fatalf("missing symbol = %q failed=%v", text, failed)
