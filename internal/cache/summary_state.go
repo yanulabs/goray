@@ -79,15 +79,15 @@ func (c *Cache) staleDetails(ctx context.Context, sym *WorkingSymbol, state Sync
 		reason = "unknown"
 	}
 	reasons := manifestStaleReasons(history.depManifest, sym.DepManifest)
-	if selfChanged {
-		reasons = append(reasons, selfStaleReason(sym))
-	}
 	if depsChanged && !hasHighStaleReason(reasons) {
 		reasons = append(reasons, StaleReason{
 			Reason: StaleReasonDepsChanged, Severity: StaleSeverityHigh,
 		})
 	}
-	if state == StateSoftStale && len(reasons) == 0 {
+	if selfChanged {
+		reasons = append(reasons, selfStaleReason(sym))
+	}
+	if state == StateSoftStale && !hasHighStaleReason(reasons) {
 		reasons = append(reasons, StaleReason{
 			Reason: StaleReasonDepsChanged, Severity: StaleSeverityHigh,
 		})
@@ -99,6 +99,9 @@ func (c *Cache) staleDetails(ctx context.Context, sym *WorkingSymbol, state Sync
 func (c *Cache) advisoryStaleReasons(ctx context.Context, sym *WorkingSymbol) []StaleReason {
 	history, ok := c.loadSymbolHistory(ctx, sym.ID)
 	if !ok {
+		return nil
+	}
+	if history.lastSelf != sym.SelfHash || history.lastDep != sym.DepHash {
 		return nil
 	}
 	all := manifestStaleReasons(history.depManifest, sym.DepManifest)

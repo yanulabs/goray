@@ -62,6 +62,41 @@ func Other() error {
 	}
 }
 
+func interfaceDispatchFixture() map[string]string {
+	return map[string]string{
+		"ports/ports.go": `package ports
+
+type Greeter interface { Greet() string }
+`,
+		"checkout/checkout.go": `package checkout
+
+import "example.com/cachetest/ports"
+
+func Call(g ports.Greeter) string {
+	` + strings.Replace(stalenessFiller, "return nil", "return g.Greet()", 1) + `
+	return ""
+}
+`,
+		"impl1/impl1.go": `package impl1
+
+type One struct{}
+
+func (One) Greet() string { return "one" }
+`,
+	}
+}
+
+func secondInterfaceImplementationFiles() map[string]string {
+	return map[string]string{
+		"impl2/impl2.go": `package impl2
+
+type Two struct{}
+
+func (Two) Greet() string { return "two" }
+`,
+	}
+}
+
 func staleReasonByKey(reasons []StaleReason, reason, depID string) (StaleReason, bool) {
 	for _, item := range reasons {
 		if item.Reason == reason && item.DependencyID == depID {
@@ -136,6 +171,109 @@ func TestBehaviorChangeMarksCallersSoftStaleWithReason(t *testing.T) {
 	}
 	if otherCtx.SyncState != StateSynced || len(otherCtx.StaleReasons) != 0 {
 		t.Fatalf("unrelated symbol context = state %s reasons %+v", otherCtx.SyncState, otherCtx.StaleReasons)
+	}
+}
+
+func TestBothSelfAndDepsChangedWithoutManifestReportsBothReasons(t *testing.T) {
+	dir := t.TempDir()
+	c := openTestCache(t)
+	ctx := context.Background()
+	idx := buildSync(t, c, dir, behaviorFixture())
+	callerID := "sym:" + testModule + "/a.Caller"
+	if result := upsertSummary(t, c, idx, callerID, testFuncSummary("cached")); result.Status != "updated" {
+		t.Fatalf("upsert caller: %+v", result)
+	}
+	if _, err := c.db.ExecContext(ctx,
+		"UPDATE "+c.summaryTable("symbol_history")+" SET last_dep_manifest = '' WHERE symbol_id = ? AND prompt_version = ?",
+		callerID, PromptVersion); err != nil {
+		t.Fatal(err)
+	}
+	before := summaryOfID(t, idx, callerID)
+	changed := behaviorChangedFixture()
+	changed["a/a.go"] = strings.Replace(changed["a/a.go"],
+		"_ = Leaf(); return nil", "_ = 1; _ = Leaf(); return nil", 1)
+	idx = buildSync(t, c, dir, changed)
+	after := summaryOfID(t, idx, callerID)
+	if after.SelfHash == before.SelfHash || after.DepHash == before.DepHash {
+		t.Fatalf("fixture did not change both hashes: self %s->%s dep %s->%s",
+			before.SelfHash, after.SelfHash, before.DepHash, after.DepHash)
+	}
+
+	callerCtx, err := c.SummaryContext(ctx, callerID, idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if callerCtx.SyncState != StateHardStale || !callerCtx.DepsChanged || callerCtx.Reason != StaleReasonSelfChanged {
+		t.Fatalf("caller context = state %s deps=%v reason %q", callerCtx.SyncState, callerCtx.DepsChanged, callerCtx.Reason)
+	}
+	if reason, ok := staleReasonByKey(callerCtx.StaleReasons, StaleReasonSelfChanged, callerID); !ok || reason.Severity != StaleSeverityHigh {
+		t.Fatalf("self stale reason missing: %+v", callerCtx.StaleReasons)
+	}
+	if reason, ok := staleReasonByKey(callerCtx.StaleReasons, StaleReasonDepsChanged, ""); !ok || reason.Severity != StaleSeverityHigh {
+		t.Fatalf("deps_changed fallback missing: %+v", callerCtx.StaleReasons)
+	}
+}
+
+func TestSoftStaleFallbackWhenOnlyLowAdvisoryReasonPresent(t *testing.T) {
+	dir := t.TempDir()
+	c := openTestCache(t)
+	ctx := context.Background()
+	idx := buildSync(t, c, dir, interfaceDispatchFixture())
+	callerID := "sym:" + testModule + "/checkout.Call"
+	ifaceID := "sym:" + testModule + "/ports.Greeter"
+	if result := upsertSummary(t, c, idx, callerID, testFuncSummary("cached")); result.Status != "updated" {
+		t.Fatalf("upsert caller: %+v", result)
+	}
+	writeCacheModule(t, dir, secondInterfaceImplementationFiles())
+	buildSync(t, c, dir, nil)
+	sym, err := c.workingSymbol(ctx, callerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, depsFlag, reasons := c.staleDetails(ctx, sym, StateSoftStale)
+	if depsFlag {
+		t.Fatalf("depsFlag = true without a dep hash change")
+	}
+	if reason, ok := staleReasonByKey(reasons, StaleReasonImplementationSet, ifaceID); !ok || reason.Severity != StaleSeverityLow {
+		t.Fatalf("low implementation_set reason missing: %+v", reasons)
+	}
+	if reason, ok := staleReasonByKey(reasons, StaleReasonDepsChanged, ""); !ok || reason.Severity != StaleSeverityHigh {
+		t.Fatalf("high deps_changed fallback missing with only low reasons: %+v", reasons)
+	}
+}
+
+func TestAdvisoryReasonsIgnoreHistoryFromOtherSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	c := openTestCache(t)
+	ctx := context.Background()
+	idx := buildSync(t, c, dir, interfaceDispatchFixture())
+	callerID := "sym:" + testModule + "/checkout.Call"
+	if result := upsertSummary(t, c, idx, callerID, testFuncSummary("cached")); result.Status != "updated" {
+		t.Fatalf("upsert caller: %+v", result)
+	}
+	writeCacheModule(t, dir, secondInterfaceImplementationFiles())
+	idx = buildSync(t, c, dir, nil)
+
+	before, err := c.SummaryContext(ctx, callerID, idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.SyncState != StateSynced || len(before.StaleReasons) != 1 ||
+		before.StaleReasons[0].Reason != StaleReasonImplementationSet {
+		t.Fatalf("baseline context = state %s reasons %+v", before.SyncState, before.StaleReasons)
+	}
+
+	if _, err := c.db.ExecContext(ctx,
+		"UPDATE "+c.summaryTable("symbol_history")+" SET last_self_hash = ?, last_dep_hash = ? WHERE symbol_id = ? AND prompt_version = ?",
+		"other-branch-self", "other-branch-dep", callerID, PromptVersion); err != nil {
+		t.Fatal(err)
+	}
+	after, err := c.SummaryContext(ctx, callerID, idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.SyncState != StateSynced || len(after.StaleReasons) != 0 {
+		t.Fatalf("other-snapshot context = state %s reasons %+v", after.SyncState, after.StaleReasons)
 	}
 }
 
